@@ -1,7 +1,65 @@
-//! Static vehicles use the local surface wear as an exposure proxy. Moss
-//! needs both damage and actual plant/litter cover in the underlying cell.
+//! Vehicles use the site's integrated exposure of outdoor metal. Moss
+//! needs both weathered paint and actual plant or litter cover.
 use super::*;
 use crate::world::botany::tuft;
+
+/// Broken panes expose the dark recess behind each frame. The same keyed
+/// edges survive subsequent rebuilds as corrosion advances around the seal.
+fn glazing(m: &mut Canvas, center: Vec3, size: Vec2, glass: Tone, wear: f32, key: u64) {
+    let mut rng = Rng(key ^ 35);
+    if wear < rng.range(0.57, 1.13) {
+        m.gradient(
+            Glass,
+            points(center, Vec3::X * size.x, Vec3::Y * size.y),
+            [glass * 0.48, glass * 0.5, glass * 1.31, glass * 1.76],
+        );
+        return;
+    }
+    m.front(Stone, center, size.x, size.y, ink(0x141e1b));
+    let tint = ink(0x557474);
+    for edge in [-1., 1.] {
+        for j in 0..4 {
+            let a = center + vec3((j as f32 / 4. - 0.5) * size.x, edge * size.y * 0.5, 0.004);
+            let b = a + Vec3::X * (size.x * 0.25);
+            let v = a + vec3(
+                rng.range(0., 0.24) * size.x,
+                -edge * rng.range(0.034, 0.28),
+                0.002,
+            );
+            if edge > 0. {
+                m.tri(Glass, b, a, v, tint * 1.29);
+            } else {
+                m.tri(Glass, a, b, v, tint * 0.64);
+            }
+        }
+    }
+}
+
+/// A narrow trail of leaves with an anchored stem. The scale is smaller
+/// than the ivy curtains on the masonry.
+fn creeper(m: &mut Canvas, start: Vec3, extent: Vec3, cover: f32, key: u64) {
+    if cover < 0.17 {
+        return;
+    }
+    let mut rng = Rng(key);
+    let length = extent.length() * cover;
+    let direction = extent.normalize();
+    let mut previous = start;
+    for i in 1..=(length / 0.155) as usize {
+        let p = start + direction * (i as f32 * 0.155) + vec3(rng.range(-0.088, 0.088), 0., 0.);
+        m.tube(Stone, previous, p, 0.021, 0.016, 4, ink(0x53452c));
+        let w = rng.range(0.21, 0.47);
+        let tint = rgb(&[0x5a703b, 0x779835, 0x48642a], rng.0);
+        m.square(
+            Herb,
+            points(p + Vec3::Z * 0.04, Vec3::X * w, Vec3::Y * (w * 1.46)),
+            [vec3(0., 0.6, 0.8); 4],
+            stamp(3, 2),
+            [tint * 0.68, tint * 0.81, tint * 1.42, tint * 1.3],
+        );
+        previous = p;
+    }
+}
 
 pub(super) fn tram(m: &mut Canvas, age: f32, growth: f32, near: bool) {
     let rust = ink(0x94492c);
@@ -69,10 +127,13 @@ pub(super) fn tram(m: &mut Canvas, age: f32, growth: f32, near: bool) {
             for col in [-1., 0., 1.] {
                 let x = col * 0.68;
                 m.ledge(Metal, vec3(x, 2.28, -0.062), vec3(0.68, 1.21, 0.098), cream);
-                m.gradient(
-                    Glass,
-                    points(vec3(x, 2.28, 0.002), Vec3::X * 0.582, Vec3::Y * 1.05),
-                    [glass * 0.48, glass * 0.5, glass * 1.31, glass * 1.76],
+                glazing(
+                    m,
+                    vec3(x, 2.28, 0.002),
+                    vec2(0.582, 1.05),
+                    glass,
+                    age,
+                    0x5ab1 + (col + 1.) as u64,
                 );
                 if near {
                     m.front(Metal, vec3(x, 2.56, 0.021), 0.59, 0.049, dark);
@@ -98,6 +159,22 @@ pub(super) fn tram(m: &mut Canvas, age: f32, growth: f32, near: bool) {
                     cream,
                 );
             }
+            if near {
+                creeper(
+                    m,
+                    vec3(-0.93, 3.22, 0.102),
+                    vec3(0.16, -2.67, 0.),
+                    growth,
+                    0xb205,
+                );
+                creeper(
+                    m,
+                    vec3(0.87, 0.27, 0.196),
+                    vec3(0.11, 3.09, -0.12),
+                    growth,
+                    0xa37,
+                );
+            }
             lettering(m, vec3(0., 1.1, 0.03), "216", 0.21, cream);
             m.ledge(Metal, vec3(0., 0.4, 0.21), vec3(0.44, 0.16, 0.44), dark);
         });
@@ -113,11 +190,23 @@ pub(super) fn tram(m: &mut Canvas, age: f32, growth: f32, near: bool) {
                     m.block(Metal, vec3(x, 0.48, 0.092), vec3(1.04, 0.109, 0.23), dark);
                 } else {
                     m.front(Stone, vec3(x, 2.25, -0.057), 1.18, 1.23, cream);
-                    m.gradient(
-                        Glass,
-                        points(vec3(x, 2.25, -0.04), Vec3::X * 1.041, Vec3::Y * 1.01),
-                        [glass * 0.5, glass * 0.6, glass * 1.46, glass * 1.67],
+                    glazing(
+                        m,
+                        vec3(x, 2.25, -0.04),
+                        vec2(1.041, 1.01),
+                        glass,
+                        age,
+                        (j + 44) as u64,
                     );
+                    if near && j % 2 == 0 {
+                        creeper(
+                            m,
+                            vec3(x - 0.07, 3.22, 0.09),
+                            vec3(-0.28, -2.81, 0.),
+                            growth,
+                            (j + 99) as u64,
+                        );
+                    }
                     m.front(Metal, vec3(x, 2.56, -0.03), 1.05, 0.04, dark);
                     if near {
                         for n in [-0.5, 0., 0.5] {
@@ -324,11 +413,35 @@ pub(super) fn car(m: &mut Canvas, age: f32, growth: f32, near: bool, key: u64) {
             if side < 0. {
                 pts.reverse();
             }
-            m.gradient(
-                Glass,
-                pts.map(|p| p * v),
-                pts.map(|p| glass * ((p.y - 1.) * 2.02 + 0.38)),
-            );
+            let broken = age > 0.66 + 0.32 * sample(key ^ (if side > 0. { 8281 } else { 7226 }));
+            if broken {
+                // Remaining window teeth and vegetation inside the frame.
+                let p = pts.map(|p| p * v);
+                m.quad(Stone, p, ink(0x17201b));
+                let mut rng = Rng(key ^ 4142);
+                for j in 0..11 {
+                    let t = j as f32 / 11.;
+                    let edge = if side > 0. {
+                        [p[0], p[1], p[3], p[2]]
+                    } else {
+                        [p[1], p[0], p[2], p[3]]
+                    };
+                    let outward = Vec3::X * side * 0.006;
+                    let a = edge[0].lerp(edge[1], t) + outward;
+                    let b = edge[0].lerp(edge[1], t + 1. / 11.) + outward;
+                    let tip = a.lerp(edge[2].lerp(edge[3], t), rng.range(0.04, 0.49)) + outward;
+                    m.tri(Glass, a, b, tip, glass * 1.37);
+                    if near && rng.f() < growth {
+                        tuft(m, a, rng.range(0.16, 0.39), &mut rng, 1);
+                    }
+                }
+            } else {
+                m.gradient(
+                    Glass,
+                    pts.map(|p| p * v),
+                    pts.map(|p| glass * ((p.y - 1.) * 2.02 + 0.38)),
+                );
+            }
             m.rod(
                 Metal,
                 vec3(0.891, 1., -0.31) * v,

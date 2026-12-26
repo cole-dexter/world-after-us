@@ -301,3 +301,56 @@ fn post_failure_save_replays_across_a_missing_checkpoint() {
     restored.now.failures[0].rubble[0].p[1] = f32::INFINITY;
     assert!(restored.now.validate(&restored.map).is_err());
 }
+
+#[test]
+fn outdoor_metal_weathers_even_above_unbroken_soil() {
+    let map = District::new(DEFAULT_SEED);
+    let mut site = *map.sites.iter().find(|s| s.surface.soil()).unwrap();
+    let mut dry = Cell::default();
+    let mut wet = Cell {
+        wet: 0.91,
+        pool: 18.,
+        ..dry
+    };
+    let mut salt = wet;
+    for _ in 0..72 {
+        site.salt = 0.7;
+        weathering(&site, &mut dry, Forcing::default());
+        weathering(
+            &site,
+            &mut wet,
+            Forcing {
+                rain: 12.,
+                ..Default::default()
+            },
+        );
+        site.salt = 1.3;
+        weathering(
+            &site,
+            &mut salt,
+            Forcing {
+                rain: 12.,
+                ..Default::default()
+            },
+        );
+    }
+    assert!(0. < dry.metal && dry.metal < wet.metal && wet.metal < salt.metal);
+    assert!(salt.valid() && salt.damage == 0.);
+}
+
+#[test]
+fn version_one_history_migrates_without_refreshing_the_street() {
+    let mut history = Timeline::new(0);
+    history.seek(YEAR + DAY + 64);
+    let mut json = serde_json::to_value(&history.now).unwrap();
+    for entry in json["cells"].as_array_mut().unwrap() {
+        entry.as_object_mut().unwrap().remove("metal");
+    }
+    let no_fabricated_defaults = serde_json::from_value(json.clone()).unwrap();
+    assert!(Timeline::load(no_fabricated_defaults).is_err());
+    json["version"] = 1.into();
+    let restored = Timeline::load(serde_json::from_value(json.clone()).unwrap()).unwrap();
+    assert!(restored.now == history.now);
+    json["cells"][42]["wet"] = 0.999.into();
+    assert!(Timeline::load(serde_json::from_value(json).unwrap()).is_err());
+}

@@ -12,6 +12,9 @@ pub struct Cell {
     pub wet: f32,
     pub clog: f32,
     pub damage: f32,
+    /// Integrated exposure of unmaintained outdoor metal at this site.
+    #[serde(default = "missing_metal")]
+    pub metal: f32,
     pub grass: f32,
     pub scrub: f32,
     pub tree: f32,
@@ -19,6 +22,12 @@ pub struct Cell {
     pub seeds: f32,
     pub roots: f32,
     pub litter: f32,
+}
+
+// Version-one archives had no metal field. A missing value must fail
+// validation on a current file instead of silently refreshing a fixture.
+fn missing_metal() -> f32 {
+    -1.
 }
 
 impl Cell {
@@ -62,6 +71,7 @@ impl Cell {
                 self.wet,
                 self.clog,
                 self.damage,
+                self.metal,
                 self.grass,
                 self.scrub,
                 self.tree,
@@ -76,6 +86,15 @@ impl Cell {
 
 /// Fast, local five-day changes. The hydrology pass has already committed.
 pub fn weathering(s: &Site, c: &mut Cell, met: Forcing) {
+    // The exposure index exists even over healthy soil. A lamp or bike
+    // next to a tree still weathers without a hard wearing layer to crack.
+    let annual = s.salt
+        * (0.0023
+            + 0.0108 * c.wet
+            + 0.0032 * unit(met.rain / 20.)
+            + 0.0024 * unit(c.pool / 12.)
+            + 0.0018 * c.litter);
+    c.metal = unit(c.metal + annual * (1. - 0.43 * c.metal) / 72.);
     if s.surface.soil() {
         return;
     }

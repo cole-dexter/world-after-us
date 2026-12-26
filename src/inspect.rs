@@ -110,7 +110,11 @@ pub fn read(eye: &Observer, s: &Session) -> Readout {
                     ("Moisture", c.wet),
                     ("Damage", c.damage),
                     ("Seed bank", c.seeds),
-                    ("Grass", c.grass),
+                    if site.surface.road() {
+                        ("Metal wear", c.metal)
+                    } else {
+                        ("Grass", c.grass)
+                    },
                     ("Roots", c.roots),
                 ],
                 reason: why,

@@ -2,7 +2,7 @@ use crate::*;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
-pub const SNAPSHOT_VERSION: u32 = 1;
+pub const SNAPSHOT_VERSION: u32 = 2;
 pub const CHECKPOINT: u64 = 10 * YEAR;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -160,8 +160,29 @@ impl Timeline {
             previous: Vec::with_capacity(CELLS),
         }
     }
-    pub fn load(snapshot: Snapshot) -> Result<Self, &'static str> {
+    pub fn load(mut snapshot: Snapshot) -> Result<Self, &'static str> {
         let mut t = Self::new(snapshot.seed);
+        if snapshot.version == 1 {
+            // Only the metal field was absent in the first review builds.
+            // It is one-way, so the historical values can be replayed from
+            // the seed without changing any existing interaction or event.
+            if !snapshot.cells.iter().all(|cell| cell.metal == -1.) {
+                return Err("Inconsistent version-one metal history");
+            }
+            for cell in &mut snapshot.cells {
+                cell.metal = 0.;
+            }
+            snapshot.version = SNAPSHOT_VERSION;
+            snapshot.validate(&t.map)?;
+            t.seek(snapshot.seconds);
+            for (cell, actual) in snapshot.cells.iter_mut().zip(&t.now.cells) {
+                cell.metal = actual.metal;
+            }
+            if snapshot != t.now {
+                return Err("Version-one history differs from replay");
+            }
+            return Ok(t);
+        }
         snapshot.validate(&t.map)?;
         t.now = snapshot;
         t.remember();

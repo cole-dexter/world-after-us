@@ -174,7 +174,7 @@ pub fn build(m: &mut Canvas, s: Scene) {
                     }
                     m.ground(Road, vec3(0., 0.011, 26.36), 38., 0.087, chalk);
                 } else if bx < 0. {
-                    let rust = ink(0x60564a).lerp(ink(0x985136), ground.damage);
+                    let rust = ink(0x60564a).lerp(ink(0x6c3822), ground.metal);
                     for sign in [-1., 1.] {
                         let z = 30. + sign * 0.79;
                         m.ground(Stone, vec3(0., 0.015, z), 60., 0.29, ink(0x282624));
@@ -184,10 +184,10 @@ pub fn build(m: &mut Canvas, s: Scene) {
                             vec3(0., 0.038, z - 0.021),
                             60.,
                             0.052,
-                            ink(0xb4afa2).lerp(rust, ground.damage),
+                            ink(0xb4afa2).lerp(rust, ground.metal),
                         );
                     }
-                    if !s.far() && ground.damage < 0.84 {
+                    if !s.far() && ground.metal < 0.84 {
                         for x in [-17., 17.] {
                             m.cable(
                                 vec3(x, 5.8, 23.27),
@@ -261,7 +261,7 @@ pub fn build(m: &mut Canvas, s: Scene) {
                     }
                     for x in [-22.68, 22.68] {
                         let p = vec3(x, C, 22.6);
-                        traffic(m, p, ground.damage, s.near());
+                        traffic(m, p, ground.metal, s.near());
                     }
                 }
             },
@@ -357,7 +357,7 @@ pub fn build(m: &mut Canvas, s: Scene) {
     for prop in fixtures(s.block, s.map.seed) {
         let i = index(prop.base.x, prop.base.z);
         let cell = s.state.cells[i];
-        let age = cell.damage;
+        let age = cell.metal;
         let growth = (cell.grass + 0.41 * cell.scrub + 0.25 * cell.litter).min(1.) * age;
         let key = s.map.sites[i].key;
         if s.far() && !matches!(prop.what, Fixture::Tram | Fixture::Car) {
@@ -640,7 +640,7 @@ fn small(m: &mut Canvas, ty: Fixture, age: f32, key: u64) {
             }
         }
         Fixture::Bike => {
-            m.local(Vec3::ZERO, Quat::from_rotation_x(-0.19 - age * 0.84), |m| {
+            m.local(Vec3::ZERO, Quat::from_rotation_x(-0.19 - age * 1.25), |m| {
                 let rear = vec3(-0.53, 0.36, 0.);
                 let front = vec3(0.53, 0.36, 0.);
                 let seat = vec3(-0.21, 0.93, 0.);

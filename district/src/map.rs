@@ -201,6 +201,8 @@ pub struct Site {
     pub drain: bool,
     pub light: f32,
     pub grade: f32,
+    /// Relative salt exposure, increasing eastward toward the docks.
+    pub salt: f32,
     pub key: u64,
     pub low_point: f32,
     /// Available rooting depth beneath the wearing layer, metres.
@@ -294,6 +296,7 @@ impl District {
                 drain,
                 light,
                 grade,
+                salt: 1. + 0.31 * x / HALF_X,
                 key,
                 low_point,
             });
