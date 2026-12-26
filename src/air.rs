@@ -17,7 +17,7 @@ use bevy::{
     },
     shader::ShaderRef,
 };
-use district::{CELL_M, CURB_M, FLOOR_M, H, HALF_X, HALF_Z, W, center, sample, weather};
+use district::{CELL_M, CURB_M, FLOOR_M, H, HALF_X, HALF_Z, W, center, sample};
 
 const DROPS: usize = 4800;
 
@@ -65,7 +65,7 @@ impl Plugin for Air {
         embedded_asset!(app, "air.wesl");
         app.add_plugins(MaterialPlugin::<Drizzle>::default())
             .add_systems(Startup, start)
-            .add_systems(Update, update.after(crate::controls::input));
+            .add_systems(Update, update.after(crate::exposure::adapt));
     }
 }
 
@@ -154,10 +154,11 @@ fn update(
     settings: Res<Settings>,
     ui: Res<Interface>,
     clock: Res<Time<Real>>,
+    presentation: Res<crate::exposure::Exposure>,
 ) {
-    let w = weather(session.map.seed, session.shown);
+    let w = presentation.air;
     let (handle, mut visible) = particles.into_inner();
-    if w.rain_mm_h == 0. {
+    if w.rain_mm_h < 0.004 {
         if *visible != Visibility::Hidden {
             *visible = Visibility::Hidden;
         }
@@ -184,7 +185,7 @@ fn update(
         Quality::Medium => 0.85,
         Quality::High => 1.,
     };
-    let density = (0.21 + 0.41 * w.rain_mm_h).min(1.) * amount;
+    let density = (0.21 + 0.41 * w.rain_mm_h).min(1.) * amount * (w.rain_mm_h * 8.).min(1.);
     let snow = (0.5 - w.temp_c * 0.5).clamp(0., 1.);
     let light = Vec3::new(0.63, 0.76, 0.88).lerp(Vec3::ONE, snow) * (0.15 + 0.87 * w.daylight);
     drops.data = Conditions {

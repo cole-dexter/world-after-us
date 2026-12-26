@@ -7,6 +7,7 @@ mod camera;
 mod clock;
 mod controls;
 mod diagnostics;
+mod exposure;
 mod hud;
 mod inspect;
 mod light;
@@ -48,7 +49,9 @@ fn main() -> AppExit {
     let (w, h) = options.size;
     let eye = camera::Observer::at(options.view);
     let ui = controls::Interface::new(&options);
+    let visual_weather = exposure::Exposure::at(options.seed, session.generation, session.shown);
     App::new()
+        .insert_resource(visual_weather)
         .insert_resource(session)
         .insert_resource(ui)
         .insert_resource(eye)
@@ -76,6 +79,7 @@ fn main() -> AppExit {
             Update,
             (
                 controls::input,
+                exposure::adapt,
                 camera::sync,
                 world::stream,
                 world::wind,

@@ -394,12 +394,13 @@ pub fn wind(
     mut leaves: Query<(&Crown, &mut Transform)>,
     time: Res<Time>,
     session: Res<Session>,
+    presentation: Res<crate::exposure::Exposure>,
     settings: Res<Settings>,
 ) {
     if session.dial.paused || !settings.motion {
         return;
     }
-    let wind = district::weather(session.map.seed, session.shown).wind_ms;
+    let wind = presentation.air.wind_ms;
     for (c, mut t) in &mut leaves {
         let sway = (time.elapsed_secs() * 1.24 + c.phase).sin() * wind * 0.0015;
         t.rotation = Quat::from_rotation_z(sway) * c.home;

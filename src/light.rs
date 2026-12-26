@@ -50,7 +50,7 @@ impl Plugin for Atmospherics {
                 Update,
                 (quality, daylight, crate::reflections::refresh)
                     .chain()
-                    .after(crate::controls::input),
+                    .after(crate::exposure::adapt),
             );
     }
 }
@@ -173,6 +173,7 @@ fn paint(t: Vec3) -> Color {
 }
 fn daylight(
     session: Res<Session>,
+    presentation: Res<crate::exposure::Exposure>,
     settings: Res<Settings>,
     mut ambient: ResMut<GlobalAmbientLight>,
     mut probe: Single<&mut EnvironmentMapLight>,
@@ -190,11 +191,11 @@ fn daylight(
     // The marine layer sits low in the street. Thin it gradually when
     // looking down from the rooftops so a block remains legible in plan.
     let altitude = observer.pose.xyz[1].clamp(0., 99.) as u8;
-    if *last == Some((t, seed, settings.quality, altitude)) {
+    if !presentation.is_changed() && *last == Some((t, seed, settings.quality, altitude)) {
         return;
     }
     *last = Some((t, seed, settings.quality, altitude));
-    let w = district::weather(seed, t);
+    let w = presentation.air;
     let day = w.daylight;
     let night = 1. - day;
     let dusk = 1. - (w.sun_height.abs() * 2.25).min(1.);
@@ -240,19 +241,15 @@ fn daylight(
             sun: dir.extend(day),
             weather: Vec4::new(
                 cloud,
-                (t % 300_000) as f32 * 0.00046,
-                seed as u32 as f32 % 47. + a * 1.2,
+                presentation.cloud_x,
+                seed as u32 as f32 % 47. + a.sin() * 1.2,
                 dusk,
             ),
             horizon: horizon.extend(1.),
             zenith: zenith.extend(1.),
         };
     }
-    let fall = if w.month >= 7 {
-        ((1. - w.summer) * 1.67).min(1.)
-    } else {
-        0.
-    };
+    let fall = presentation.fall;
     let season = vec3(0.74, 0.87, 0.7)
         .lerp(Vec3::ONE, w.summer)
         .lerp(vec3(1.8, 0.54, 0.23), fall);
