@@ -15,6 +15,7 @@ pub const HELP: &str = "The World After Us
   --hide-ui               Start in photo mode
   --capture FILE.png      Save the settled view, then exit
   --profile N             Measure N frames after warm-up, then exit
+  --trace                 Write frame state as JSON lines to stdout
   --verify                Check model and mesh generation without a display";
 
 #[derive(Resource, Debug)]
@@ -30,6 +31,7 @@ pub struct Options {
     pub capture: Option<PathBuf>,
     pub profile: usize,
     pub verify: bool,
+    pub trace: bool,
 }
 impl Options {
     pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Self, String> {
@@ -46,6 +48,7 @@ impl Options {
             capture: None,
             profile: 0,
             verify: false,
+            trace: false,
         };
         while let Some(flag) = args.next() {
             let mut next = || {
@@ -83,6 +86,7 @@ impl Options {
                 "--windowed" => out.windowed = true,
                 "--hide-ui" => out.hide = true,
                 "--verify" => out.verify = true,
+                "--trace" => out.trace = true,
                 "--profile" => out.profile = number(next()?)?.clamp(1, 100_000) as usize,
                 "--capture" => {
                     let file = PathBuf::from(next()?);
@@ -101,6 +105,40 @@ impl Options {
         if out.t > LIMIT {
             return Err("Time outside 0 to 500 years".into());
         }
+        if out.verify && (out.capture.is_some() || out.profile > 0) {
+            return Err("--verify runs without a window and cannot capture or profile".into());
+        }
         Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cli_bounds_and_capture_are_explicit() {
+        let parse = |line: &str| Options::parse(line.split_whitespace().map(String::from));
+        for invalid in [
+            "--size 799x450",
+            "--size 1920x",
+            "--year 500 --days 1",
+            "--seed -1",
+            "--view 7",
+            "--year",
+            "--capture sample.jpg",
+            "--capture sample.png --verify",
+            "--web",
+        ] {
+            assert!(parse(invalid).is_err(), "{invalid}");
+        }
+        let o =
+            parse("--low --size 800x450 --seed 42 --year 1 --days 4 --view 6 --capture photo.png")
+                .unwrap();
+        assert!(o.paused);
+        assert_eq!(
+            (o.seed, o.t, o.view, o.quality),
+            (42, YEAR + 4 * DAY, 5, Some(Quality::Low))
+        );
     }
 }

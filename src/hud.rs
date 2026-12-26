@@ -545,6 +545,7 @@ impl Sheet {
                 *page == ui.page,
             );
         }
+        self.left(x + 480., top + 8., 85., Mono, 12., PALE, "Tab   Next");
         self.chip(
             x + 574.,
             top,
@@ -651,7 +652,14 @@ impl Sheet {
                 );
                 self.row(b, y + 54., w, "Save to selected point", "F5", A::Save);
                 self.row(b, y + 86., w, "Restore selected point", "F9", A::Load);
-                self.row(b, y + 118., w, "Compare to year zero", "C", A::Compare);
+                let comparison = if ui.comparison.is_some() {
+                    "Return from comparison"
+                } else if s.shown < YEAR {
+                    "Compare to year 100"
+                } else {
+                    "Compare to year zero"
+                };
+                self.row(b, y + 118., w, comparison, "C", A::Compare);
                 self.row(b, y + 150., w, "Reset district", "Home", A::Reset);
                 self.row(b, y + 182., w, "Choose a seed", "N", A::Page(Page::Seed));
                 self.left(
@@ -709,7 +717,7 @@ impl Sheet {
                     y + 86.,
                     w,
                     "Look sensitivity",
-                    &format!("{:.2}x", settings.sensitivity),
+                    &format!("L   {:.2}x", settings.sensitivity),
                     A::Sensitivity,
                 );
                 self.row(
@@ -717,7 +725,7 @@ impl Sheet {
                     y + 118.,
                     w,
                     "Invert look",
-                    flag(settings.invert_y),
+                    &format!("U   {}", flag(settings.invert_y)),
                     A::Invert,
                 );
                 self.row(
@@ -725,7 +733,7 @@ impl Sheet {
                     y + 150.,
                     w,
                     "Ambient motion",
-                    flag(settings.motion),
+                    &format!("M   {}", flag(settings.motion)),
                     A::Motion,
                 );
                 self.left(

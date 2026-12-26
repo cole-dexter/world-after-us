@@ -141,7 +141,7 @@ pub fn build(m: &mut Canvas, s: Scene) {
             Quat::from_rotation_y(j as f32 * FRAC_PI_2),
             |m| {
                 let along_rail = (j == 1 && bx == -30.) || (j == 3 && bx == 30.);
-                let mut rng = Rng(key ^ (j + 1) * 57);
+                let mut rng = Rng(key ^ ((j + 1) * 57));
                 let chalk = ink(0xe2dbc2).lerp(road, ground.damage.min(0.96));
                 let yellow = ink(0xe9b955).lerp(road, ground.damage.min(0.98));
                 // The outer half of each crossing belongs to the adjacent block.

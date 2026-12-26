@@ -5,6 +5,7 @@ mod args;
 mod camera;
 mod clock;
 mod controls;
+mod diagnostics;
 mod hud;
 mod inspect;
 mod light;
@@ -27,6 +28,9 @@ fn main() -> AppExit {
             return AppExit::error();
         }
     };
+    if options.verify {
+        return diagnostics::verify(&options);
+    }
     let archive = Archive::default();
     let mut settings = archive.settings();
     if let Some(q) = options.quality {
@@ -49,6 +53,7 @@ fn main() -> AppExit {
         .insert_resource(settings)
         .insert_resource(archive)
         .insert_resource(options)
+        .init_resource::<diagnostics::Captures>()
         .add_plugins(DefaultPlugins.set(WindowPlugin {
             primary_window: Some(Window {
                 title: "The World After Us".into(),
@@ -74,35 +79,9 @@ fn main() -> AppExit {
                 world::wind,
                 inspect::overlay,
                 hud::draw,
-                record,
+                diagnostics::record,
             )
                 .chain(),
         )
         .run()
-}
-fn record(
-    mut commands: Commands,
-    mut frames: Local<usize>,
-    stream: Res<world::Stream>,
-    args: Res<Options>,
-    mut exit: MessageWriter<AppExit>,
-) {
-    use bevy::render::view::screenshot::{Screenshot, save_to_disk};
-    if stream.pending == 0 {
-        *frames += 1;
-        if *frames == 4 {
-            info!(
-                "READY {} vertices {} batches {} trees {} ms",
-                stream.vertices, stream.batches, stream.trees, stream.compiled_ms
-            );
-            if let Some(path) = &args.capture {
-                commands
-                    .spawn(Screenshot::primary_window())
-                    .observe(save_to_disk(path.clone()));
-            }
-        }
-        if *frames == 8 && args.capture.is_some() {
-            exit.write(AppExit::Success);
-        }
-    }
 }

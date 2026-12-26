@@ -71,6 +71,68 @@ fn compile(s: Scene, version: Stamp) -> Built {
     }
 }
 
+/// Exercise the same geometry builders as a live session without opening a GPU.
+/// Every attribute emitted by Canvas contains 32-bit floats.
+pub fn verify_meshes(map: &District, state: &Snapshot) -> usize {
+    fn check(parts: &[(Finish, Mesh)]) -> usize {
+        assert!(parts.len() <= super::mesh::FINISHES.len());
+        let mut count = 0;
+        for (_, mesh) in parts {
+            let vertices = mesh.count_vertices();
+            let indices = mesh.indices().expect("indexed triangles");
+            assert!(vertices > 0 && indices.len().is_multiple_of(3));
+            assert!(indices.iter().all(|i| i < vertices));
+            for (name, data) in mesh.attributes() {
+                assert_eq!(data.len(), vertices, "{}", name.name);
+                assert!(
+                    data.get_bytes()
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
+                        .all(|bytes| f32::from_ne_bytes(*bytes).is_finite()),
+                    "{}",
+                    name.name
+                );
+            }
+            count += vertices;
+        }
+        count
+    }
+    let mut n = 0;
+    for detail in [Detail::Far, Detail::Middle, Detail::Near] {
+        for k in 0..SPECIES {
+            n += check(&botany::prototype(k, detail));
+        }
+        for block in 0..BLOCKS {
+            let scene = Scene {
+                map,
+                state,
+                block,
+                detail,
+            };
+            let built = compile(
+                scene,
+                Stamp {
+                    generation: 0,
+                    detail,
+                    period: 0,
+                    failures: 0,
+                },
+            );
+            assert!(
+                built
+                    .trees
+                    .iter()
+                    .all(|t| t.variety < SPECIES && t.transform.compute_affine().is_finite())
+            );
+            n += check(&built.geometry);
+        }
+    }
+    let mut m = Canvas::default();
+    horizon::coastline(&mut m);
+    n + check(&m.bake())
+}
+
 pub fn init(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -323,6 +385,17 @@ pub fn wind(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn geometry_changes_with_model_state_and_stays_finite() {
+        use district::{DEFAULT_SEED, Timeline};
+        let mut history = Timeline::new(DEFAULT_SEED);
+        let start = verify_meshes(&history.map, &history.now);
+        history.seek(100 * YEAR);
+        let after = verify_meshes(&history.map, &history.now);
+        assert_ne!(after, start);
+        assert!(start > 100_000 && after > 100_000);
+    }
+
     #[test]
     fn lod_has_hysteresis_and_evicts() {
         let q = Quality::Low;

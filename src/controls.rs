@@ -13,7 +13,6 @@ use bevy::{
     },
     math::vec3,
     prelude::*,
-    render::view::screenshot::{Screenshot, save_to_disk},
     window::{CursorGrabMode, CursorOptions, MonitorSelection, WindowMode},
 };
 use district::{LIMIT, Timeline, YEAR};
@@ -217,6 +216,9 @@ fn shortcuts(k: &ButtonInput<KeyCode>, mut push: impl FnMut(Action)) {
         (F12, Capture),
         (KeyP, Graphics),
         (KeyT, LargeText),
+        (KeyL, Sensitivity),
+        (KeyU, Invert),
+        (KeyM, Motion),
         (KeyV, NextView),
         (Enter, Next),
         (Backspace, Back),
@@ -301,7 +303,7 @@ pub fn input(
     if devices.button.just_pressed(MouseButton::Left) && !eye.captured {
         if let Some(action) = ui.hit() {
             actions.push(action);
-        } else if ui.page == Page::World && !ui.hide {
+        } else if ui.page == Page::World {
             actions.push(A::Grab);
         }
     }
@@ -329,7 +331,14 @@ pub fn input(
         }
     } else {
         devices.typing.clear();
-        shortcuts(key, |a| actions.push(a));
+        if ui.page != Page::World && key.any_just_pressed([ArrowLeft, ArrowRight, Tab]) {
+            let pages = [Page::Explore, Page::Time, Page::Options];
+            let i = pages.iter().position(|p| *p == ui.page).unwrap_or_default();
+            let back = key.just_pressed(ArrowLeft) || key.any_pressed([ShiftLeft, ShiftRight]);
+            actions.push(A::Page(pages[(i + if back { 2 } else { 1 }) % pages.len()]));
+        } else {
+            shortcuts(key, |a| actions.push(a));
+        }
     }
     let mut walk = Vec3::ZERO;
     let mut pan = Vec2::ZERO;
@@ -556,14 +565,11 @@ pub fn input(
                     .unwrap_or_default()
                     .as_millis();
                 let dir = archive.0.join("captures");
-                if std::fs::create_dir_all(&dir).is_ok() {
-                    commands
-                        .spawn(Screenshot::primary_window())
-                        .observe(save_to_disk(dir.join(format!("bellwater-{ts}.png"))));
-                    ui.toast("Capturing image in the saves folder");
-                } else {
-                    ui.toast("Could not create the captures folder");
-                }
+                crate::diagnostics::capture(
+                    &mut commands,
+                    dir.join(format!("bellwater-{ts}.png")),
+                    false,
+                );
             }
             A::Quit => {
                 exit.write(AppExit::Success);
