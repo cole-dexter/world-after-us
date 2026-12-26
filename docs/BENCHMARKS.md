@@ -1,8 +1,58 @@
 # Measuring Bellwater
 
-## Continuing decay after collapse
+## Storms, forest succession and structural loads
 
-A local Linux release run of the century example on the four-vCPU workspace reached year 1,000 in 22.266 seconds. It rewound to year 53 plus one month and 1,337 seconds in 53.141 ms. The final snapshot serialized to 2,328,294 bytes. The measurements exclude rendering. See the [material history by year](DECAY.md#reproduce-the-default-run) for seed 1979. These model timings vary with concurrent loads.
+The [revision 5 code](https://github.com/cole-dexter/world-after-us/commit/8ee16361ad364780d5fa3f6452473296a3735cb5) ran locally on Linux x86-64 in a shared Debian VM with an AMD EPYC 9V74, a four-CPU quota and 16 GiB memory limit. Builds used the locked Rust 1.101.0 release profile and Bevy 0.20.1. Other build and rendering work shared the machine, so durations on this page can vary significantly.
+
+The [century example](../district/examples/century.rs) started a fresh district using seed 1979 and the default Bellwater climate. These are cumulative wall times for one run with no window or graphics. Peak resident memory was 87,944 KiB. The full run used 72,000 five-day updates and 12,000 monthly updates.
+
+| Year | Elapsed | Standing bay floors | Occupied tree sites |
+| ---: | ---: | ---: | ---: |
+| 0 | 0 s | 1,268 | 232 |
+| 100 | 5.951 s | 919 | 895 |
+| 300 | 18.498 s | 76 | 1,930 |
+| 500 | 29.632 s | 6 | 2,136 |
+| 1,000 | 58.845 s | 0 | 2,213 |
+
+Rewind to year 53 plus one month and 1,337 seconds took 337.864 ms. Returning to the final checkpoint reproduced the snapshot exactly. The timeline retained 101 checkpoints and the final JSON snapshot occupied 3,408,875 bytes. The [material census](DECAY.md#reproduce-the-default-run) and [tree census](LIVING.md#reproduce-a-census) give more detail.
+
+Reproduce this run and the [water budget](HYDROLOGY.md) locally from the repository root.
+
+```sh
+cargo run --release --locked -p district --example century -- 1979
+cargo run --release --locked -p district --example storm_check -- 10
+```
+
+### Desktop and audio
+
+The Linux x64 ZIP was 51,900,936 bytes and extracted to 113,573,607 bytes. An unconfigured launch of the extracted binary with no application arguments reached the default scene, saved a PNG and a world, and exited cleanly with **Ctrl Q**. The 104 s startup time includes shader processing and heavy contention from other software graphics sessions. The test machine did not have a physical GPU. The renderer was Mesa Vulkan llvmpipe, LLVM 19.1.7 (256 bits), under Xvfb.
+
+A 20-frame profile of the paused opening street on Low at 800 × 450 used two llvmpipe threads, with a second renderer and the Windows cross-build sharing the VM. Median frame interval was 1,689.93 ms and the 95th percentile was 2,913.64 ms. The app's main-world updates measured 10.816 and 55.688 ms at those percentiles. Peak process residency, including the software renderer, was 1,579,392 KiB. The scene reported 224 static batches and 232 trees. This short, CPU-rendered test is too slow for interactive exploration and cannot establish performance on a discrete GPU. Repeat on the target machine with a fresh data directory.
+
+```sh
+target/release/world-after-us --windowed --paused --low --size 800x450 --profile 20
+```
+
+The full [desktop test](../scripts/desktop_test.py) drove a separate copy of the same Linux release executable before symbol stripping. It recorded 330 frames of input and state, from walking and flying through switching climates, all four graphics presets, fullscreen, the guided tour and a clean exit. At Low, 20 resident blocks on Tideway fell to 14 at the eastern breakwater and returned to 20. Across the run the worker queued at most four concurrent block tasks and the scene uploaded at most three finished blocks per frame. The test observed 394 block completions with 32.04 seconds of summed mesh work, which includes parallel tasks. From year 100 the visit to year 1,000 took 145.26 s for the clock and another 30.70 s for meshes to settle under software rendering. A save at the limit restored correctly after a jump to year 23.
+
+| Settled opening view | Near / middle / distant blocks | Static vertices |
+| --- | --- | ---: |
+| Low | 4 / 0 / 16 | 1,418,517 |
+| Balanced | 4 / 10 / 6 | 1,747,597 |
+| High | 6 / 14 / 0 | 2,427,394 |
+| Ultra | 10 / 10 / 0 | 3,284,534 |
+
+When the advanced presets were enabled, wgpu emitted a portability warning about a vertex position without `@invariant` in a pipeline using equal-depth comparisons. The session rendered and returned to Low successfully. Small differences in depth between passes may still cause visual artefacts on some drivers.
+
+A second test ran the **extracted** Linux executable at 800 × 450 on Low. It began five simulated seconds before the bakery failed on day 27,630. The test detected a new floor loss, observed fragments in flight, waited for them to settle and exited cleanly. The default district also passed a headless mesh check across all three geometry levels with 7,104,630 vertices inspected. That count combines detail levels that are never all displayed at once.
+
+The Windows x64 GNU ZIP was 58,305,825 bytes and extracted to 120,712,454 bytes. Its dependency table had no external MinGW runtime DLLs. Under Wine 10 on the same Linux machine, the extracted executable passed `--verify` with the same 7,104,630 vertices and rendered a 960 × 540 Balanced view of Tideway. It saved the PNG and exited cleanly. The scene reported 1,747,597 static vertices and 246 batches. This tests the cross-build under Wine, without measuring Windows graphics drivers.
+
+The default session handled a missing sound device by continuing in silence. A separate private ALSA loopback exercised the output callback at 48 kHz. Over 96,000 stereo frames, 95,955 had differing left and right samples. RMS level was −26.35 dBFS. The test muted and reopened the stream with **B**. This verifies routing and level at the software device. Speakers, physical controllers and native Windows hardware were unavailable.
+
+## Continuing decay after collapse in revision 4
+
+A local Linux release run of the century example on the four-vCPU workspace reached year 1,000 in 22.266 seconds. It rewound to year 53 plus one month and 1,337 seconds in 53.141 ms. The final snapshot serialized to 2,328,294 bytes. The measurements exclude rendering. The newer measurements above supersede this timing. These model timings vary with concurrent loads.
 
 ## A thousand years in the previous model
 

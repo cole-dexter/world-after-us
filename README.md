@@ -10,19 +10,19 @@
 
 ## Explore Bellwater
 
-The images below show the **development build**. [Compare the new scanned materials](docs/SCANS.md) or [see the v0.1.0 gallery](docs/GALLERY.md). The downloads and walkthrough above are for v0.1.0, which stops at year 500.
+The images below show the **development build**. [Follow a storm and a thousand years of growth](docs/FIELD.md) or [see the v0.1.0 gallery](docs/GALLERY.md). The downloads and walkthrough above are for v0.1.0, which stops at year 500.
 
-![Sun falling across the tram tracks and the bakery on Tideway](docs/images/scans/tideway.png)
+![Sun falling across the tram tracks and the bakery on Tideway](docs/images/tides/afternoon.png)
 
 Walk a fictional harbor district in the first afternoon after everyone has gone. Fly above the clock tower or keep a camera fixed on one street for a thousand years. There is no protagonist, score or emergency. The only thing to do is look, leave time running, and look again.
 
-![Eighty years later, rain glints through the ferns between the rails](docs/images/scans/tideway-80.png)
+![A shower settles over Tideway. Patches of wet asphalt reflect the sky between the rails](docs/images/tides/storm.png)
 
-*Same camera, same seed, same spring afternoon, eighty years apart. Both images came from the native desktop window.* [See the earlier lighting study and year 1,000](docs/LIGHTING.md) · [Follow the stages of decay](docs/DECAY.md) · [Winter and close-up views](docs/COMPARISON.md)
+*Same camera and seed, 34 days and 13 hours apart. Both images came from the native desktop window.* [Inspect a storm](docs/HYDROLOGY.md) · [Follow the stages of decay](docs/DECAY.md) · [Compare scanned materials](docs/SCANS.md)
 
 Near the ochre car, look for pitting in the paint and wear across the tyre tread. On the cinema wall, rain darkens the cracked plaster. After the trees take root, watch for fallen branches among the ferns. [See the CC0 scans and photographs behind these surfaces](docs/CREDITS.md#photographic-material-sources).
 
-In the [development build](docs/BUILD.md), press **P** to switch from **Balanced** to **High** for depth in the mortar joints, soft shadows, volumetric fog and screen-space reflections. [View a full HD capture](docs/images/scans/high.png).
+In the [development build](docs/BUILD.md), press **P** for **High**, then again for **Ultra**. Look for relief in the mortar joints, shadows through the mist and reflections of the shopfronts. [See the view in Ultra](docs/images/tides/ultra.png).
 
 ## Take a first walk
 
@@ -52,11 +52,13 @@ In the [development build](docs/BUILD.md), press **K**, type **1000** and press 
 | Inspect a wall or the ground, cycle map layers | **I**, **O** |
 | Choose a save point, save, restore | **F6** cycles three points. **F5** replaces the current point. **F9** loads it |
 | Return to the beginning, change the numeric seed | **Home**, **N** |
+| Choose a climate for a new district (development) | **N**, then **C** to cycle scenarios. Type the seed and press **Enter** |
+| Toggle environmental sound (development) | **B** |
 | Graphics, fullscreen, larger type | **P**, **F11**, **T** |
 | Motion, look sensitivity, vertical inversion | **M**, **L**, **U** |
 | Hide controls, capture a PNG, quit | **F2**, **F12**, **Ctrl Q** |
 
-A standard dual-stick controller can drive the camera and menus. See the [quick reference](docs/QUICKSTART.txt) for buttons and number entry. The experience is silent.
+A standard dual-stick controller can drive the camera and menus. See the [quick reference](docs/QUICKSTART.txt) for buttons and number entry. The development build synthesizes [stereo environmental sound](docs/ARCHITECTURE.md#environmental-sound) as you move. The v0.1.0 release is silent. Linux previews also require the ALSA runtime (`libasound.so.2`).
 
 The program remembers settings and the selected save slot. Each new launch begins at Tideway in year zero. Save explicitly before quitting and use **F9** to resume. The data folder contains `settings.json`, `point-1.json` through `point-3.json` and `captures/`.
 
@@ -68,14 +70,16 @@ The program remembers settings and the selected save slot. Each new launch begin
 
 ## What changes
 
-The default seed, **1979**, places 66 buildings in 20 blocks between the breakwater and the viaduct. Rain moves across 4,636 sample sites. Roots open the paving and litter can clog drains. Water, salt, freezing and vegetation affect the materials in four connected bays per building. A corner can lose a floor when the remaining supports no longer carry its load. The new opening admits rain and changes the support available next door. The same history drives walls, vines, puddles, rubble and the inspector.
+The default seed, **1979**, places 66 buildings in 20 blocks between the breakwater and the viaduct. Rain moves across 4,636 sites. Each four-metre square has 64 height samples that share its volume of standing water. Roots open the paving and litter can clog drains. Water, salt, freezing and vegetation affect the materials in four connected bays per building. A corner can lose a floor when the remaining supports no longer carry its load. The new opening admits rain and changes the support available next door. The same history drives walls, vines, puddles, rubble and the inspector.
 
 In the development build, rusted car bodies fold onto their frames, old paving breaks into islands and collapsed masonry settles beneath fine debris. Try **K** at years **100**, **300** and **1000**. Use **I** over the road or the former footprint of a building to inspect local steel loss, breakup and burial.
 
-New worlds track snow, temperature crossings, changing light and the extra infiltration and rooting depth opened by fragmented surfaces. Earlier saves reconstruct the missing exposure history once. The first load can take a while. Use a separate slot to keep a copy for your older executable.
+New worlds track snow, temperature crossings, tides, tree disease and the extra infiltration and rooting depth opened by fragmented surfaces. Try the [four climate scenarios](docs/CLIMATE.md), including a higher harbour that slows drainage through the eastern gates. Earlier saves reconstruct the missing exposure history once. The first load can take a while. Use a separate slot to keep a copy for your older executable.
 
 This is an illustrative model. Its coefficients cannot predict real structural failures or material lifetimes. Most rooms are glimpses through shop windows and exposed sections. Walking uses simplified collision footprints. Flight can pass through geometry. The district ends at the seawall. The skyline uses the island's weathering as a proxy.
 
+* [Field guide](docs/FIELD.md) takes you from the cinema to the tidal gauge, with repeatable views and a sound recording command.
+* [Storm drainage](docs/HYDROLOGY.md), [structural and forest changes](docs/LIVING.md) and [the five-seed comparison](docs/ENSEMBLE.md) document the model in detail.
 * [What survives a thousand years](docs/DECAY.md) shows the same street through time, local measurements and the assumptions behind them.
 * [Field notes and model limits](docs/MODEL.md) explain the interactions and how to observe them.
 * [Architecture](docs/ARCHITECTURE.md) describes the worker, deterministic checkpoints, block streaming, shadows and GPU effects.

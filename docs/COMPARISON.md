@@ -37,8 +37,8 @@ app=target/release/world-after-us
 "$app" --windowed --size 1280x720 --medium --seed 1979 --hide-ui --view 1 --days 239 --hours 21 --capture tideway-winter.png
 ```
 
-To see a structural change, start the development build with the command below and press **Space** after it loads. Seed 1979 reaches the bakery's first floor loss five simulated seconds later, on day 20,040. The [benchmark](../district/examples/century.rs) reports this day from the simulated failure log.
+To see a structural change, start the development build with the command below and press **Space** after it loads. Seed 1979 reaches the bakery's first floor loss five simulated seconds later, on day 27,630. The [benchmark](../district/examples/century.rs) reports this day from the simulated failure log.
 
 ```sh
-target/release/world-after-us --windowed --low --seed 1979 --view 6 --paused --seconds 1731455995
+target/release/world-after-us --windowed --low --seed 1979 --view 6 --paused --seconds 2387231995
 ```

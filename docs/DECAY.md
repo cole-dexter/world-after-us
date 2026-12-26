@@ -4,6 +4,8 @@ On Tideway, compare **K** → **100**, **300**, then **1000**. Keep the camera f
 
 ## One street through time
 
+[See the current forest and storm captures](FIELD.md). The comparisons here record earlier model revisions. The run table below uses the current model.
+
 | Year 100 | Year 300 |
 | --- | --- |
 | ![First century, the car and tram still stand](images/decay/tideway-100.png) | ![The same track bed after three centuries](images/decay/tideway-300.png) |
@@ -12,7 +14,7 @@ On Tideway, compare **K** → **100**, **300**, then **1000**. Keep the camera f
 | --- | --- |
 | ![Tram and car still standing in the previous build](images/decay/previous-1000.png) | ![Woodland grows over the former street and tramway](images/decay/tideway-1000.png) |
 
-These are unedited native window captures from Linux with Mesa llvmpipe, Balanced quality, camera 1 and seed 1979. The previous model is [9c7c383](https://github.com/cole-dexter/world-after-us/commit/9c7c383b1eacdbbf9c072fa02589479538c097fa). To reproduce the right-hand view with a local build, run the following command.
+These are unedited native window captures from Linux with Mesa llvmpipe, Balanced quality, camera 1 and seed 1979. The previous model is [9c7c383](https://github.com/cole-dexter/world-after-us/commit/9c7c383b1eacdbbf9c072fa02589479538c097fa). To visit this camera at the same date in your local build, run the following command. New simulations use different drainage, weather exposure and succession rules.
 
 ```sh
 target/release/world-after-us --windowed --size 1280x720 --medium --year 1000 --view 1 --capture tideway-1000.png
@@ -41,7 +43,7 @@ A [review of atmospheric corrosion models](https://doi.org/10.3390/ma10040422) d
 
 * The [FHWA study of environment and pavement performance](https://www.fhwa.dot.gov/publications/research/infrastructure/pavements/ltpp/16078/index.cfm) supports including climate-related deterioration. Traffic, maintenance and drainage vary greatly across real roads. Bellwater has no traffic or repair after abandonment.
 * [Heyne's field study of abandoned paved roads](https://doi.org/10.25669/951r-fqe3) found soil and vegetation recovery alongside residual pavement in Puerto Rico. That tropical study motivates separating plant recovery from material removal. Its dates cannot be transferred to this fictional, seasonally freezing port.
-* These relationships guide the mechanisms. No observations calibrate the specific district, collapse dates or thousand-year rates. The model omits changes in sea level and regional climate, fire, excavation and major ground movements. It cannot predict the safety or lifespan of a real structure.
+* These relationships guide the mechanisms. No observations calibrate the specific district, collapse dates or thousand-year rates. The [climate scenarios](CLIMATE.md) include tidal changes and alternative sea level and temperature baselines. The model omits long-term climate trends, fire, excavation and major ground movements. It cannot predict the safety or lifespan of a real structure.
 
 ## Reproduce the default run
 
@@ -55,9 +57,9 @@ The road columns average the equal-area asphalt and tramway samples. Steel loss 
 | Year | Road breakup | Loose cover | Steel loss | Standing bay floors | Collapsed bays | Masonry disintegration |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | 0 | 0% | 0 mm | 0 mm | 1,268 | 0 | — |
-| 100 | 46.16% | 7.9 mm | 1.10 mm | 667 | 79 | 12.89% |
-| 300 | 90.83% | 62.1 mm | 2.93 mm | 43 | 249 | 69.80% |
-| 500 | 98.25% | 124.7 mm | 4.73 mm | 0 | 264 | 91.65% |
-| 1,000 | 99.96% | 264.1 mm | 9.21 mm | 0 | 264 | 99.83% |
+| 100 | 28.73% | 5.9 mm | 0.91 mm | 919 | 37 | 8.81% |
+| 300 | 83.74% | 54.2 mm | 2.64 mm | 76 | 237 | 68.31% |
+| 500 | 95.88% | 112.9 mm | 4.35 mm | 6 | 259 | 91.99% |
+| 1,000 | 99.79% | 209.0 mm | 8.58 mm | 0 | 264 | 99.83% |
 
 These are reproducible outputs for one seed. The decimal places help detect changes between revisions. They convey no corresponding real-world precision.

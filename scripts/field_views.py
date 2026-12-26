@@ -15,7 +15,7 @@ TRACKS = {
               (STORM, STREET), (STORM, GUTTER)],
     "growth": [(80 * YEAR, CAR), (150 * YEAR, STREET),
                (300 * YEAR, STREET), (1000 * YEAR, STREET)],
-    "tide": [(0, QUAY), (6 * 3600, QUAY)],
+    "tide": [(0, QUAY), (18 * 3600, QUAY)],
 }
 
 
