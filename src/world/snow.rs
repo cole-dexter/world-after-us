@@ -1,0 +1,229 @@
+//! Snow is a surface treatment of the model's water-equivalent store. The
+//! footprint grows around stable windrows as the store fills. The few cm of
+//! relief are illustrative and leave the walkable surface unchanged.
+use super::{
+    Canvas, Finish, Scene, ink,
+    mesh::Rng,
+    streets::{Fixture, fixtures},
+};
+use bevy::{
+    math::{vec2, vec3},
+    prelude::*,
+};
+use district::{
+    CELL_M, CURB_M, FLOOR_M, HALF_X, HALF_Z, Style, Surface, block_center, center, index, sign,
+};
+
+/// Crop the mask to its physical support, keeping its original UVs. In
+/// particular a field split at a track, ridge or curb keeps a continuous edge.
+fn drift(m: &mut Canvas, field: Rect, support: Rect, y: f32, slope: f32, tint: Vec3) {
+    let a = field.min.max(support.min);
+    let b = field.max.min(support.max);
+    if (b - a).min_element() < 0.01 {
+        return;
+    }
+    let corners = [vec2(a.x, b.y), b, vec2(b.x, a.y), a];
+    let p = corners.map(|v| vec3(v.x, y + slope * (v.y - support.center().y), v.y));
+    let uv = corners.map(|v| (v - field.min) / field.size());
+    let normal = uv.map(|t| vec3(0.38 * (t.x - 0.5), 1., 0.38 * (t.y - 0.5) - slope).normalize());
+    let color = uv.map(|t| tint * (1.06 - 0.42 * (t - Vec2::splat(0.5)).length_squared()));
+    m.square(Finish::Snow, p, normal, uv, color);
+}
+
+/// A four-metre sample may straddle two bays. Clip its drift to each
+/// surviving slab separately, following the same eaves as architecture::roof.
+fn rooftop(m: &mut Canvas, s: Scene, lot: usize, field: Rect, rise: f32, tint: Vec3) {
+    let l = &s.map.lots[lot];
+    for (k, bay) in s.state.buildings[lot].iter().enumerate() {
+        let support = Rect::from_center_size(l.bay_center(k).into(), vec2(l.w, l.d));
+        let mut h = CURB_M + FLOOR_M * bay.levels as f32 + rise;
+        let mut slope = 0.;
+        if bay.levels == l.floors
+            && matches!(l.style, Style::Market | Style::Foundry | Style::Terrace)
+        {
+            slope = -sign(k, 2) * 2.36 / (l.d + 0.12);
+            h += 2.66 - slope.abs() * l.d * 0.5;
+        }
+        drift(m, field, support, h, slope, tint);
+    }
+}
+
+fn street_bounds(p: Vec2, block: Vec2, surface: Surface) -> Rect {
+    let extent = vec2(HALF_X, HALF_Z);
+    let mut support = Rect::from_corners(-extent, extent);
+    if surface.road() {
+        for i in 0..2 {
+            if p[i] - block[i] > 24. {
+                support.min[i] = block[i] + 24.08;
+            } else if block[i] - p[i] > 24. {
+                support.max[i] = block[i] - 24.08;
+            }
+        }
+    } else {
+        support = Rect::from_center_size(block, Vec2::splat(47.7));
+    }
+    // Tracks are centred at ±0.79 m. Keep the steel heads and a thin
+    // dark reveal visible even under heavy accumulation.
+    if p.x < 0. {
+        support.max.x = support.max.x.min(-0.91);
+    } else if p.x > 0. {
+        support.min.x = support.min.x.max(0.91);
+    }
+    support
+}
+
+pub fn build(m: &mut Canvas, s: Scene) {
+    let block = Vec2::from_array(block_center(s.block));
+    let mut snowy = false;
+    for &i in &s.map.chunks[s.block] {
+        let c = &s.state.cells[i];
+        if c.snow < 0.1 {
+            continue;
+        }
+        snowy = true;
+        let site = s.map.sites[i];
+        let p = Vec2::from_array(center(i));
+        let mut bounds = street_bounds(p, block, site.surface);
+        // Keep powder on the ground side of storefronts, including the
+        // recessed doors and entrance steps of the near mesh.
+        if !site.surface.road() && site.lot.is_none() {
+            for neighbor in site.neighbors {
+                if s.map.sites[neighbor].lot.is_some() {
+                    let delta = Vec2::from_array(center(neighbor)) - p;
+                    for axis in 0..2 {
+                        if delta[axis] > 0. {
+                            bounds.max[axis] = p[axis] + CELL_M * 0.5 - 0.17;
+                        } else if delta[axis] < 0. {
+                            bounds.min[axis] = p[axis] - CELL_M * 0.5 + 0.17;
+                        }
+                    }
+                }
+            }
+        }
+        let mut rng = Rng(site.key ^ 0x5a07);
+        // Partial melt leaves smaller islands. A deep pack joins the
+        // neighbouring islands, with slush lingering at pool edges.
+        let fill = (c.snow / 38.).min(1.).sqrt();
+        let soil = (c.pool * 0.022 + c.litter * 0.27).min(0.55) * (1. - fill * 0.69);
+        let tint = ink(0xf1f7ff).lerp(ink(0x918e86), soil) * rng.range(0.89, 1.03);
+        let depth = (c.snow * 0.0012).min(0.041);
+        let count = if s.near() {
+            3
+        } else if s.far() {
+            1
+        } else {
+            2
+        };
+        for j in 0..count {
+            let (offset, size) = if j == 0 {
+                (0.91, CELL_M * 2.28)
+            } else {
+                (1.98, CELL_M * 1.04)
+            };
+            let origin = p + vec2(rng.range(-offset, offset), rng.range(-offset, offset));
+            let span = vec2(rng.range(0.83, 1.18), rng.range(0.82, 1.14)) * size * fill;
+            let field = Rect::from_center_size(origin, span);
+            let rise = 0.027 + depth * rng.range(0.59, 1.) + rng.range(0., 0.008);
+            if let Some(lot) = site.lot {
+                rooftop(m, s, lot, field, rise, tint);
+                continue;
+            }
+            let h = site.surface.height() + rise;
+            if site.surface == Surface::Tramway {
+                for (lo, hi) in [(-4., -0.91), (-0.67, 0.67), (0.91, 4.)] {
+                    let mut lane = bounds;
+                    lane.min.x = lo;
+                    lane.max.x = hi;
+                    drift(m, field, lane, h, 0., tint);
+                }
+            } else {
+                drift(m, field, bounds, h, 0., tint);
+            }
+        }
+    }
+    if snowy {
+        furniture(m, s);
+    }
+}
+
+fn furniture(m: &mut Canvas, s: Scene) {
+    for prop in fixtures(s.block, s.map.seed) {
+        let i = index(prop.base.x, prop.base.z);
+        let c = s.state.cells[i];
+        if c.snow < 0.1 {
+            continue;
+        }
+        let key = s.map.sites[i].key;
+        m.local(prop.base, Quat::from_rotation_y(prop.angle), |m| {
+            let mut cap = |z: f32, y, w, d, slope| {
+                let bounds = Rect::from_center_size(vec2(0., z), vec2(w, d));
+                let fill = (c.snow / 17.).min(1.).sqrt();
+                let field = Rect::from_center_size(bounds.center(), bounds.size() * (fill * 1.84));
+                let rise = 0.007 + (0.0007 * c.snow).min(0.018);
+                drift(m, field, bounds, y + rise, slope, ink(0xe5eff9));
+            };
+            match prop.what {
+                Fixture::Tram => cap(0., 3.55, 1.94, 10.48, 0.),
+                Fixture::Car => {
+                    let rear = if key % 5 == 1 { -1.37 } else { -0.95 };
+                    let sag = c.metal * 0.125;
+                    cap((rear + 0.53) * 0.5, 1.52 - sag, 1.13, 0.53 - rear, 0.);
+                    cap(1.5, 0.934 - sag, 1.61, 0.62, -0.052 / 0.62);
+                }
+                Fixture::Shelter if !s.far() => cap(0., 2.735, 5., 1.8, 0.),
+                Fixture::Bench if !s.far() && c.metal <= 0.55 => cap(0.04, 0.52, 2.11, 0.56, 0.),
+                _ => {}
+            }
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::world::Detail;
+    use bevy::mesh::VertexAttributeValues;
+    use district::{DEFAULT_SEED, Timeline, block_at};
+
+    #[test]
+    fn snow_tracks_storage_on_every_lod_and_leaves_rails_clear() {
+        let mut timeline = Timeline::new(DEFAULT_SEED);
+        let block = block_at(0., 0.);
+        let deposits = |t: &Timeline, detail| {
+            let mut m = Canvas::default();
+            build(
+                &mut m,
+                Scene {
+                    block,
+                    detail,
+                    map: &t.map,
+                    state: &t.now,
+                },
+            );
+            m.bake()
+        };
+        assert!(deposits(&timeline, Detail::Near).is_empty());
+        let i = index(0., 0.);
+        timeline.now.cells[i].snow = 55.;
+        for detail in [Detail::Near, Detail::Middle, Detail::Far] {
+            let parts = deposits(&timeline, detail);
+            assert_eq!(parts.len(), 1);
+            let (kind, mesh) = &parts[0];
+            assert_eq!(*kind, Finish::Snow);
+            assert!(mesh.count_vertices() <= 36);
+            let Some(VertexAttributeValues::Float32x3(vertices)) =
+                mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+            else {
+                panic!("expected positions");
+            };
+            for quad in vertices.as_chunks::<4>().0 {
+                assert!(quad.iter().all(|v| v[1] > 0. && v[1] < CURB_M));
+                for rail in [-0.79, 0.79] {
+                    assert!(quad[0][0] > rail + 0.08 || quad[1][0] < rail - 0.08);
+                }
+            }
+        }
+        timeline.now.cells[i].snow = 0.;
+        assert!(deposits(&timeline, Detail::Far).is_empty());
+    }
+}

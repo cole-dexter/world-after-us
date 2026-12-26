@@ -27,9 +27,12 @@ pub enum Finish {
     Pond,
     Evergreen,
     Sign,
+    Bark,
+    Snow,
 }
-pub const FINISHES: [Finish; 14] = [
+pub const FINISHES: [Finish; 16] = [
     Stone, Brick, Road, Metal, Glass, Water, Pane, Shade, Leaf, Herb, Moss, Pond, Evergreen, Sign,
+    Bark, Snow,
 ];
 use Finish::*;
 
@@ -116,15 +119,19 @@ impl Canvas {
             return;
         }
         let scale = match f {
-            Brick => 2.88,
-            Road => 5.,
+            Brick => 1.44,
+            Bark => 1.,
+            Stone => 2.,
+            Road => 2.08,
             Water => 11.,
             Metal => 1.7,
             _ => 3.8,
         };
         let size = vec2(dx.length(), dy.length()) / scale;
         let world = self.at(p[0]);
-        let origin = vec2(world.x + world.z, -world.y) / scale;
+        // Keep courses continuous across split walls and rotated blocks.
+        let along = |v| world.dot(self.frame.transform_vector3(v).normalize_or_zero());
+        let origin = vec2(along(dx), -along(dy)) / scale;
         let u = origin.x.fract();
         let v = origin.y.fract();
         let uv = [

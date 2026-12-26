@@ -253,3 +253,62 @@ pub(super) fn counter(m: &mut Canvas, wall: &Wall, x: f32, rng: &mut Rng) -> boo
         _ => false,
     }
 }
+
+/// The cloth bows between the two rails. Its shaded reverse is visible
+/// from beneath the canopy, right up to the scalloped valance.
+pub(super) fn awning(m: &mut Canvas, wall: &Wall) {
+    let near = wall.s.near();
+    let stripes = if near { 19 } else { 11 };
+    let size = (wall.w - 0.83) / stripes as f32;
+    let rot = wall.b.rot;
+    let trim = ink(0xf7e5bb);
+    let width = Vec3::X * size;
+    let bar = vec3(0., 2.26, 1.775);
+    if near {
+        let half = Vec3::X * (wall.w * 0.5 - 0.4);
+        let pivot = bar - vec3(0., 0.036, 0.045);
+        m.rod(Metal, pivot - half, pivot + half, 0.041, wall.front.iron);
+    }
+    for j in 0..stripes {
+        let age = sample(wall.key ^ (123 + j as u64));
+        if rot > 0.23 && age < rot * 0.4 {
+            continue;
+        }
+        let tint = if j % 2 == 0 {
+            wall.front.paint * 1.44
+        } else {
+            trim
+        };
+        let tint = tint * (0.94 + age * 0.11 - rot * 0.22);
+        let offset = width * ((j as f32 + 0.5) - stripes as f32 * 0.5);
+        let lip = bar + offset;
+        let back = vec3(0., 2.72, 0.145) + offset;
+        if near {
+            let sag = lip.lerp(back, 0.48) - Vec3::Y * (0.081 + 0.07 * rot);
+            for (a, b) in [(lip, sag), (sag, back)] {
+                let pt = (a + b) * 0.5;
+                m.rect(Stone, pt, width, b - a, tint);
+                m.rect(Stone, pt, -width, b - a, tint * 0.73);
+            }
+            let hem = lip - Vec3::Y * (0.19 + age * 0.018);
+            let span = width * 0.5;
+            let fold = span * 0.59;
+            let low = hem - Vec3::Y * 0.065;
+            let shadow = tint * 0.56;
+            m.gradient(
+                Stone,
+                [hem - span, hem + span, lip + span, lip - span],
+                [tint, tint, shadow, shadow],
+            );
+            m.quad(
+                Stone,
+                [hem - span, low - fold, low + fold, hem + span],
+                tint,
+            );
+            m.tri(Stone, low - fold, low - Vec3::Y * 0.021, low + fold, tint);
+        } else {
+            m.rect(Stone, (lip + back) * 0.5, width, back - lip, tint);
+            m.front(Stone, lip - Vec3::Y * 0.116, size, 0.232, tint);
+        }
+    }
+}

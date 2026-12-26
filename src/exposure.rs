@@ -5,10 +5,37 @@ use crate::{archive::Settings, clock::Session};
 use bevy::prelude::*;
 use district::{Weather, weather};
 
+// A sub-tick optical response. Reconstruct from the same rain as the
+// district. The minimum drying rate removes a full film within eight hours.
+const FILM_MM: f32 = 0.45;
+fn film_step(mm: f32, w: Weather, hours: f32) -> f32 {
+    let liquid = w.rain_mm_h * (1. - district::snow_fraction(w.temp_c));
+    let drying = 0.06
+        + 0.018 * w.wind_ms
+        + w.sun_height.max(0.) * (1. - 0.64 * w.cloud) * (0.12 + w.temp_c.max(0.) * 0.012);
+    (mm + (liquid - drying) * hours).clamp(0., FILM_MM)
+}
+
+fn road_film(seed: u64, seconds: u64) -> f32 {
+    let mut t = seconds.saturating_sub(8 * 3600);
+    let mut mm = 0.;
+    while t < seconds {
+        let next = (t - t % 300 + 300).min(seconds);
+        mm = film_step(
+            mm,
+            weather(seed, t.midpoint(next)),
+            (next - t) as f32 / 3600.,
+        );
+        t = next;
+    }
+    mm / FILM_MM
+}
+
 #[derive(Resource, Clone, Copy)]
 pub struct Exposure {
     pub air: Weather,
     pub fall: f32,
+    pub pavement: f32,
     pub cloud_x: f32,
     generation: u64,
     when: u64,
@@ -20,6 +47,7 @@ impl Exposure {
         let air = weather(seed, seconds);
         Self {
             air,
+            pavement: road_film(seed, seconds),
             fall: if air.month >= 7 {
                 ((1. - air.summer) * 1.67).min(1.)
             } else {
@@ -50,8 +78,10 @@ impl Exposure {
         a.rain_mm_h = mix(a.rain_mm_h, b.rain_mm_h);
         a.summer = mix(a.summer, b.summer);
         a.sun_height = mix(a.sun_height, b.sun_height);
+        a.declination = mix(a.declination, b.declination);
         a.daylight = mix(a.daylight, b.daylight);
         a.wind_ms = mix(a.wind_ms, b.wind_ms);
+        self.pavement = mix(self.pavement, sample.pavement);
         self.fall = mix(self.fall, sample.fall);
         if motion && self.when != sample.when {
             self.cloud_x += dt * a.wind_ms * 0.019;
@@ -94,6 +124,23 @@ pub fn adapt(
 mod tests {
     use super::*;
     use district::{DAY, DEFAULT_SEED};
+    #[test]
+    fn wet_sheen_lingers_after_rain_and_dries_faster_in_sun() {
+        let mut air = weather(DEFAULT_SEED, 0);
+        air.temp_c = -3.;
+        air.rain_mm_h = 2.;
+        assert_eq!(film_step(0., air, 0.5), 0.);
+        air.temp_c = 18.;
+        let wet = film_step(0., air, 0.5);
+        assert_eq!(wet, FILM_MM);
+        air.rain_mm_h = 0.;
+        air.sun_height = 0.;
+        let shade = film_step(wet, air, 0.25);
+        air.sun_height = 0.8;
+        let sun = film_step(wet, air, 0.25);
+        assert!(0. < sun && sun < shade && shade < wet);
+        assert_eq!(film_step(wet, air, 8.), 0.);
+    }
     #[test]
     fn rapid_light_changes_are_bounded_and_cross_midnight() {
         let mut scene = Exposure::at(DEFAULT_SEED, 0, 0);

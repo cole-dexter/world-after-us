@@ -7,12 +7,21 @@ use bevy::{
     anti_alias::fxaa::Fxaa,
     asset::{AssetPath, embedded_asset, embedded_path},
     camera::Hdr,
-    core_pipeline::tonemapping::Tonemapping,
+    core_pipeline::{
+        prepass::{DeferredPrepass, DepthPrepass, NormalPrepass},
+        tonemapping::Tonemapping,
+    },
+    image::{ImageAddressMode, ImageSampler, ImageSamplerDescriptor},
     light::{
         CascadeShadowConfigBuilder, DirectionalLightShadowMap, FogVolume, NotShadowCaster,
         VolumetricFog, VolumetricLight,
     },
+    material::OpaqueRendererMethod,
     math::vec3,
+    pbr::{
+        ScreenSpaceAmbientOcclusion, ScreenSpaceAmbientOcclusionQualityLevel,
+        ScreenSpaceReflections,
+    },
     post_process::bloom::Bloom,
     prelude::*,
     reflect::TypePath,
@@ -32,6 +41,9 @@ struct Skies {
 struct Sky {
     #[uniform(0)]
     data: Skies,
+    #[texture(1)]
+    #[sampler(2)]
+    clouds: Handle<Image>,
 }
 impl Material for Sky {
     fn fragment_shader() -> ShaderRef {
@@ -54,6 +66,21 @@ impl Plugin for Atmospherics {
             );
     }
 }
+fn sky_texture() -> Image {
+    let pixels =
+        crate::world::surfaces::jpeg(include_bytes!("../assets/scans/kloofendal.jpg"), 2048, 512);
+    let mut sky = Image::from_dynamic(
+        image::DynamicImage::ImageRgb8(image::RgbImage::from_raw(2048, 512, pixels).unwrap()),
+        true,
+        bevy::asset::RenderAssetUsages::RENDER_WORLD,
+    );
+    sky.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+        address_mode_u: ImageAddressMode::Repeat,
+        ..ImageSamplerDescriptor::linear()
+    });
+    sky
+}
+
 fn setup(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -73,15 +100,15 @@ fn setup(
             far: 1050.,
             ..default()
         }),
-        Tonemapping::SomewhatBoringDisplayTransform,
+        Tonemapping::AcesFitted,
         ColorGrading {
             global: ColorGradingGlobal {
-                post_saturation: 1.19,
-                exposure: 0.29,
+                post_saturation: 1.025,
+                exposure: 0.53,
                 ..default()
             },
             midtones: ColorGradingSection {
-                contrast: 1.08,
+                contrast: 1.03,
                 ..default()
             },
             ..default()
@@ -104,12 +131,15 @@ fn setup(
                     .unwrap(),
             ),
         ),
-        MeshMaterial3d(skies.add(Sky { data: default() })),
+        MeshMaterial3d(skies.add(Sky {
+            data: default(),
+            clouds: images.add(sky_texture()),
+        })),
         NotShadowCaster,
     ));
     commands.spawn((
         FogVolume {
-            density_factor: 0.006,
+            density_factor: 0.0036,
             light_intensity: 0.13,
             ..default()
         },
@@ -123,6 +153,8 @@ fn quality(
     camera: Single<Entity, With<Camera3d>>,
     sun: Single<(Entity, &mut DirectionalLight)>,
     mut resolution: ResMut<DirectionalLightShadowMap>,
+    palette: Res<Palette>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
     mut previous: Local<Option<Quality>>,
 ) {
     let q = settings.quality;
@@ -133,38 +165,68 @@ fn quality(
     let (light_id, mut light) = sun.into_inner();
     let (size, n, distance) = match q {
         Quality::Low => (1024, 1, 46.),
-        Quality::Medium => (2048, 2, 98.),
-        Quality::High => (4096, 3, 161.),
+        Quality::Medium => (2048, 3, 106.),
+        Quality::High => (4096, 4, 180.),
     };
     light.shadow_maps_enabled = true;
-    light.shadow_normal_bias = 1.05;
+    light.shadow_normal_bias = 0.85;
     resolution.size = size;
     commands.entity(light_id).insert(
         CascadeShadowConfigBuilder {
             num_cascades: n,
-            first_cascade_far_bound: 24.,
+            first_cascade_far_bound: 13.,
             maximum_distance: distance,
             ..default()
         }
         .build(),
     );
     let mut camera = commands.entity(*camera);
+    // Keep alpha-blended panes and other meshes on the forward path.
+    // Only reflective opaque surfaces write the G-buffer on High.
+    for kind in [Finish::Water, Finish::Glass, Finish::Road, Finish::Metal] {
+        if let Some(mut mat) = materials.get_mut(&palette.handle(kind)) {
+            mat.opaque_render_method = if q == Quality::High {
+                OpaqueRendererMethod::Deferred
+            } else {
+                OpaqueRendererMethod::Forward
+            };
+        }
+    }
     if q == Quality::High {
+        camera.insert(ScreenSpaceReflections {
+            linear_steps: 18,
+            max_perceptual_roughness: 0.25..0.38,
+            ..default()
+        });
         camera.insert(VolumetricFog {
             step_count: 36,
             ambient_intensity: 0.,
             ..default()
         });
     } else {
-        camera.remove::<VolumetricFog>();
+        camera.remove::<(VolumetricFog, ScreenSpaceReflections, DeferredPrepass)>();
     }
     if q != Quality::Low {
+        camera.insert(ScreenSpaceAmbientOcclusion {
+            quality_level: if q == Quality::High {
+                ScreenSpaceAmbientOcclusionQualityLevel::High
+            } else {
+                ScreenSpaceAmbientOcclusionQualityLevel::Medium
+            },
+            radius: 1.18,
+            constant_object_thickness: 0.38,
+        });
         camera.insert(Bloom {
-            intensity: 0.15,
+            intensity: 0.092,
             ..Bloom::NATURAL
         });
     } else {
-        camera.remove::<Bloom>();
+        camera.remove::<(
+            Bloom,
+            ScreenSpaceAmbientOcclusion,
+            DepthPrepass,
+            NormalPrepass,
+        )>();
     }
 }
 
@@ -202,38 +264,35 @@ fn daylight(
     let cloud = w.cloud;
     let rain = (w.rain_mm_h * 0.57).min(1.);
     let a = (w.hour - 12.) * std::f32::consts::PI / 12.;
-    let dir = vec3(
-        0.38 * a.cos() - 0.354 * a.sin(),
-        w.sun_height.abs().max(0.04),
-        -0.89 * a.cos() - 0.72 * a.sin(),
-    )
-    .normalize();
+    let [x, _, z] = district::solar_direction(w.hour, w.declination);
+    // A dim night key below civil twilight stands in for moonlight.
+    let dir = vec3(x, w.sun_height.abs().max(0.028), z).normalize();
     let (sun, transform) = &mut *sunlight;
     transform.look_to(-dir, Vec3::Y);
     sun.color = paint(
-        vec3(0.39, 0.61, 1.).lerp(vec3(1., 0.763, 0.466).lerp(vec3(1., 0.45, 0.2), dusk), day),
+        vec3(0.39, 0.61, 1.).lerp(vec3(1., 0.807, 0.548).lerp(vec3(1., 0.45, 0.2), dusk), day),
     );
-    sun.illuminance = (8020. * day + 160. * night) * (1. - 0.92 * cloud.powi(2));
-    probe.intensity = 55. + day * (1060. - 290. * cloud);
-    ambient.brightness = 92. + day * (431. + 339. * cloud);
-    ambient.color = paint(vec3(0.37, 0.54, 0.81).lerp(vec3(0.61, 0.804, 1.), day));
+    sun.illuminance = (9330. * day + 160. * night) * (1. - 0.99 * cloud.powi(2));
+    probe.intensity = 55. + day * (940. - 265. * cloud);
+    ambient.brightness = 92. + day * (630. + 317. * cloud);
+    ambient.color = paint(vec3(0.37, 0.54, 0.81).lerp(vec3(0.73, 0.84, 1.), day));
     let horizon = vec3(0.043, 0.067, 0.117)
         .lerp(
-            vec3(1.42, 1.21, 0.88).lerp(vec3(1.33, 0.72, 0.398), dusk),
+            vec3(1.41, 1.25, 1.067).lerp(vec3(1.33, 0.72, 0.398), dusk),
             day,
         )
         .lerp(vec3(0.57, 0.69, 0.712), cloud * day * 0.64);
     let zenith = vec3(0.003, 0.008, 0.021)
-        .lerp(vec3(0.043, 0.27, 0.58), day)
+        .lerp(vec3(0.054, 0.193, 0.483), day)
         .lerp(vec3(0.18, 0.44, 0.62), cloud * day);
-    fog.color = paint(horizon * 0.88);
-    fog.directional_light_color = Color::linear_rgba(1., 0.86, 0.57, 0.18 * day);
+    fog.color = paint(horizon * 0.73);
+    fog.directional_light_color = Color::linear_rgba(1., 0.87, 0.66, 0.173 * day);
     fog.directional_light_exponent = 10.;
     let high = ((altitude as f32 - 7.) / 60.).clamp(0., 1.);
     let visibility = match settings.quality {
         Quality::Low => 184. + high * 82.,
-        Quality::Medium => 298. + high * 220.,
-        Quality::High => 328. + high * 274.,
+        Quality::Medium => 351. + high * 220.,
+        Quality::High => 388. + high * 274.,
     } * (1. - rain * 0.38 - cloud * 0.14);
     fog.falloff = FogFalloff::from_visibility_squared(visibility);
     if let Some(mut s) = skies.get_mut(&sky.0) {
@@ -267,7 +326,7 @@ fn daylight(
     tint(Finish::Herb, paint(season), 0.89);
     tint(
         Finish::Road,
-        paint(Vec3::splat(1. - rain * 0.43)),
-        0.88 - rain * 0.56,
+        paint(Vec3::splat(1. - presentation.pavement * 0.47)),
+        1. - presentation.pavement * 0.67,
     );
 }

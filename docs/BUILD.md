@@ -2,6 +2,8 @@
 
 A portable ZIP already contains everything the program reads from this project. [Quick start](QUICKSTART.txt) is also included inside the ZIP. The instructions below are for building, testing or recording from source.
 
+Surface maps and typefaces are embedded in the executable. The packager runs [offline map verification](CREDITS.md#photographic-material-sources). ImageMagick is needed only to reproduce the sky conversion from the original HDR.
+
 ## Requirements
 
 Use a checkout that contains `Cargo.lock` and Git history. The packager records the current commit. Start with a clean tree and build the exact revision you intend to package. Downloaded source archives without a `.git` directory can still run Cargo.

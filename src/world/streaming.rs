@@ -41,6 +41,8 @@ struct Resident {
     task: Option<Task<Built>>,
     geometry: Vec<Entity>,
     pools: Option<Entity>,
+    snow: Option<Entity>,
+    snow_stamp: Option<(u64, u64)>,
     wet: Option<(u64, u64)>,
     vertices: usize,
     batches: usize,
@@ -150,6 +152,9 @@ pub fn verify_meshes(map: &District, state: &Snapshot) -> usize {
                     .all(|t| t.variety < SPECIES && t.transform.compute_affine().is_finite())
             );
             n += check(&built.geometry);
+            let mut deposits = Canvas::default();
+            snow::build(&mut deposits, scene);
+            n += check(&deposits.bake());
         }
     }
     let mut m = Canvas::default();
@@ -224,11 +229,37 @@ fn retire(zone: &mut Resident, commands: &mut Commands) {
     if let Some(e) = zone.pools.take() {
         commands.entity(e).despawn();
     }
+    if let Some(e) = zone.snow.take() {
+        commands.entity(e).despawn();
+    }
+    zone.snow_stamp = None;
     zone.wet = None;
     zone.version = None;
     zone.trees = 0;
     zone.vertices = 0;
     zone.batches = 0;
+}
+
+/// Pools blend while snow uses a cutout. Keep each overlay in its own
+/// batch so refreshing one cannot replace the other.
+fn overlay(
+    m: Canvas,
+    commands: &mut Commands,
+    meshes: &mut Assets<Mesh>,
+    palette: &Palette,
+) -> Option<Entity> {
+    let mut parts = m.bake();
+    debug_assert!(parts.len() <= 1);
+    let (finish, mesh) = parts.pop()?;
+    Some(
+        commands
+            .spawn((
+                Mesh3d(meshes.add(mesh)),
+                MeshMaterial3d(palette.handle(finish)),
+                NotShadowCaster,
+            ))
+            .id(),
+    )
 }
 
 pub fn stream(
@@ -350,6 +381,30 @@ pub fn stream(
             }
         }
         let wet_stamp = (session.generation, session.shown / STEP);
+        // Update snow even at Far, independently of the slower structural
+        // mesh buckets and the near-field pools budget. Use the resident
+        // detail level to avoid snow floating above absent street furniture.
+        if zone.snow_stamp != Some(wet_stamp)
+            && let Some(current) = zone.version
+        {
+            if let Some(e) = zone.snow.take() {
+                commands.entity(e).despawn();
+            }
+            if current.generation == version.generation && current.failures == version.failures {
+                let mut m = Canvas::default();
+                snow::build(
+                    &mut m,
+                    Scene {
+                        block: id,
+                        detail: current.detail,
+                        map: &session.map,
+                        state: &session.snapshot,
+                    },
+                );
+                zone.snow = overlay(m, &mut commands, &mut meshes, &palette);
+            }
+            zone.snow_stamp = Some(wet_stamp);
+        }
         if zone.wet != Some(wet_stamp) && detail != Detail::Far {
             if wet_budget > 0 {
                 wet_budget -= 1;
@@ -366,17 +421,7 @@ pub fn stream(
                         state: &session.snapshot,
                     },
                 );
-                if let Some((finish, mesh)) = m.bake().pop() {
-                    zone.pools = Some(
-                        commands
-                            .spawn((
-                                Mesh3d(meshes.add(mesh)),
-                                MeshMaterial3d(palette.handle(finish)),
-                                NotShadowCaster,
-                            ))
-                            .id(),
-                    );
-                }
+                zone.pools = overlay(m, &mut commands, &mut meshes, &palette);
                 zone.wet = Some(wet_stamp);
             } else {
                 pending += 1;

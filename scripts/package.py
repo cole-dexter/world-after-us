@@ -14,6 +14,7 @@ import tempfile
 import zipfile
 
 import fonts
+import scans
 import notices
 
 ROOT = notices.ROOT
@@ -132,6 +133,7 @@ def check_display(executable, path, env):
 
 def package(args):
     fonts.check()
+    scans.check()
     rust = command("rustc", "-vV")
     host = next(line.split()[1] for line in rust.splitlines() if line.startswith("host: "))
     target = args.target or host

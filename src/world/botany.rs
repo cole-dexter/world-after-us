@@ -65,122 +65,225 @@ pub fn trees(m: &mut Canvas, s: Scene) -> Vec<Tree> {
         }
         if s.near() && c.roots > 0.21 {
             let mut rng = Rng(site.key ^ 323);
-            for _ in 0..5 {
-                let v = rng.dir();
-                let a = p + Vec3::Y * 0.54 * scale;
-                let b = p + v * 0.55 * scale + Vec3::Y * 0.087 * scale;
-                let q = p + v * rng.range(1.2, 2.4) * c.roots + Vec3::Y * 0.038;
-                m.tube(Stone, a, b, 0.13 * scale, 0.107 * scale, 5, ink(0x594530));
-                m.tube(Stone, b, q, 0.107 * scale, 0.023, 5, ink(0x54422d));
+            for j in 0..5 {
+                let angle = y + TAU * j as f32 / 5. + rng.range(-0.41, 0.41);
+                let (sn, cs) = angle.sin_cos();
+                let v = vec3(sn, 0., cs);
+                let a = p + Vec3::Y * rng.range(0.29, 0.61) * height;
+                let b = p + v * rng.range(0.38, 0.64) * width + Vec3::Y * 0.053 * scale;
+                // Turn out from the flare, tapering back below grade.
+                let bend = Vec3::Y.cross(v) * rng.range(-0.52, 0.52);
+                let reach = rng.range(0.57, 1.68) * c.roots.min(scale);
+                let q = b + (v + bend) * reach - Vec3::Y * 0.094 * scale;
+                let r = rng.range(0.064, 0.118) * scale;
+                m.tube(Bark, a, b, 1.49 * r, r, 5, ink(0x594530));
+                m.tube(Bark, b - v * r * 0.54, q, r, 0.17 * r, 5, ink(0x54422d));
             }
         }
     }
     trees
 }
 
+/// The same bent centreline gives us both the trunk skin and the graft
+/// positions. Align UVs with the grain and flare into ridges at the roots.
+fn trunk(m: &mut Canvas, axis: &[Vec3; 7], girth: f32, bark: Vec3, detail: Detail) {
+    if detail == Detail::Far {
+        for (a, b, r, s) in [(0, 2, 0.25, 0.17), (2, 4, 0.17, 0.11), (4, 6, 0.11, 0.02)] {
+            m.tube(Bark, axis[a], axis[b], r * girth, s * girth, 4, bark);
+        }
+        return;
+    }
+    let sides = if detail == Detail::Near { 12 } else { 5 };
+    let radius = [0.39, 0.23, 0.18, 0.154, 0.113, 0.072, 0.016];
+    let value = [0.43, 0.82, 1.0, 0.92, 0.86, 0.91, 1.0];
+    let ring = |i: usize, j: usize| {
+        let u = (j % sides) as f32 / sides as f32;
+        let (s, c) = (TAU * (u + i as f32 * 0.015)).sin_cos();
+        let radial = vec3(s, 0., c);
+        let ridges = if sides == 5 { 2. } else { 5. };
+        let ridge = (TAU * ridges * u).cos();
+        let flare = [0.39, 0.16, 0.074, 0.053, 0.04, 0.02, 0.][i];
+        let pos = axis[i] + radial * (radius[i] * girth * (1. + flare * ridge));
+        let normal = (radial + Vec3::Y * flare).normalize();
+        let uv = vec2(j as f32 / sides as f32, -pos.y);
+        (pos, normal, uv, bark * (value[i] * (1. + ridge * 0.21)))
+    };
+    for i in 0..axis.len() - 1 {
+        for j in 0..sides {
+            let corners = [
+                ring(i, j),
+                ring(i, j + 1),
+                ring(i + 1, j + 1),
+                ring(i + 1, j),
+            ];
+            m.square(
+                Bark,
+                corners.map(|v| v.0),
+                corners.map(|v| v.1),
+                corners.map(|v| v.2),
+                corners.map(|v| v.3),
+            );
+        }
+    }
+}
+
+/// Distribute small overlapping sprays *around* a twig tip. One near-horizontal
+/// spray catches skylight from above. Normals follow the tuft, not each sheet.
+fn spray(
+    m: &mut Canvas,
+    tip: Vec3,
+    out: Vec3,
+    size: Vec2,
+    finish: Finish,
+    tone: Vec3,
+    rng: &mut Rng,
+    count: usize,
+) {
+    let heading = rng.range(0., TAU);
+    for k in 0..count {
+        let (s, c) = (heading + k as f32 * 2.4 + rng.range(-0.23, 0.23)).sin_cos();
+        let face = vec3(s, 0., c);
+        let across = vec3(c, rng.range(-0.23, 0.23), -s).normalize();
+        let pitch = if k == 2 { 1.28 } else { rng.range(-0.86, 0.86) };
+        let (sin, cos) = pitch.sin_cos();
+        let up = Vec3::Y * cos + face * sin;
+        let w = size.x * rng.range(0.83, 1.17);
+        let h = size.y * rng.range(0.83, 1.17);
+        let center = tip + face * w * 0.127 + Vec3::Y * h * rng.range(-0.08, 0.15);
+        let mut p = points(center, across * w, up * h);
+        p[2] += face * (w * 0.22);
+        p[0] += face * (w * 0.1);
+        let normal =
+            p.map(|v| (Vec3::Y * 0.92 + out * 0.46 + (v - tip) / size.max_element()).normalize());
+        let colors = p.map(|v| {
+            let light = (0.47 + (v.y - tip.y) / h).clamp(0., 1.);
+            let shade = vec3(0.34, 0.43, 0.49);
+            let sun = vec3(1.46, 1.32, 1.04);
+            tone * shade.lerp(sun, light)
+        });
+        m.square(finish, p, normal, stamp(0, 1), colors);
+    }
+}
+
 /// Independent meshes let Bevy instance canopy and woody parts separately.
 pub fn prototype(variety: usize, detail: Detail) -> Vec<(Finish, Mesh)> {
     let mut m = Canvas::default();
-    let mut rng = Rng(661 + variety as u64 * 3743);
-    let (wood, leaf) = match variety {
-        0 => (0x5a473a, 0x96ad4b),
-        1 => (0x6a5646, 0x7f9d4c),
-        2 => (0x473d31, 0x558158),
-        3 => (0x958477, 0xa4b652),
-        _ => (0x534533, 0x6a9354),
+    let seed = 661 + variety as u64 * 3743;
+    let mut rng = Rng(seed);
+    // Broad, vase-shaped, tiered evergreen, columnar, and weeping habits.
+    let (wood, leaf, height, spread, lift) = match variety {
+        0 => (0x59473b, 0x8a9e50, 9.2, 3.52, 1.26),
+        1 => (0x695548, 0x7c9751, 10.4, 3.15, 2.6),
+        2 => (0x493c33, 0x547958, 10.2, 3.15, 0.43),
+        3 => (0x988779, 0x9fae56, 11.8, 1.6, 2.02),
+        _ => (0x544534, 0x708f52, 8.6, 3.17, 1.54),
     };
+    let evergreen = variety == 2;
+    let finish = if evergreen { Evergreen } else { Leaf };
     let bark = ink(wood);
     let tint = ink(leaf);
-    let lean = rng.dir() * rng.range(0.14, 0.56);
-    let height = if variety == 3 { 11.8 } else { 9.2 };
-    let width = if variety == 3 { 0.61 } else { 1. };
-    let far = detail == Detail::Far;
+    let girth = if variety == 3 { 0.79 } else { 1. };
+    let lean = rng.dir() * rng.range(0.23, 0.56) * (spread / 3.);
+    let bend = Vec3::Y.cross(lean);
     let near = detail == Detail::Near;
-    let sides = if near { 9 } else { 5 };
-    let base = vec3(0., -0.04, 0.);
-    let a = Vec3::Y * height * 0.2 + lean * 0.42;
-    let b = Vec3::Y * height * 0.39 + lean;
-    let top = Vec3::Y * height * 0.91 + lean * 1.57;
-    m.tube(
-        Stone,
-        base,
-        a,
-        0.274 * width,
-        0.19 * width,
-        sides,
-        bark * 0.84,
-    );
-    m.tube(Stone, a, b, 0.19 * width, 0.162 * width, sides, bark);
-    m.tube(Stone, b, top, 0.16 * width, 0.043, sides, bark);
-    let count = if far {
-        4
-    } else if near {
-        12
-    } else {
-        8
-    };
-    for j in 0..count {
-        let t = j as f32 / count as f32;
-        let (sn, cs) = (j as f32 * 2.39996).sin_cos();
-        let d = vec3(sn, 0., cs);
-        let start = a.lerp(top, 0.18 + t * 0.7);
-        let length = (1. - t * t) * width * rng.range(2.2, 3.64);
-        let joint = start + d * (length * 0.52) + Vec3::Y * rng.range(0.41, 1.14);
-        let end = start + d * length + Vec3::Y * rng.range(1.34, 2.3);
+    let far = detail == Detail::Far;
+    let axis = [
+        Vec3::NEG_Y * 0.065,
+        Vec3::Y * 0.48 + lean * 0.07,
+        Vec3::Y * height * 0.2 + lean * 0.34,
+        Vec3::Y * height * 0.36 + lean * 0.82 + bend * 0.38,
+        Vec3::Y * height * 0.55 + lean + bend * 0.17,
+        Vec3::Y * height * 0.74 + lean * 1.56 - bend * 0.24,
+        Vec3::Y * height * 0.92 + lean * 1.42,
+    ];
+    trunk(&mut m, &axis, girth, bark, detail);
+
+    // Keep each limb's layout stable when detail levels drop twigs or
+    // consolidate foliage. Only the detail of the shared meshes changes.
+    for j in 0..12 {
+        let mut rng = Rng(hash(seed ^ ((j + 1) * 719)));
+        let t = j as f32 / 11.;
+        let (s, c) = (j as f32 * 2.39996 + rng.range(-0.37, 0.37)).sin_cos();
+        let out = vec3(s, 0., c);
+        let side = Vec3::Y.cross(out);
+        let f = 2.3 + t * 3.23 + rng.range(-0.12, 0.12);
+        let i = f as usize;
+        let start = axis[i].lerp(axis[i + 1], f.fract());
+        let taper = if evergreen {
+            1. - 0.92 * t
+        } else {
+            1. - 0.84 * t * t
+        };
+        let reach = spread * taper * rng.range(0.73, 1.12);
+        let rise = (lift * rng.range(0.67, 1.28)).min(height - start.y);
+        let elbow = start
+            + out * (reach * 0.39)
+            + Vec3::Y * (rise * 0.55)
+            + side * reach * rng.range(-0.17, 0.17);
+        let wrist = start
+            + out * (reach * 0.72)
+            + Vec3::Y * (rise * 0.69)
+            + side * reach * rng.range(-0.19, 0.19);
+        let tip = start + out * reach + Vec3::Y * rise;
+        let r = girth * (0.12 - t * 0.073);
         if !far {
             m.tube(
-                Stone,
+                Bark,
                 start,
-                joint,
-                0.134 * (1. - t * 0.56),
-                0.076,
-                5,
-                bark * 0.87,
+                elbow,
+                r,
+                r * 0.68,
+                if near { 5 } else { 4 },
+                bark * 0.85,
             );
-            m.tube(Stone, joint, end, 0.076, 0.032, 5, bark);
-        }
-        let sprays = if near {
-            4
-        } else if far {
-            1
-        } else {
-            2
-        };
-        for q in 0..sprays {
-            let p = if q == 0 {
-                end
+            if near {
+                m.tube(Bark, elbow, wrist, r * 0.73, r * 0.38, 4, bark);
+                m.tube(Bark, wrist, tip, r * 0.43, 0.012, 4, bark);
             } else {
-                let r = joint
-                    + rng.dir() * rng.range(0.65, 1.69) * width
-                    + Vec3::Y * rng.range(0.36, 1.62);
-                m.tube(Stone, joint, r, 0.045, 0.016, 4, bark);
-                r
-            };
-            let size = match detail {
-                Detail::Near => 2.68,
-                Detail::Middle => 3.47,
-                Detail::Far => 6.17,
-            };
-            let w = size * rng.range(0.83, 1.11);
-            let count = if near && q == 0 { 5 } else { 3 };
-            let tone = tint * rng.range(0.74, 1.32) * (0.86 + 0.51 * t);
-            for k in 0..count {
-                let angle = k as f32 * TAU / count as f32 + rng.range(-0.16, 0.16);
-                let (s, c) = angle.sin_cos();
-                let across = vec3(c, 0., s) * (w * width);
-                let up = (Vec3::Y + vec3(-s, 0., c) * rng.range(-1.25, 1.25)).normalize() * w;
-                let normal = (Vec3::Y * 0.83 + d * 0.48 + vec3(-s, 0., c) * 0.18).normalize();
-                let mut v = points(p, across, up);
-                v[0] += d * 0.24;
-                v[2] -= d * 0.33;
-                m.square(
-                    if variety == 2 { Evergreen } else { Leaf },
-                    v,
-                    [normal; 4],
-                    stamp(0, 1),
-                    [tone * 0.55, tone * 0.7, tone * 1.3, tone * 1.24],
-                );
+                m.tube(Bark, elbow, tip, r * 0.73, 0.016, 3, bark);
             }
+        }
+        let scale = rng.range(0.88, 1.13) * (0.93 + taper * 0.13);
+        let size = match variety {
+            2 => vec2(2.6, 1.47),
+            3 => vec2(1.44, 2.32),
+            _ => vec2(2.36, 2.13),
+        } * scale;
+        let (forks, sheets, factor) = match detail {
+            Detail::Near => (4, 3, 1.),
+            Detail::Middle => (2, 2, 1.38),
+            Detail::Far => (1, 2, 1.77),
+        };
+        for k in 0..forks {
+            let mut twig = Rng(hash(rng.0 ^ ((k + 1) * 493)));
+            let end = if k == 0 {
+                tip
+            } else {
+                let a = if k == 1 { elbow } else { wrist };
+                let sign = if k == 2 { -1. } else { 1. };
+                let dy = if variety == 4 && k > 1 {
+                    -0.48
+                } else {
+                    twig.range(0.12, 0.64)
+                };
+                let b = a
+                    + side * sign * size.x * twig.range(0.27, 0.54)
+                    + out * (reach * twig.range(0.04, 0.3))
+                    + Vec3::Y * dy * size.y;
+                m.tube(Bark, a, b, r * 0.42, 0.01, 3, bark);
+                b
+            };
+            let tone = tint * (0.81 + t * 0.45) * twig.range(0.69, 1.28);
+            spray(
+                &mut m,
+                end,
+                out,
+                size * factor,
+                finish,
+                tone,
+                &mut twig,
+                sheets,
+            );
         }
     }
     m.bake()
@@ -188,28 +291,37 @@ pub fn prototype(variety: usize, detail: Detail) -> Vec<(Finish, Mesh)> {
 
 pub fn tuft(m: &mut Canvas, p: Vec3, h: f32, rng: &mut Rng, kind: usize) {
     let d = rng.dir();
+    let mut local = Rng(hash(rng.0 ^ 3143));
     let col = match kind {
-        0 => ink(0x93a549),
-        1 => ink(0x527b3d),
-        2 => ink(0x688d4b),
+        0 => ink(0x7f9148).lerp(ink(0xc09f5d), local.f().powi(4)),
+        1 => ink(0x58753c),
+        2 => ink(0x66854b),
         _ => ink(0x5a8346),
     } * rng.range(0.71, 1.46);
     let lean = rng.dir() * h * rng.range(0.07, 0.43);
-    let y = Vec3::Y * h + lean;
     for across in [d, d.cross(Vec3::Y)] {
-        let normal = (Vec3::Y + across * 0.27).normalize();
-        let width = if kind == 0 {
+        let w = h * if kind == 0 {
             rng.range(1.35, 2.25)
         } else {
             rng.range(0.96, 1.54)
         };
-        let v = points(p + y * 0.487, across * h * width, y);
+        let face = across.cross(Vec3::Y);
+        let base = p - Vec3::Y * 0.027;
+        let top = p + lean + Vec3::Y * h * local.range(0.82, 1.16) + face * h * 0.21;
+        let twist = face * local.range(-0.25, 0.25) + Vec3::Y * local.range(-0.18, 0.18);
+        let v = [
+            base - across * w * 0.36,
+            base + across * w * 0.36,
+            top + (across + twist) * w * 0.58,
+            top - (across + twist) * w * 0.58,
+        ];
+        let normals = v.map(|point| (Vec3::Y * h + (point - p) + face * h * 0.35).normalize());
         m.square(
             Herb,
             v,
-            [normal; 4],
+            normals,
             stamp(kind, 2),
-            [col * 0.36, col * 0.42, col * 1.37, col * 1.48],
+            [col * 0.26, col * 0.32, col * 1.31, col * 1.43],
         );
     }
 }
@@ -285,7 +397,7 @@ pub fn understory(m: &mut Canvas, s: Scene) {
                         site.key,
                     );
                 for _ in 0..3 {
-                    let bottom = p + rng.dir() * rng.range(0., 0.24);
+                    let bottom = p + rng.dir() * rng.range(0., 0.24) - Vec3::Y * 0.027;
                     let head = bottom + rng.dir() * 0.1 + Vec3::Y * h * rng.range(0.84, 1.42);
                     let stem = head - bottom;
                     m.rect(
@@ -342,46 +454,88 @@ pub fn understory(m: &mut Canvas, s: Scene) {
 }
 
 pub fn ivy(m: &mut Canvas, w: f32, h: f32, cover: f32, key: u64, near: bool) {
-    let mut rng = Rng(key ^ 212);
-    let vines = (cover * 7.).ceil() as i32;
+    let vines = (cover * 7.).ceil() as usize;
     for v in 0..vines {
+        let mut rng = Rng(hash(key ^ (v as u64 * 212)));
         let up = v % 3 != 1;
         let anchor = rng.range(-0.48, 0.48) * w;
-        let length = h * rng.range(0.56, 1.39) * cover;
+        let length = (h * rng.range(0.56, 1.39) * cover).min(h);
+        let phase = rng.f() * TAU;
+        let frequency = rng.range(0.7, 1.9);
+        let tint = rgb(&[0x557435, 0x708c40, 0x476932, 0x709055], rng.0);
+        let point = |d: f32| {
+            let y = if up { d + 0.08 } else { h - d };
+            let x = anchor + 0.39 * (phase + d * frequency).sin() + 0.078 * (d * 4.21).cos();
+            let z = if y < 3.36 { 0.57 } else { 0.31 };
+            vec3(x, y, z + 0.046 * (d * 1.91 + phase).sin())
+        };
+        let mut p = point(0.);
         let count = (length / if near { 0.52 } else { 1.08 }).ceil() as usize;
         for j in 0..count {
-            let d = length * j as f32 / count as f32;
-            let y = if up { d + 0.28 } else { h - d };
-            if y > h + 0.29 || y < 0. {
-                continue;
-            }
-            let x = anchor + 0.32 * (d * 1.53).sin() + rng.range(-0.13, 0.13);
-            let z = if y < 3.36 { 0.57 } else { 0.31 };
-            let p = vec3(x, y, z);
-            let size = rng.range(0.87, 1.71)
-                * (0.6 + 0.65 * cover)
-                * (1. - 0.47 * j as f32 / count as f32);
-            let col = rgb(&[0x557435, 0x769440, 0x476932, 0x749455], rng.0) * rng.range(0.79, 1.3);
+            let t = (j + 1) as f32 / count as f32;
+            let q = point(length * t);
+            let size = rng.range(0.87, 1.71) * (0.6 + 0.65 * cover) * (1. - 0.43 * t);
+            let col = tint * rng.range(0.74, 1.31);
+            let out = vec3(1., rng.range(-0.43, 0.43), rng.range(-0.19, 0.19));
+            let y = vec3(-out.y, 1., rng.range(-0.18, 0.18));
+            let center = p.lerp(q, 0.5);
+            let sheet = points(center, out * size, y * size * 1.22);
             m.square(
                 Herb,
-                points(p, Vec3::X * size, Vec3::Y * size * 1.22),
-                [vec3(0., 0.6, 0.8); 4],
+                sheet,
+                sheet.map(|a| (vec3(0., 0.55, 1.) + (a - center) * 0.68).normalize()),
                 stamp(3, 2),
-                [col * 0.64, col * 0.79, col * 1.34, col * 1.3],
+                [col * 0.53, col * 0.64, col * 1.34, col * 1.3],
             );
             if near {
-                let q = p + vec3(0.12, 0.71, 0.042);
-                m.tube(Stone, p, q, 0.031, 0.02, 4, ink(0x5a4b30));
+                m.tube(
+                    Bark,
+                    p,
+                    q,
+                    0.031 - 0.018 * t,
+                    0.028 - 0.018 * t,
+                    4,
+                    ink(0x5a4b30),
+                );
+                let side = if j % 2 == 0 { 1. } else { -1. };
+                let stem = vec3(side * rng.range(0.32, 0.85), rng.range(-0.74, 0.39), 0.36) * size;
+                let across = vec3(-stem.y, stem.x, 0.);
                 m.square(
                     Herb,
-                    points(
-                        p + Vec3::Z * 0.12,
-                        vec3(0.43, 0., 0.47) * size,
-                        Vec3::Y * size,
-                    ),
-                    [Vec3::Y; 4],
+                    points(center + stem * 0.5, across, stem),
+                    [vec3(0.36 * side, 0.48, 0.8); 4],
                     stamp(2, 2),
-                    [col; 4],
+                    [col * 0.61, col * 0.71, col * 1.35, col * 1.24],
+                );
+            }
+            p = q;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bounded_instanced_tree_meshes() {
+        for variety in 0..SPECIES {
+            for (detail, budget) in [
+                (Detail::Near, 2000),
+                (Detail::Middle, 800),
+                (Detail::Far, 150),
+            ] {
+                let meshes = prototype(variety, detail);
+                assert_eq!(meshes.len(), 2);
+                let leaves = if variety == 2 { Evergreen } else { Leaf };
+                assert!(meshes.iter().any(|(finish, _)| *finish == Bark));
+                assert!(meshes.iter().any(|(finish, _)| *finish == leaves));
+                assert!(
+                    meshes
+                        .iter()
+                        .map(|(_, mesh)| mesh.count_vertices())
+                        .sum::<usize>()
+                        <= budget
                 );
             }
         }

@@ -1,4 +1,5 @@
 //! Street cross sections, transit, utility wires, paving damage and street life.
+mod paving;
 mod transport;
 use super::{
     Scene,
@@ -133,46 +134,31 @@ pub fn build(m: &mut Canvas, s: Scene) {
         Stone,
         vec3(bx, C * 0.5, bz),
         vec3(47.99, C, 47.99),
-        concrete * 0.73,
+        concrete * if s.near() { 0.37 } else { 0.73 },
     );
     m.ground(Stone, vec3(bx, C + 0.002, bz), 40., 40., ink(0x6c7543));
-    for j in 0..4 {
+    for j in 0_u64..4 {
         m.local(
             vec3(bx, 0., bz),
             Quat::from_rotation_y(j as f32 * FRAC_PI_2),
             |m| {
                 let along_rail = (j == 1 && bx == -30.) || (j == 3 && bx == 30.);
-                let mut rng = Rng(key ^ ((j + 1) * 57));
-                let chalk = ink(0xe2dbc2).lerp(road, ground.damage.min(0.96));
-                let yellow = ink(0xe9b955).lerp(road, ground.damage.min(0.98));
+                let side_key = hash(key ^ ((j + 1) * 57));
+                let chalk = ink(0xe2dbc2);
+                let yellow = ink(0xe9b955);
                 // The outer half of each crossing belongs to the adjacent block.
                 for i in 0..4 {
-                    m.ground(
-                        Road,
-                        vec3(-21.49, 0.012, 24.96 + i as f32 * 1.28),
-                        3.4,
-                        0.58,
-                        chalk,
-                    );
-                    m.ground(
-                        Road,
-                        vec3(21.49, 0.012, 24.96 + i as f32 * 1.28),
-                        3.4,
-                        0.58,
-                        chalk,
-                    );
+                    for x in [-21.49, 21.49] {
+                        let p = vec3(x, 0.012, 24.96 + i as f32 * 1.28);
+                        paving::marking(m, s, p, vec2(3.4, 0.58), chalk, road);
+                    }
                 }
                 if !along_rail {
                     for i in -3..=3 {
-                        m.ground(
-                            Road,
-                            vec3(i as f32 * 5.02, 0.013, 29.86),
-                            2.85,
-                            0.092,
-                            yellow,
-                        );
+                        let p = vec3(i as f32 * 5.02, 0.013, 29.86);
+                        paving::marking(m, s, p, vec2(2.85, 0.092), yellow, road);
                     }
-                    m.ground(Road, vec3(0., 0.011, 26.36), 38., 0.087, chalk);
+                    paving::marking(m, s, vec3(0., 0.011, 26.36), vec2(38., 0.087), chalk, road);
                 } else if bx < 0. {
                     let rust = ink(0x60564a).lerp(ink(0x6c3822), ground.metal);
                     for sign in [-1., 1.] {
@@ -181,11 +167,14 @@ pub fn build(m: &mut Canvas, s: Scene) {
                         m.block(Metal, vec3(0., 0.019, z), vec3(60., 0.035, 0.132), rust);
                         m.ground(
                             Metal,
-                            vec3(0., 0.038, z - 0.021),
+                            vec3(0., 0.038, z + sign * 0.021),
                             60.,
                             0.052,
                             ink(0xb4afa2).lerp(rust, ground.metal),
                         );
+                        if s.near() {
+                            paving::track(m, s, z, sign, side_key ^ sign.to_bits() as u64);
+                        }
                     }
                     if !s.far() && ground.metal < 0.84 {
                         for x in [-17., 17.] {
@@ -215,30 +204,27 @@ pub fn build(m: &mut Canvas, s: Scene) {
                         }
                     }
                 }
-                m.ground(Road, vec3(0., 0.009, 24.32), 48., 0.49, road * 0.47);
-                if !s.far() {
-                    for i in 0..24 {
-                        let p = -23. + i as f32 * 2.;
-                        let height = rng.range(-0.045, 0.096) * ground.damage;
-                        let shift = rng.range(-0.11, 0.1) * ground.damage;
-                        let tint = concrete * rng.range(0.81, 1.13);
-                        m.block(
-                            Stone,
-                            vec3(p, C * 0.5 + height + 0.012, 23.91 + shift),
-                            vec3(1.986, C + 0.013, 0.36),
-                            tint,
-                        );
-                        if s.near() {
-                            for n in 0..2 {
-                                if (n == 0 && i == 0) || (n == 0 && i == 23) {
-                                    continue;
-                                }
-                                let pt =
-                                    vec3(p, C + 0.017 + height * 0.079, 20.94 + 1.87 * n as f32);
-                                m.ground(Stone, pt, 1.978, 1.856, tint * rng.range(0.93, 1.08));
-                            }
+                if s.near() {
+                    paving::walk(m, s, j.is_multiple_of(2), side_key, concrete, road);
+                } else {
+                    m.ground(Road, vec3(0., 0.009, 24.32), 48., 0.49, road * 0.47);
+                    if !s.far() {
+                        let mut rng = Rng(side_key);
+                        for i in 0..24 {
+                            let p = -23. + i as f32 * 2.;
+                            let height = rng.range(-0.045, 0.096) * ground.damage;
+                            let shift = rng.range(-0.11, 0.1) * ground.damage;
+                            let tint = concrete * rng.range(0.81, 1.13);
+                            m.block(
+                                Stone,
+                                vec3(p, C * 0.5 + height + 0.012, 23.91 + shift),
+                                vec3(1.986, C + 0.013, 0.36),
+                                tint,
+                            );
                         }
                     }
+                }
+                if !s.far() {
                     for x in [-18.8, 18.8] {
                         m.tube(
                             Metal,

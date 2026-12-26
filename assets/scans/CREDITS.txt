@@ -1,0 +1,20 @@
+The World After Us / Photographic materials
+Poly Haven artists released these sources under CC0 1.0.
+https://polyhaven.com/license
+https://creativecommons.org/publicdomain/zero/1.0/
+
+Asphalt 01  /  Charlotte Baglioni, Dario Barresi
+https://polyhaven.com/a/asphalt_01
+Bark Brown 01  /  Rob Tuytel
+https://polyhaven.com/a/bark_brown_01
+Brick Wall 005  /  Dimitrios Savva, Dario Barresi
+https://polyhaven.com/a/brick_wall_005
+Concrete Floor 02  /  Rob Tuytel
+https://polyhaven.com/a/concrete_floor_02
+Forest Leaves 02  /  Rob Tuytel
+https://polyhaven.com/a/forest_leaves_02
+Kloofendal 48d Partly Cloudy (Pure Sky)  /  Greg Zaal, Jarod Guest
+https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky
+
+Surface colors and normal strength are adjusted by the renderer. The
+upper hemisphere of the HDR panorama supplies a moving cloud mask.

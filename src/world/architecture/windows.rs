@@ -1,0 +1,331 @@
+//! Near bays are built around the openings so the masonry really obscures
+//! the recessed glass at grazing angles. Distant bays share a solid backing.
+use super::*;
+
+pub(super) const CENTER: f32 = 1.72;
+const RECESS: f32 = 0.22;
+
+pub(super) struct Grid {
+    pub count: u64,
+    pub width: f32,
+    pub height: f32,
+    span: f32,
+    base: f32,
+}
+
+impl Grid {
+    pub fn new(wall: &Wall, base: f32) -> Self {
+        use Style::*;
+        let (count, width, height) = match wall.l.style {
+            Foundry => (2, wall.w * 0.39, 1.85),
+            Cinema => (2, 1.05, 1.85),
+            Exchange | Arcade => (3, wall.w * 0.163, 2.16),
+            _ => (3, wall.w * 0.163, 1.85),
+        };
+        Self {
+            count,
+            width,
+            height,
+            span: wall.w,
+            base,
+        }
+    }
+
+    pub fn center(&self, i: u64) -> f32 {
+        self.span * ((i as f32 + 0.5) / self.count as f32 - 0.5)
+    }
+
+    // Cracks and patches must stay on masonry even when seen from the side.
+    pub fn solid(&self, p: Vec3, radius: Vec3) -> bool {
+        p.y - radius.y > self.base
+            && p.x.abs() + radius.x < self.span * 0.5
+            && ((p.y % F - CENTER).abs() > self.height * 0.5 + radius.y
+                || (0..self.count)
+                    .all(|i| (p.x - self.center(i)).abs() > self.width * 0.5 + radius.x))
+    }
+
+    pub fn masonry(&self, m: &mut Canvas, wall: &Wall, floor: f32) {
+        let f = wall.front;
+        let b = wall.b;
+        let top = b.levels as f32 * F;
+        let center = floor + CENTER;
+        let bot = center - self.height * 0.5;
+        let head = center + self.height * 0.5;
+        let shell =
+            f.shell * (0.62 + (center - self.base) / (top - self.base) * (0.4 - 0.12 * b.spall));
+        let band = |m: &mut Canvas, left: f32, right: f32, low: f32, high: f32, shade: [f32; 4]| {
+            m.gradient(
+                f.material,
+                points(
+                    vec3((left + right) * 0.5, (low + high) * 0.5, 0.),
+                    Vec3::X * (right - left),
+                    Vec3::Y * (high - low),
+                ),
+                shade.map(|v| shell * v),
+            );
+        };
+        let edge = self.span * 0.5;
+        // Cast contact under the string course and accumulate water stains
+        // beneath each sill. A single pier joins each pair of neighbours.
+        band(m, -edge, edge, head, floor + F, [0.94, 0.94, 0.58, 0.58]);
+        let mut left = -edge;
+        for i in 0..self.count {
+            let x = self.center(i);
+            let right = x - self.width * 0.5;
+            let wet = (b.damp * 0.28 + b.spall * 0.16) * sample(wall.key ^ (floor as u64 * 77 + i));
+            band(m, left, right, bot, head, [1., 0.93, 0.89, 0.95]);
+            band(m, left, right, floor, bot, [0.94, 0.94, 0.93, 1.]);
+            left = x + self.width * 0.5;
+            band(
+                m,
+                right,
+                left,
+                floor,
+                bot,
+                [0.94, 0.94, 0.6 - wet, 0.64 - wet],
+            );
+        }
+        band(m, left, edge, bot, head, [1., 0.93, 0.89, 0.95]);
+        band(m, left, edge, floor, bot, [0.94, 0.94, 0.93, 1.]);
+    }
+
+    pub fn draw(&self, m: &mut Canvas, wall: &Wall, p: Vec3, key: u64) {
+        let b = wall.b;
+        let f = wall.front;
+        let w = self.width;
+        let h = self.height;
+        let broken = sample(key ^ 507) < (b.crack * 0.75 + b.spall * 0.35 + 0.035);
+        let glass = if broken {
+            ink(0x252927)
+        } else {
+            rgb(
+                &[0x586666, 0x45585c, 0x6d7976, 0x384949, 0x455763],
+                hash(key),
+            )
+        };
+        if wall.s.far() {
+            m.front(Glass, p + Vec3::Z * 0.032, w, h, glass * 0.82);
+            return;
+        }
+
+        let near = wall.s.near();
+        let pivot = p + Vec3::Z * if near { -RECESS } else { 0.032 };
+        let sash = match wall.l.style {
+            Style::Cinema => 0.,
+            Style::Terrace | Style::Tenement => 0.065,
+            _ => 0.19,
+        };
+        let cross = pivot + vec3(0., h * sash, 0.042);
+        let frame = f.frame.lerp(f.iron, b.rot * 0.7);
+        m.front(Metal, cross, w, 0.076, frame);
+        if !broken {
+            m.front(Metal, pivot + Vec3::Z * 0.049, 0.059, h, frame);
+        }
+        if !near {
+            m.front(
+                Stone,
+                p + Vec3::Z * 0.013,
+                w + 0.23,
+                h + 0.16,
+                ink(0x333638),
+            );
+            m.gradient(
+                Glass,
+                points(pivot, Vec3::X * w, Vec3::Y * h),
+                [glass * 0.36, glass * 0.57, glass * 1.32, glass * 1.61],
+            );
+            m.front(Stone, p + vec3(0., -h * 0.5, 0.061), w + 0.32, 0.12, f.trim);
+            return;
+        }
+
+        // Side reveals narrow toward the sash, with ambient occlusion in
+        // the recess. The stone head and projecting sill close top and bottom.
+        let up = Vec3::Y * h * 0.5;
+        for side in [-1., 1.] {
+            let outer = p + Vec3::X * (w * 0.5 * side);
+            let inner = outer - vec3(0.049 * side, 0., RECESS);
+            let reveal = f.trim * 0.73;
+            m.gradient(
+                Stone,
+                [
+                    outer - up * side,
+                    outer + up * side,
+                    inner + up * side,
+                    inner - up * side,
+                ],
+                [reveal, reveal * 0.89, reveal * 0.29, reveal * 0.39],
+            );
+            m.front(
+                Stone,
+                outer + vec3(0.044 * side, 0., 0.012),
+                0.092,
+                h,
+                f.trim * 0.87,
+            );
+            m.front(
+                Metal,
+                inner + vec3(-0.031 * side, 0., 0.025),
+                0.087,
+                h,
+                frame * 0.72,
+            );
+        }
+        let ornate = matches!(wall.l.style, Style::Arcade | Style::Exchange | Style::Hotel);
+        m.ledge(
+            Stone,
+            p + up + vec3(0., 0.079, -0.069),
+            vec3(w + 0.33, 0.17, 0.39),
+            f.trim * 0.92,
+        );
+        m.ledge(
+            Stone,
+            p - up - vec3(0., 0.061, 0.),
+            vec3(w + 0.39, 0.135, 0.53),
+            f.trim,
+        );
+        if ornate {
+            m.ledge(
+                Stone,
+                p + up + vec3(0., 0.18, 0.104),
+                vec3(w + 0.49, 0.077, 0.225),
+                f.trim,
+            );
+        }
+        if wall.l.style == Style::Foundry {
+            for dx in [-0.25, 0.25] {
+                m.front(Metal, pivot + vec3(w * dx, 0., 0.05), 0.055, h, frame);
+            }
+            m.front(Metal, pivot + vec3(0., -0.34, 0.045), w, 0.052, frame);
+        }
+        if broken {
+            self.shards(m, pivot, key);
+        } else {
+            self.panes(m, pivot, glass, wall, key);
+        }
+    }
+
+    fn shards(&self, m: &mut Canvas, p: Vec3, key: u64) {
+        let w = self.width;
+        let h = self.height;
+        let cavity = p - Vec3::Z * 0.012;
+        m.front(Stone, cavity, w, h, ink(0x211e1d));
+        let mut rng = Rng(key ^ 5021);
+        for edge in [-1., 1.] {
+            let base = p + Vec3::Y * (edge * h * 0.5);
+            for i in 0..4 {
+                let a = base + Vec3::X * ((0.5 - 0.25 * i as f32) * w * edge);
+                m.tri(
+                    Glass,
+                    a,
+                    a - Vec3::X * (0.25 * w * edge),
+                    a - vec3(
+                        w * rng.range(0.02, 0.23) * edge,
+                        rng.range(0.04, 0.48) * edge,
+                        0.,
+                    ),
+                    ink(0x657d80) * rng.range(0.54, 1.25),
+                );
+            }
+        }
+    }
+
+    fn panes(&self, m: &mut Canvas, p: Vec3, glass: Tone, wall: &Wall, key: u64) {
+        let w = self.width;
+        let h = self.height;
+        let room = sample(key ^ 893);
+        let furnished =
+            room < 0.63 && wall.l.style != Style::Foundry && sample(key ^ 413) > wall.b.rot;
+        let dims = points(p, Vec3::X * w, Vec3::Y * h);
+        let light = [glass * 0.32, glass * 0.54, glass * 1.21, glass * 1.78];
+        if !furnished {
+            m.gradient(Glass, dims, light);
+            return;
+        }
+        // An actual gap between the reflection, fabric and dark interior
+        // gives the curtains parallax as a visitor walks past.
+        let back = p - Vec3::Z * 0.17;
+        let rear = points(back, Vec3::X * w, Vec3::Y * h);
+        m.gradient(Stone, rear, light.map(|c| c * 0.44));
+        for i in 0..4 {
+            let j = (i + 1) % 4;
+            m.quad(Stone, [dims[i], dims[j], rear[j], rear[i]], glass * 0.25);
+        }
+        let linen = rgb(
+            &[0xbda47f, 0x978a77, 0xd6caaf, 0x877469, 0x82a3a4],
+            hash(key ^ 706),
+        ) * 0.71;
+        let top = p + vec3(0., h * 0.5, -0.073);
+        if room < 0.33 {
+            let drop = sample(key ^ 832) * h * 0.67 + 0.24;
+            m.gradient(
+                Stone,
+                points(top - Vec3::Y * drop * 0.5, Vec3::X * w, Vec3::Y * drop),
+                [linen, linen * 0.74, linen * 0.31, linen * 0.48],
+            );
+            m.front(Stone, top - vec3(0., drop, -0.01), w, 0.041, linen * 0.54);
+        } else {
+            for side in [-1., 1.] {
+                let width = w * (0.14 + sample(key ^ if side < 0. { 323 } else { 156 }) * 0.29);
+                let edge = top + Vec3::X * ((w - width) * side - width) * 0.5;
+                let step = Vec3::X * (width / 4.);
+                for i in 0..4 {
+                    let a = edge + step * i as f32;
+                    let b = a + step;
+                    let down = Vec3::Y * h;
+                    let c = if i % 2 == 0 { linen * 0.49 } else { linen };
+                    let d = if i % 2 == 0 { linen } else { linen * 0.51 };
+                    m.gradient(
+                        Stone,
+                        [a - down, b - down, b, a],
+                        [c, d, d * 0.51, c * 0.51],
+                    );
+                }
+            }
+        }
+        m.gradient(Pane, dims, light);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::world::Detail;
+    use district::{DEFAULT_SEED, Timeline};
+
+    #[test]
+    fn damage_keeps_clear_of_openings_and_each_window_has_a_bounded_cost() {
+        let history = Timeline::new(DEFAULT_SEED);
+        for (index, l) in history.map.lots.iter().enumerate() {
+            let b = history.now.buildings[index][0];
+            let front = Front::new(l, b);
+            let wall = Wall {
+                l,
+                b,
+                front: &front,
+                w: l.w,
+                key: l.key,
+                s: Scene {
+                    block: l.block,
+                    detail: Detail::Near,
+                    map: &history.map,
+                    state: &history.now,
+                },
+            };
+            let grid = Grid::new(&wall, F);
+            let mid = vec3(grid.center(0), F + CENTER, 0.);
+            let radius = Vec3::splat(0.08);
+            let edge = mid + Vec3::X * (grid.width * 0.5);
+            assert!(!grid.solid(mid, radius));
+            assert!(!grid.solid(edge + Vec3::X * 0.05, radius));
+            assert!(grid.solid(edge + Vec3::X * 0.11, radius));
+            assert!(!grid.solid(mid - Vec3::Y * F, radius));
+            let mut mesh = Canvas::default();
+            grid.masonry(&mut mesh, &wall, F);
+            for i in 0..grid.count {
+                grid.draw(&mut mesh, &wall, vec3(grid.center(i), mid.y, 0.), l.key ^ i);
+            }
+            let vertices: usize = mesh.bake().iter().map(|(_, m)| m.count_vertices()).sum();
+            assert!(vertices <= 180 * grid.count as usize);
+        }
+    }
+}

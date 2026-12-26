@@ -2,13 +2,30 @@
 
 ## Bellwater
 
-The neighborhood, street names, signs, transit livery, cinema artwork, plan, models, material maps, vegetation and emblem were made for this project. Bellwater has no real address. The [project license](../LICENSE) covers this original work and the original source code. Third-party components keep their own terms.
+The neighborhood, street names, signs, transit livery, cinema artwork, plan, models, procedural materials, vegetation and emblem were made for this project. Bellwater has no real address. The [project license](../LICENSE) covers this original work and the original source code. Third-party components keep their own terms.
 
 * [Building plans](../district/src/map.rs) and [architecture](../src/world/architecture.rs) set out the lots, shop interiors, window bays, cornices, roof gardens, structures and exposed party walls.
 * [Street furniture](../src/world/streets.rs), [the harbor](../src/world/harbour.rs) and [the horizon](../src/world/horizon.rs) use procedural geometry. The small type on the shopfronts is a [drawn alphabet](../src/world/letters.rs).
-* [Surface maps](../src/world/surfaces.rs), [trees and understory](../src/world/botany.rs), [reflections](../src/reflections.rs), [sky](../src/sky.wesl) and [precipitation](../src/air.wesl) are generated within the application.
+* [Foliage, water and metal maps](../src/world/surfaces.rs), [trees and understory](../src/world/botany.rs), [reflection probes](../src/reflections.rs) and [precipitation](../src/air.wesl) are generated within the application.
 * The [icon generator](../scripts/mark.py) writes the embedded PNG and Windows icon. The macOS package uses the same drawing.
 * The views in the documentation are captures from the native window. The [camera script](../scripts/walkthrough.py) describes the silent film's route. There are no imported sound recordings, songs, asset packs, external map tiles or remote models.
+
+## Photographic material sources
+
+[Poly Haven](https://polyhaven.com/license) distributes these sources under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/). The [attribution file](../assets/scans/CREDITS.txt) ships in the portable notices. No network access is required to build the maps or run the app.
+
+| Source | Artists | Use |
+| --- | --- | --- |
+| [Asphalt 01](https://polyhaven.com/a/asphalt_01) | Charlotte Baglioni, Dario Barresi | Street surface, 2.08 m repeat |
+| [Brick Wall 005](https://polyhaven.com/a/brick_wall_005) | Dimitrios Savva, Dario Barresi | Masonry, 1.44 m repeat |
+| [Concrete Floor 02](https://polyhaven.com/a/concrete_floor_02) | Rob Tuytel | Pale stone, concrete and paving, 2 m repeat |
+| [Bark Brown 01](https://polyhaven.com/a/bark_brown_01) | Rob Tuytel | Trunks and branches, 1 m reference scale |
+| [Forest Leaves 02](https://polyhaven.com/a/forest_leaves_02) | Rob Tuytel | Leaf litter and moss patches, variable footprint |
+| [Kloofendal 48d Partly Cloudy (Pure Sky)](https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky) | Greg Zaal, Jarod Guest | Cloud coverage in the [sky shader](../src/sky.wesl) |
+
+Each surface uses the original 1K diffuse, OpenGL normal and roughness JPEGs. The renderer recenters the color for tinting, adjusts normal strength, packs roughness into the green channel and builds mipmaps. The upper half of the 2K HDR panorama is stored as an sRGB JPEG. The sky shader derives cloud density from its colors and combines this with moving banks, weather and solar lighting.
+
+Run `python3 scripts/scans.py` for an offline check against [the SHA-256 manifest](../assets/scans/SHA256SUMS). The optional `--fetch` flag restores these files directly from Poly Haven. Reproducing the sky conversion uses ImageMagick 7.1.1-43 Q16 and matching JPEG libraries. The [script](../scripts/scans.py) verifies the original HDR digest and rejects any final file that differs from the manifest.
 
 ## Letterforms
 

@@ -6,3 +6,5 @@ assets/fonts/* -text
 
 # Keep upstream font notices byte-identical to the pinned source files.
 assets/fonts/*-OFL.txt -whitespace
+
+*.jpg binary

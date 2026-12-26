@@ -1,4 +1,4 @@
-//! Procedural albedo, tangent normals, cutout foliage and filtered mip chains.
+//! Embedded surface scans, procedural water and cutouts, filtered mip chains.
 //! Nothing in this module is read from disk.
 use super::mesh::{
     FINISHES,
@@ -33,23 +33,24 @@ impl Palette {
                     } else {
                         leaves.clone()
                     });
-                    surface.alpha_mode = AlphaMode::Mask(0.38);
+                    surface.alpha_mode = AlphaMode::Mask(if kind == Herb { 0.38 } else { 0.47 });
                     surface.cull_mode = None;
                     surface.reflectance = 0.24;
                     surface.double_sided = false;
                 }
                 Pond => {
-                    surface.base_color_texture = Some(images.add(ground_cover(true)));
+                    surface.base_color_texture = Some(images.add(ground_cover()));
                     surface.normal_map_texture = Some(images.add(surface_maps(Water).1));
                     surface.alpha_mode = AlphaMode::Blend;
                     surface.perceptual_roughness = 0.14;
                     surface.metallic = 0.12;
                     surface.reflectance = 0.65;
                 }
-                Moss => {
-                    surface.base_color_texture = Some(images.add(ground_cover(false)));
-                    surface.alpha_mode = AlphaMode::Mask(0.46);
-                    surface.reflectance = 0.14;
+                Snow => {
+                    surface.base_color_texture = Some(images.add(ground_cover()));
+                    surface.alpha_mode = AlphaMode::Mask(0.5);
+                    surface.perceptual_roughness = 0.88;
+                    surface.reflectance = 0.36;
                 }
                 Shade => {
                     surface.base_color_texture = Some(images.add(radial()));
@@ -57,14 +58,25 @@ impl Palette {
                     surface.unlit = true;
                 }
                 Glass | Pane => {
-                    surface.metallic = 0.22;
-                    surface.perceptual_roughness = 0.21;
-                    surface.reflectance = 0.64;
+                    surface.metallic = 0.32;
+                    surface.perceptual_roughness = 0.104;
+                    surface.reflectance = 0.73;
                     if kind == Pane {
                         surface.alpha_mode = AlphaMode::Blend;
-                        surface.base_color = Color::WHITE.with_alpha(0.29);
+                        surface.base_color = Color::WHITE.with_alpha(0.36);
                         surface.cull_mode = None;
                     }
+                }
+                Stone | Road | Bark | Brick | Moss => {
+                    if kind == Moss {
+                        surface.alpha_mode = AlphaMode::Mask(0.46);
+                        surface.reflectance = 0.18;
+                    }
+                    let [albedo, normals, roughness] = scan(kind);
+                    surface.base_color_texture = Some(images.add(albedo));
+                    surface.normal_map_texture = Some(images.add(normals));
+                    surface.metallic_roughness_texture = Some(images.add(roughness));
+                    surface.perceptual_roughness = 1.;
                 }
                 Sign => {
                     surface.perceptual_roughness = 0.67;
@@ -132,7 +144,7 @@ fn image(size: usize, pixels: Vec<u8>, normal: bool, cutout: bool) -> Image {
                 }
                 // Keep the density of tiny leaves as cards recede.
                 if cutout {
-                    total[3] = (total[3] * 112 / 100).min(1020);
+                    total[3] = (total[3] * 103 / 100).min(1020);
                 }
                 data.extend(total.map(|v| (v / 4) as u8));
             }
@@ -158,11 +170,7 @@ fn noise(p: Vec2, tiles: u32) -> f32 {
 }
 
 fn surface_maps(kind: Finish) -> (Image, Image) {
-    let s = if matches!(kind, Brick | Road) {
-        512
-    } else {
-        256
-    };
+    let s = 256;
     let mut pixels = Vec::with_capacity(s * s * 4);
     let mut heights = Vec::with_capacity(s * s);
     for y in 0..s {
@@ -172,28 +180,6 @@ fn surface_maps(kind: Finish) -> (Image, Image) {
             let spots = noise(p, 5) * 0.58 + noise(p, 16) * 0.24 + noise(p, 42) * 0.18;
             let wear = noise(p, 128);
             let (value, height) = match kind {
-                Brick => {
-                    let row = (p.y * 24.).floor();
-                    let offset = (row % 2.) * 0.5;
-                    let a = p.x * 10. + offset + 0.022 * (wear - 0.5);
-                    let b = p.y * 24. + 0.054 * (noise(p, 64) - 0.5);
-                    let seam = ((a.fract() - 0.5).abs() * 2. - 0.91)
-                        .max(((b.fract() - 0.5).abs() * 2. - 0.78) * 0.48);
-                    let mortar = (0.6 + seam * 11.).clamp(0., 1.);
-                    let kiln = sample((a.floor() as u64) % 10 + 31 * row as u64);
-                    let r = 0.61 + 0.21 * kiln + spots * 0.24 + grain * 0.09;
-                    (
-                        r.lerp(0.57 + wear * 0.26, mortar),
-                        0.03 * grain + 0.055 * wear - 0.31 * mortar,
-                    )
-                }
-                Road => {
-                    let pit = (wear - 0.8).max(0.);
-                    (
-                        0.68 + 0.31 * spots + 0.23 * grain + 0.11 * wear - pit * 1.3,
-                        0.11 * grain + 0.05 * wear - pit,
-                    )
-                }
                 Water => {
                     let riffle = noise(vec2(p.x, p.y * 5.), 19);
                     (
@@ -234,9 +220,8 @@ fn surface_maps(kind: Finish) -> (Image, Image) {
     )
 }
 
-/// An irregular mat of soil and moss. Its alpha-tested edge avoids sorting
-/// several thousand overlapping translucent decals across block boundaries.
-fn ground_cover(water: bool) -> Image {
+// Shared edge profile for standing water, snow and leaf litter.
+fn ground_cover() -> Image {
     const S: usize = 256;
     let mut data = Vec::with_capacity(S * S * 4);
     for y in 0..S {
@@ -246,31 +231,14 @@ fn ground_cover(water: bool) -> Image {
             let wet = noise(p, 7);
             let clump = noise(p, 23);
             let twig = noise(p, 76);
-            let grain = sample((x + y * S) as u64);
-            let density = edge
-                + (wet - 0.5) * 0.56
-                + (clump - 0.5) * 0.38
-                + (twig - 0.5) * 0.25
-                + (grain - 0.5) * 0.29;
-            let alpha = (0.5 + 6. * (density - 0.22)).clamp(0., 1.) * (edge * 20.).clamp(0., 1.);
-            if water {
-                let meniscus = (0.5
-                    + 4.3
-                        * (edge + 0.57 * (wet - 0.5) + 0.24 * (clump - 0.5) + 0.06 * (twig - 0.5)
-                            - 0.29))
-                    .clamp(0., 1.);
-                let a = (225. * meniscus * (10. * edge).clamp(0., 1.)) as u8;
-                let c = (205. + 29. * wet + 12. * clump) as u8;
-                data.extend([c, c, c, a]);
-                continue;
-            }
-            let value = 103. + wet * 44. + clump * 49. + twig * 35. + grain * 54.;
-            data.extend([
-                (value + 19. * wet) as u8,
-                value as u8,
-                (value * 0.9) as u8,
-                (255. * alpha) as u8,
-            ]);
+            let meniscus = (0.5
+                + 4.3
+                    * (edge + 0.57 * (wet - 0.5) + 0.24 * (clump - 0.5) + 0.06 * (twig - 0.5)
+                        - 0.29))
+                .clamp(0., 1.);
+            let a = (225. * meniscus * (10. * edge).clamp(0., 1.)) as u8;
+            let c = (205. + 29. * wet + 12. * clump) as u8;
+            data.extend([c, c, c, a]);
         }
     }
     image(S, data, false, true)
@@ -309,11 +277,24 @@ impl Brush {
                 let d = vec2(x as f32, y as f32) - p;
                 let u = d.dot(t) / h;
                 let w = d.dot(j) / r;
-                if u * u + w * w < 1. {
+                let leaf = r > 2.2 && tone > 100.;
+                // Pointed lamina, serrated silhouette, and a pale midrib.
+                let edge = if leaf {
+                    0.92 - 0.16 * u.abs() + 0.08 * (u * 22.).sin()
+                } else {
+                    1.
+                };
+                if u * u + w * w < edge {
                     let i = (y as usize * SIDE + x as usize) * 4;
-                    let n = (tone * (1. - 0.11 * w - 0.06 * u.abs())) as u8;
+                    let vein = if leaf && w.abs() < 0.11 { 0.19 } else { 0. };
+                    let n = (tone * (1. + vein - 0.21 * w - 0.09 * u.abs())) as u8;
                     let opacity = (117. + tone * 0.61) as u8;
-                    self.pixels[i..i + 4].copy_from_slice(&[n, n, n, opacity]);
+                    self.pixels[i..i + 4].copy_from_slice(&[
+                        n,
+                        n,
+                        if leaf { n.saturating_sub(18) } else { n },
+                        opacity,
+                    ]);
                 }
             }
         }
@@ -325,7 +306,7 @@ impl Brush {
             let a = p + vec2(c, s) * (rng.f().sqrt() * r);
             let (s, c) = (theta + rng.range(-1., 1.)).sin_cos();
             let b = a + vec2(c, s) * rng.range(8., 20.);
-            self.stroke(a, b, rng.range(2., 6.), rng.range(138., 260.));
+            self.stroke(a, b, rng.range(2.5, 6.6), rng.range(138., 260.));
         }
     }
 }
@@ -336,19 +317,36 @@ fn foliage(tree: bool) -> Image {
     };
     let mut rng = Rng(948);
     if tree {
-        // Irregular crown with light gaps and sprays projecting past its perimeter.
-        for i in 0..23 {
+        // Terminal twigs with alternating petioles. Gaps between sprays
+        // let sun through the canopy and break up distant silhouettes.
+        for i in 0..14 {
             let p = vec2(256., 256.);
             let (s, c) = (i as f32 * 2.39996).sin_cos();
-            let q = p + vec2(c, s) * rng.range(30., 177.);
-            brush.stroke(p, q, 2.4, 96.);
-            brush.spray(&mut rng, q, 62., 91);
-            for _ in 0..3 {
-                let tilt = rng.range(0., TAU);
-                let (sn, cs) = tilt.sin_cos();
-                let r = (q + vec2(cs, sn) * 68.).clamp(Vec2::splat(40.), Vec2::splat(472.));
-                brush.stroke(q, r, 1.65, 89.);
-                brush.spray(&mut rng, r, 23., 23);
+            let dir = vec2(c, s);
+            let perp = vec2(s, -c);
+            let reach = rng.range(122., 229.);
+            let q = p + dir * reach;
+            brush.stroke(p, q, 2.2, 92.);
+            for k in 0..7 {
+                let u = 0.23 + 0.117 * k as f32;
+                let a = p.lerp(q, u);
+                let sign = if k % 2 == 0 { -1. } else { 1. };
+                let b = (a
+                    + perp * sign * (1.2 - u) * rng.range(31., 112.)
+                    + dir * rng.range(12., 48.))
+                .clamp(Vec2::splat(34.), Vec2::splat(478.));
+                brush.stroke(a, b, 1.12, 117.);
+                let twig = (b - a).normalize_or_zero();
+                let side = vec2(twig.y, -twig.x);
+                let tone = rng.range(147., 255.);
+                for j in 1..=11 {
+                    let root = a.lerp(b, j as f32 / 11.);
+                    let facing = if j % 2 == 0 { -1. } else { 1. };
+                    let end =
+                        root + side * (facing * rng.range(7., 20.)) + twig * rng.range(4., 18.);
+                    brush.stroke(root, end, rng.range(2.8, 6.8), tone * rng.range(0.76, 1.14));
+                }
+                brush.spray(&mut rng, b, 19., 7);
             }
         }
     } else {
@@ -401,4 +399,87 @@ fn foliage(tree: bool) -> Image {
         }
     }
     image(SIDE, brush.pixels, false, true)
+}
+
+// The bundled maps include both grayscale and RGB inputs.
+pub(crate) fn jpeg(input: &[u8], width: usize, height: usize) -> Vec<u8> {
+    use zune_jpeg::{JpegDecoder, zune_core::bytestream::ZCursor};
+    let mut reader = JpegDecoder::new(ZCursor::new(input));
+    let data = reader.decode().expect("bundled JPEG");
+    let info = reader.info().unwrap();
+    assert_eq!(
+        (usize::from(info.width), usize::from(info.height)),
+        (width, height)
+    );
+    match data.len() / (width * height) {
+        1 => data.into_iter().flat_map(|v| [v; 3]).collect(),
+        3 => data,
+        _ => panic!("unsupported scan format"),
+    }
+}
+
+fn scan(kind: Finish) -> [Image; 3] {
+    const S: usize = 1024;
+    macro_rules! maps {
+        ($id:literal, $contrast:literal, $strength:literal) => {
+            (
+                include_bytes!(concat!("../../assets/scans/", $id, "_diff_1k.jpg")).as_slice(),
+                include_bytes!(concat!("../../assets/scans/", $id, "_nor_gl_1k.jpg")).as_slice(),
+                include_bytes!(concat!("../../assets/scans/", $id, "_rough_1k.jpg")).as_slice(),
+                $contrast,
+                $strength,
+            )
+        };
+    }
+    let (albedo, normals, roughness, contrast, strength) = match kind {
+        Moss => maps!("forest_leaves_02", 1.48, 0.94),
+        Road => maps!("asphalt_01", 3.61, 1.25),
+        Brick => maps!("brick_wall_005", 1.19, 0.96),
+        Stone => maps!("concrete_floor_02", 1.02, 2.55),
+        Bark => maps!("bark_brown_01", 1.32, 1.05),
+        _ => unreachable!(),
+    };
+    let diffuse = jpeg(albedo, S, S);
+    let normal = jpeg(normals, S, S);
+    let rough = jpeg(roughness, S, S);
+    // Vertex paint supplies the local hue. Centre each channel so
+    // the same relief can be reused on limestone and stained render.
+    let mut means = Vec3::ZERO;
+    let rgb = |v: &[u8]| vec3(v[0] as f32, v[1] as f32, v[2] as f32);
+    for p in diffuse.as_chunks::<3>().0.iter().step_by(13) {
+        means += rgb(p);
+    }
+    means /= (S * S).div_ceil(13) as f32;
+    let mask = (kind == Moss).then(ground_cover);
+    let mut color = Vec::with_capacity(S * S * 4);
+    let mut relief = Vec::with_capacity(S * S * 4);
+    let mut response = Vec::with_capacity(S * S * 4);
+    for i in (0..diffuse.len()).step_by(3) {
+        let local = rgb(&diffuse[i..]) - means;
+        let luma = local.dot(vec3(0.21, 0.72, 0.07));
+        let tint = Vec3::splat(luma).lerp(local, 0.5) * contrast + Vec3::splat(217.);
+        let mut alpha = 255;
+        if let Some(im) = &mask {
+            let x = i / 3 % S;
+            let y = i / 3 / S;
+            let a = im.data.as_ref().unwrap()[((y / 4) * 256 + x / 4) * 4 + 3];
+            alpha = (a as f32 + luma * 0.65) as u8;
+        }
+        color.extend([tint.x as u8, tint.y as u8, tint.z as u8, alpha]);
+        let n = (rgb(&normal[i..]) - Vec3::splat(127.5)) * vec3(strength, strength, 1.);
+        let n = (n.normalize_or_zero() + Vec3::ONE) * 127.5;
+        relief.extend([n.x as u8, n.y as u8, n.z as u8, 255]);
+        // glTF convention. G is perceptual roughness, B is metallic.
+        let r = if kind == Stone {
+            rough[i].saturating_add(48)
+        } else {
+            rough[i]
+        };
+        response.extend([255, r, 0, 255]);
+    }
+    [
+        image(S, color, false, kind == Moss),
+        image(S, relief, true, false),
+        image(S, response, true, false),
+    ]
 }
