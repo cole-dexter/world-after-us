@@ -1,4 +1,5 @@
 """Generate the target's Rust crate and font notices from locked package metadata."""
+
 import json
 import re
 import subprocess
@@ -8,8 +9,21 @@ ROOT = Path(__file__).resolve().parents[1]
 LICENSES = ROOT / "licenses"
 MATCH = re.compile("LICENSE|LICENCE|COPYING|UNLICENSE|NOTICE|COPYRIGHT", re.IGNORECASE)
 ALLOWED = {
-    "0BSD", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "CC0-1.0", "ISC", "MIT",
-    "MIT-0", "Unicode-3.0", "Unlicense", "Zlib", "LLVM-exception", "AND", "OR", "WITH",
+    "0BSD",
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "CC0-1.0",
+    "ISC",
+    "MIT",
+    "MIT-0",
+    "Unicode-3.0",
+    "Unlicense",
+    "Zlib",
+    "LLVM-exception",
+    "AND",
+    "OR",
+    "WITH",
 }
 
 
@@ -23,10 +37,14 @@ def generate(meta):
     roots = {p["name"]: Path(p["manifest_path"]).parent for p in packages}
     apache = roots["bevy"] / "LICENSE-APACHE"
     texts = {}
-    lines = ["The World After Us / Third-party notices", "",
-             "This inventory includes build tools and target dependencies. Equal texts",
-             "are printed once, with the corresponding reference after each component.",
-             "The Rust standard library notices are included separately.", ""]
+    lines = [
+        "The World After Us / Third-party notices",
+        "",
+        "This inventory includes build tools and target dependencies. Equal texts",
+        "are printed once, with the corresponding reference after each component.",
+        "The Rust standard library notices are included separately.",
+        "",
+    ]
 
     def add(path):
         text = path.read_text(encoding="utf-8-sig").strip()

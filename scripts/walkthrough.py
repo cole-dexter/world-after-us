@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 
@@ -69,6 +70,10 @@ def route():
 
 
 def record(args):
+    if args.encode and not args.sample and shutil.which("ffmpeg") is None:
+        raise SystemExit(
+            "FFmpeg with libx264 is needed to encode the film. Omit --encode for PNGs."
+        )
     frames = route()
     if args.sample:
         frames = [frames[n] for n in [0, 95, 96, 191, 192, 287, 351, 410, 527, 528, 647, 648, 767]]
@@ -111,6 +116,16 @@ def record(args):
                 "-i",
                 output / "%06d.png",
                 "-an",
+                "-vf",
+                "scale=in_range=full:out_range=limited:out_color_matrix=bt709",
+                "-color_primaries",
+                "bt709",
+                "-color_trc",
+                "bt709",
+                "-colorspace",
+                "bt709",
+                "-metadata",
+                "title=The World After Us / Bellwater",
                 "-c:v",
                 "libx264",
                 "-preset",
