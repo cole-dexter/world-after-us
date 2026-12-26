@@ -85,10 +85,17 @@ impl Plugin for LocalLight {
 struct Column {
     roof: f32,
     crown: f32,
+    foliage: f32,
+    leaf_colour: Vec3,
     paint: Vec3,
 }
 
 fn columns(session: &Session) -> Vec<Column> {
+    let season = district::phenology(
+        session.map.seed,
+        session.snapshot.climate,
+        session.shown / 900 * 900,
+    );
     session
         .map
         .sites
@@ -100,7 +107,10 @@ fn columns(session: &Session) -> Vec<Column> {
                 let bay = session.map.lots[id].bay(x, z);
                 session.snapshot.buildings[id][bay].levels as f32 * FLOOR_M
             });
-            let tree = session.snapshot.cells[i].tree;
+            let cell = &session.snapshot.cells[i];
+            let tree = cell.tree;
+            let species = cell.species(site) as usize;
+            let phase = season[species];
             let paint = site.lot.map_or(Vec3::ZERO, |id| {
                 let l = &session.map.lots[id];
                 crate::world::architecture::reflectance(
@@ -111,6 +121,9 @@ fn columns(session: &Session) -> Vec<Column> {
             Column {
                 roof,
                 paint,
+                foliage: phase.leaves,
+                leaf_colour: Vec3::new(0.11, 0.24, 0.055)
+                    * crate::light::crown_tint(species, phase),
                 crown: if tree > 0.18 { tree * 14. } else { 0. },
             }
         })
@@ -151,7 +164,7 @@ fn visible(grid: &[Column], i: usize) -> Vec4 {
                 blocked = blocked.max(occluder(s.roof));
             }
             if s.crown > 0. {
-                blocked = blocked.max(occluder(s.crown) * 0.52);
+                blocked = blocked.max(occluder(s.crown) * (0.095 + 0.425 * s.foliage));
             }
         }
         sum += blocked;
@@ -265,7 +278,12 @@ fn update(
         },
         air.daylight,
     );
-    for id in &palette.0 {
+    for id in
+        palette
+            .surfaces
+            .iter()
+            .chain([&palette.crowns[1], &palette.crowns[3], &palette.crowns[4]])
+    {
         let Some(mat) = mats.get(id) else {
             continue;
         };
@@ -349,6 +367,8 @@ mod tests {
         assert_eq!(visible(&grid, i), Vec4::ONE);
         grid[i - 1].crown = 12.;
         let tree = visible(&grid, i);
+        grid[i - 1].foliage = 1.;
+        assert!(visible(&grid, i).x < tree.x);
         grid[i - 1].roof = 12.;
         let roof = visible(&grid, i);
         assert!(roof.x < tree.x && tree.x < 1.);
@@ -357,8 +377,7 @@ mod tests {
         assert_eq!(visible(&grid, i), roof);
         grid.fill(Column {
             roof: 32.,
-            crown: 0.,
-            paint: Vec3::ZERO,
+            ..Default::default()
         });
         for j in [0, i, W * H - 1] {
             let v = visible(&grid, j);

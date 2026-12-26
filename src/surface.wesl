@@ -79,7 +79,13 @@ fn local_reflection(p: vec3<f32>, ray: vec3<f32>) -> vec3<f32> {
             break;
         }
         if hit.y < s.g*31.875 && hit.y > s.g*7.0 {
-            result *= vec3<f32>(0.138,0.226,0.088)*(0.55+grain(hit.xz*1.47));
+            let foliage = textureLoad(visibility,texel+vec2<i32>(0,2*dims.y/7),0);
+            let occupancy = grain(hit.xz*1.47);
+            if occupancy > 0.17+0.83*foliage.a {
+                travel += select(2.9,1.55,close);
+                continue;
+            }
+            result *= mix(vec3<f32>(0.105,0.082,0.055),foliage.rgb,foliage.a)*(0.55+occupancy);
             break;
         }
         travel += select(2.9,1.55,close);

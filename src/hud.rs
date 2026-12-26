@@ -684,14 +684,30 @@ impl Sheet {
                         false,
                     );
                 }
+                self.chip(
+                    a,
+                    y + 193.,
+                    151.,
+                    "Shift R   Previous",
+                    A::Season(true),
+                    false,
+                );
+                self.chip(
+                    a + 155.,
+                    y + 193.,
+                    153.,
+                    "R   Next season",
+                    A::Season(false),
+                    false,
+                );
                 self.left(
                     a,
-                    y + 202.,
+                    y + 228.,
                     w,
                     Body,
                     15.,
                     PALE,
-                    "Y   Year   /   [ ]   Decade   /   J   Century\nHold Shift with Y or J to rewind.",
+                    "Y   Year   /   [ ]   Decade   /   J   Century",
                 );
                 self.row(
                     b,

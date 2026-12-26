@@ -22,7 +22,7 @@ def xdo(*args):
     return subprocess.check_output(["xdotool", *map(str, args)], text=True).strip()
 
 
-def test(archive, results, full, collapse=False, lighting=False):
+def test(archive, results, full, collapse=False, lighting=False, seasons=False):
     results.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as temp:
         home = Path(temp) / "save-test"
@@ -124,6 +124,35 @@ def test(archive, results, full, collapse=False, lighting=False):
                 window = xdo("search", "--name", "^The World After Us$").splitlines()[0]
                 xdo("windowfocus", "--sync", window)
                 initial = still("opening settled")
+                if seasons:
+                    key("h", "open menu", lambda e: e["menu"] == "Explore")
+                    key("Tab", "time menu", lambda e: e["menu"] == "Time")
+                    photo("seasons-panel")
+                    key("Escape", "close menu", lambda e: e["menu"] == "World")
+                    first = 55 * 86400 - 4 * 3600 - 24 * 60
+                    visits = []
+                    for i, name in enumerate(["summer", "autumn", "winter", "spring"]):
+                        target = first + i * YEAR // 4
+                        key("r", name, lambda e, t=target: e["age"] == t and e["paused"] and not e["seeking"])
+                        scene = still(f"{name} settled")
+                        assert scene["pose"] == initial["pose"]
+                        visits.append(scene)
+                        photo(name)
+                        if name == "autumn":
+                            key("F5", "save October", lambda e: "Saved point 1" in e["message"])
+                    xdo("keydown", "Shift_L")
+                    try:
+                        wait("hold shift", lambda e: True)
+                        key("r", "back to January", lambda e: e["age"] == visits[2]["age"])
+                    finally:
+                        xdo("keyup", "Shift_L")
+                    assert still("winter rewind")["vertices"] == visits[2]["vertices"]
+                    key("F9", "restore October", lambda e: "Restored point 1" in e["message"])
+                    loaded = still("restored autumn")
+                    for field in ("age", "pose", "vertices", "resident"):
+                        assert loaded[field] == visits[1][field], field
+                    quit_cleanly()
+                    return
                 if lighting:
                     # A cut between views invalidates temporal history. A
                     # return to Low must also remove the deferred prepass.
@@ -347,7 +376,8 @@ if __name__ == "__main__":
     parser.add_argument("results", type=Path)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--full", action="store_true")
+    mode.add_argument("--seasons", action="store_true", help="Compare four noons, rewind and restore October")
     mode.add_argument("--lighting", action="store_true", help="Render all presets through live camera cuts")
     mode.add_argument("--collapse", action="store_true", help="Watch one simulated floor failure")
     args = parser.parse_args()
-    test(args.archive.resolve(), args.results.resolve(), args.full, args.collapse, args.lighting)
+    test(args.archive.resolve(), args.results.resolve(), args.full, args.collapse, args.lighting, args.seasons)

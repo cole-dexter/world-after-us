@@ -52,6 +52,9 @@ struct Day {
 
 mod normals;
 pub use normals::{Climate, PORTLAND};
+#[path = "phenology.rs"]
+mod phenology;
+pub use phenology::*;
 
 fn daily(seed: u64, day: u64) -> Day {
     let key = seed ^ day.wrapping_mul(706_903);

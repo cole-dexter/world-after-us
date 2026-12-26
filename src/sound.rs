@@ -172,8 +172,9 @@ fn scene(
             let wall = roof > pos.y;
             under |= wall && k == i;
             mass += weight;
-            canopy += weight * c.tree;
-            bird_pan += weight * c.tree * pan;
+            let live = weight * c.tree * view.canopy[c.species(site) as usize].leaves;
+            canopy += live;
+            bird_pan += live * pan;
             walls += weight * f32::from(wall);
             hard += weight
                 * f32::from(site.surface.road())

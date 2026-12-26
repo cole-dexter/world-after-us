@@ -311,7 +311,9 @@ fn lens(
             let bay = session.map.lots[lot].bay(p.x, p.z);
             session.snapshot.buildings[lot][bay].levels as f32 * district::FLOOR_M
         });
-        let leaves = session.snapshot.cells[id].tree * 14.;
+        let c = &session.snapshot.cells[id];
+        let foliage = exposure.canopy[c.species(&session.map.sites[id]) as usize].leaves;
+        let leaves = c.tree * 14. * (0.18 + 0.82 * foliage);
         (roof, leaves)
     };
     let (grade, focus) = &mut *camera;
@@ -342,6 +344,20 @@ fn lens(
 
 fn paint(t: Vec3) -> Color {
     Color::linear_rgb(t.x, t.y, t.z)
+}
+// Multipliers over the linear green pigment already supplied by each
+// prototype. Late senescence favours copper, vermilion, gold and straw.
+pub(crate) fn crown_tint(species: usize, state: district::Phenology) -> Vec3 {
+    let ripe = [
+        vec3(2.63, 0.63, 0.30),
+        vec3(3.75, 0.25, 0.28),
+        Vec3::ONE,
+        vec3(2.56, 1.29, 0.17),
+        vec3(3.05, 1.37, 0.42),
+    ][species];
+    Vec3::ONE
+        .lerp(vec3(1.42, 1.36, 0.74), state.flush)
+        .lerp(ripe, state.colour)
 }
 fn daylight(
     session: Res<Session>,
@@ -418,7 +434,22 @@ fn daylight(
             zenith: zenith.extend(direct.x),
         };
     }
-    let fall = presentation.fall;
+    for (i, (id, state)) in palette.crowns.iter().zip(presentation.canopy).enumerate() {
+        if let Some(mut mat) = materials.get_mut(id) {
+            let tint = crown_tint(i, state);
+            // The same standard mask is applied in colour and shadow passes.
+            // Each atlas blade stores a different release rank in its alpha.
+            let cutoff = 1. - 0.53 * state.leaves;
+            mat.base.base_color = paint(tint).with_alpha(if state.leaves <= 0. {
+                0.
+            } else {
+                0.47 / cutoff
+            });
+        }
+    }
+    let fall = presentation.canopy[1]
+        .colour
+        .max(presentation.canopy[1].fall);
     let season = vec3(0.74, 0.87, 0.7)
         .lerp(Vec3::ONE, w.summer)
         .lerp(vec3(1.8, 0.54, 0.23), fall);
@@ -428,11 +459,6 @@ fn daylight(
             mat.base.perceptual_roughness = rough;
         }
     };
-    tint(
-        Finish::Leaf,
-        paint(season).with_alpha(0.26 + 0.74 * (w.summer * 2.4).min(1.)),
-        0.85,
-    );
     tint(Finish::Herb, paint(season), 0.89);
     tint(
         Finish::Road,

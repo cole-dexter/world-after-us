@@ -34,7 +34,7 @@ fn road_film(scenario: Climate, seed: u64, seconds: u64) -> f32 {
 #[derive(Resource, Clone, Copy)]
 pub struct Exposure {
     pub air: Weather,
-    pub fall: f32,
+    pub canopy: [district::Phenology; 5],
     pub pavement: f32,
     pub cloud_x: f32,
     generation: u64,
@@ -48,11 +48,7 @@ impl Exposure {
         Self {
             air,
             pavement: road_film(scenario, seed, seconds),
-            fall: if air.month >= 7 {
-                ((1. - air.summer) * 1.67).min(1.)
-            } else {
-                0.
-            },
+            canopy: district::phenology(seed, scenario, seconds),
             cloud_x: (seconds % 300_000) as f32 * 0.00046,
             generation,
             when: seconds,
@@ -82,7 +78,12 @@ impl Exposure {
         a.daylight = mix(a.daylight, b.daylight);
         a.wind_ms = mix(a.wind_ms, b.wind_ms);
         self.pavement = mix(self.pavement, sample.pavement);
-        self.fall = mix(self.fall, sample.fall);
+        for (prev, next) in self.canopy.iter_mut().zip(sample.canopy) {
+            prev.leaves = mix(prev.leaves, next.leaves);
+            prev.colour = mix(prev.colour, next.colour);
+            prev.fall = mix(prev.fall, next.fall);
+            prev.flush = mix(prev.flush, next.flush);
+        }
         if motion && self.when != sample.when {
             self.cloud_x += dt * a.wind_ms * 0.019;
         }

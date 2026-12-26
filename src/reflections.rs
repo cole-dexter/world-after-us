@@ -10,7 +10,7 @@ use bevy::{
         TextureViewDimension,
     },
 };
-use district::{FLOOR_M, YEAR, index};
+use district::{FLOOR_M, index};
 use std::f32::consts::TAU;
 
 const RES: usize = 64;
@@ -24,6 +24,7 @@ struct Profile {
 }
 
 fn silhouette(session: &Session, origin: Vec3) -> [Profile; BINS] {
+    let season = district::phenology(session.map.seed, session.snapshot.climate, session.shown);
     std::array::from_fn(|i| {
         let (x, z) = (TAU * (i as f32 + 0.5) / BINS as f32).sin_cos();
         let mut high = Profile::default();
@@ -39,17 +40,24 @@ fn silhouette(session: &Session, origin: Vec3) -> [Profile; BINS] {
                 .lot
                 .map(|id| session.snapshot.buildings[id][session.map.lots[id].bay(a, b)]);
             let top = lot.map_or(0., |b| b.levels as f32 * FLOOR_M);
-            let leaf = session.snapshot.cells[j].tree * 14.;
+            let cell = &session.snapshot.cells[j];
+            let species = cell.species(site) as usize;
+            let phase = season[species];
+            let leaf = cell.tree * 14. * (0.18 + 0.82 * phase.leaves);
             let slope = (top.max(leaf) - origin.y) / d;
             if slope > high.slope {
                 high = Profile {
                     slope,
                     distance: d,
                     greenery: leaf > top,
-                    paint: site.lot.zip(lot).map_or(Vec3::ZERO, |(id, bay)| {
-                        crate::world::architecture::reflectance(&session.map.lots[id], bay)
-                            .map(f32::sqrt)
-                    }),
+                    paint: if leaf > top {
+                        vec3(0.19, 0.28, 0.135) * crate::light::crown_tint(species, phase)
+                    } else {
+                        site.lot.zip(lot).map_or(Vec3::ZERO, |(id, bay)| {
+                            crate::world::architecture::reflectance(&session.map.lots[id], bay)
+                                .map(f32::sqrt)
+                        })
+                    },
                 };
             }
         }
@@ -81,7 +89,7 @@ fn radiance(profile: &[Profile; BINS], d: Vec3, eye: f32) -> Vec3 {
         return vec3(1., 0.89, 0.76).lerp(vec3(0.43, 0.68, 0.94), d.y.sqrt());
     }
     if col.greenery {
-        return vec3(0.19, 0.28, 0.135) * (1. + 0.78 * d.y);
+        return col.paint * (1. + 0.78 * d.y);
     }
     let level = (slope * col.distance + eye) / FLOOR_M;
     let window = (level.fract() - 0.5).abs() < 0.32
@@ -184,11 +192,7 @@ pub fn refresh(
     let exact = session.dial.paused && !session.seeking;
     let key = (
         session.generation,
-        if exact {
-            session.shown / district::MONTH
-        } else {
-            session.shown / (5 * YEAR) * 60
-        },
+        session.shown / district::STEP,
         session.snapshot.failures.len(),
         probe_position(&eye),
     );

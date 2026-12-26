@@ -3,6 +3,7 @@ pub(super) mod fixtures;
 mod paving;
 pub(crate) use paving::lift;
 mod transport;
+mod windfall;
 use super::{
     Scene,
     letters::lettering,
@@ -357,6 +358,7 @@ pub fn build(m: &mut Canvas, s: Scene) {
             }
         }
     }
+    windfall::build(m, s);
     for prop in fixtures(s.block, s.map.seed) {
         fixtures::draw(m, s, &prop);
     }

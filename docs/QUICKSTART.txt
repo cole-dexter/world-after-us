@@ -20,6 +20,7 @@ stops, press G. Enter advances, Backspace goes back, Esc ends the walk.
     Space          Pause or resume. During a jump, stop at the current time.
     - and +        Change speed from real time up to ten years per second.
     K              Type a year from 0 to 1000 and press Enter. Time pauses there.
+    R / Shift R    Next or previous seasonal noon. Keeps your camera in place.
     Y / Shift Y    Forward or back one year.
     ] / [          Forward or back ten years.
     J / Shift J    Forward or back one hundred years.

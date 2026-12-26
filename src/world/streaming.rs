@@ -188,6 +188,7 @@ pub fn init(
             forest.push(parts);
         }
     }
+    drift::init(&mut commands, &mut meshes, &palette);
     commands.insert_resource(palette);
     commands.insert_resource(Forest(forest));
     commands.init_resource::<Stream>();
@@ -429,7 +430,11 @@ pub fn stream(
                     for (f, part) in &forest.0[tree.detail as usize * SPECIES + tree.variety] {
                         let mut e = commands.spawn((
                             Mesh3d(part.clone()),
-                            MeshMaterial3d(palette.handle(*f)),
+                            MeshMaterial3d(if matches!(f, Finish::Leaf | Finish::Evergreen) {
+                                palette.crowns[tree.variety].clone()
+                            } else {
+                                palette.handle(*f)
+                            }),
                             tree.transform,
                         ));
                         if tree.detail == Detail::Far {

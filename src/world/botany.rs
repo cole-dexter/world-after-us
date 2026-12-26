@@ -234,7 +234,7 @@ pub fn prototype(variety: usize, detail: Detail) -> Vec<(Finish, Mesh)> {
 
     // Keep each limb's layout stable when detail levels drop twigs or
     // consolidate foliage. Only the detail of the shared meshes changes.
-    for j in 0..12 {
+    for j in 0_u64..12 {
         let mut rng = Rng(hash(seed ^ ((j + 1) * 719)));
         let t = j as f32 / 11.;
         let (s, c) = (j as f32 * 2.39996 + rng.range(-0.37, 0.37)).sin_cos();
@@ -273,6 +273,9 @@ pub fn prototype(variety: usize, detail: Detail) -> Vec<(Finish, Mesh)> {
             );
         } else if !far {
             wood_mesh.limb(&[(start, r), (elbow, r * 0.71), (tip, 0.016)], 4, bark);
+        } else if !evergreen && j.is_multiple_of(2) {
+            // Retain the silhouette when winter strips distant leaves.
+            wood_mesh.limb(&[(start, r), (tip, 0.)], 3, bark);
         }
         let scale = rng.range(0.88, 1.13) * (0.93 + taper * 0.13);
         let size = match variety {
@@ -304,6 +307,15 @@ pub fn prototype(variety: usize, detail: Detail) -> Vec<(Finish, Mesh)> {
                 wood_mesh.limb(&[(a, r * 0.42), (b, 0.011)], 3, bark);
                 b
             };
+            if !evergreen && !far {
+                // Isolate woody detail from the established spray RNG. Keep
+                // the same leader on both sides of the near / middle boundary.
+                let origin = if k == 1 { elbow } else { wrist };
+                let heading = (end - origin).normalize();
+                let mut buds = Rng(hash(twig.0 ^ 0xb832));
+                let laterals = if near { 2 } else { usize::from(k == 0) };
+                wood_mesh.shoot(end, heading, variety, laterals, &mut buds);
+            }
             let tone = tint * (0.81 + t * 0.45) * twig.range(0.79, 1.16);
             spray(&mut m, end, out, size, variety, tone, &mut twig, detail);
         }
@@ -605,8 +617,8 @@ mod tests {
     fn bounded_instanced_tree_meshes() {
         for variety in 0..SPECIES {
             for (detail, budget) in [
-                (Detail::Near, 2000),
-                (Detail::Middle, 800),
+                (Detail::Near, 2850),
+                (Detail::Middle, 1000),
                 (Detail::Far, 150),
             ] {
                 let meshes = prototype(variety, detail);

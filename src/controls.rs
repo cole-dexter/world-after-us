@@ -69,6 +69,7 @@ pub enum Action {
     Dial(usize),
     ChangeRate(i32),
     Jump(i32),
+    Season(bool),
     Compare,
     Reset,
     Guide,
@@ -246,6 +247,7 @@ fn shortcuts(k: &ButtonInput<KeyCode>, mut push: impl FnMut(Action)) {
         (BracketRight, Jump(10)),
         (KeyJ, Jump(100 * sign)),
         (KeyY, Jump(sign)),
+        (KeyR, Season(shift)),
         (KeyC, Compare),
         (Home, Reset),
         (KeyG, Guide),
@@ -442,7 +444,14 @@ pub fn input(
         ui.remaining = 0.;
         if matches!(
             action,
-            A::Dial(_) | A::ChangeRate(_) | A::Jump(_) | A::Reset | A::Pause | A::Load | A::Confirm
+            A::Dial(_)
+                | A::ChangeRate(_)
+                | A::Jump(_)
+                | A::Season(_)
+                | A::Reset
+                | A::Pause
+                | A::Load
+                | A::Confirm
         ) {
             ui.comparison = None;
             ui.tour = None;
@@ -450,6 +459,7 @@ pub fn input(
         if matches!(
             action,
             A::Jump(_)
+                | A::Season(_)
                 | A::Dial(_)
                 | A::Pause
                 | A::Inspect
@@ -528,6 +538,23 @@ pub fn input(
                 change_rate(&mut session, d);
             }
             A::Jump(y) => session.seek(i64::from(y) * YEAR as i64),
+            A::Season(reverse) => {
+                let t = session.dial.target;
+                let goal = seasonal_visit(t, reverse);
+                session.seek(goal as i64 - t as i64);
+                if goal == LIMIT {
+                    ui.toast("End of the timeline");
+                } else if goal == 0 {
+                    ui.toast("First afternoon");
+                } else {
+                    let air = session.snapshot.climate.weather(session.map.seed, goal);
+                    ui.toast(format!(
+                        "{} {}   /   Noon",
+                        air.date,
+                        district::MONTHS[air.month]
+                    ));
+                }
+            }
             A::Compare => compare(&mut ui, &mut session),
             A::Reset => {
                 let delta = -(session.dial.target as i64);
@@ -727,6 +754,24 @@ pub fn input(
     }
 }
 
+/// Noon on the 18th of July, October, January or April. Preserve the camera
+/// and use absolute stops so reversing never accumulates clock drift.
+fn seasonal_visit(t: u64, reverse: bool) -> u64 {
+    let first = 55 * district::DAY - (4 * 3600 + 24 * 60);
+    let step = YEAR / 4;
+    if reverse {
+        if t <= first {
+            0
+        } else {
+            first + ((t - 1 - first) / step) * step
+        }
+    } else if t < first {
+        first
+    } else {
+        (first + ((t - first) / step + 1) * step).min(LIMIT)
+    }
+}
+
 pub fn window_mode(fullscreen: bool) -> WindowMode {
     if fullscreen {
         WindowMode::BorderlessFullscreen(MonitorSelection::Current)
@@ -738,6 +783,23 @@ pub fn window_mode(fullscreen: bool) -> WindowMode {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn seasonal_stops_are_strict_reversible_and_clamped() {
+        let mut t = 0;
+        for i in 0..4000 {
+            let next = seasonal_visit(t, false);
+            let w = district::weather(1979, next);
+            assert_eq!((w.month, w.date, w.hour), ((6 + 3 * i) % 12, 18, 12.));
+            assert!(next > t);
+            assert_eq!(seasonal_visit(next, true), t);
+            assert_eq!(seasonal_visit(next - 1, false), next);
+            t = next;
+        }
+        assert_eq!(seasonal_visit(t, false), LIMIT);
+        assert_eq!(seasonal_visit(LIMIT, true), t);
+        assert_eq!(seasonal_visit(LIMIT, false), LIMIT);
+        assert_eq!(seasonal_visit(0, true), 0);
+    }
     #[test]
     fn compare_round_trip_and_rate_limits() {
         let mut ui = Interface::default();

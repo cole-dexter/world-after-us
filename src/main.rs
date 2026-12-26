@@ -127,6 +127,7 @@ fn main() -> AppExit {
                 world::stream,
                 world::play,
                 world::wind,
+                world::flutter,
                 inspect::overlay,
                 hud::draw,
                 diagnostics::record,

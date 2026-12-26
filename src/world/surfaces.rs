@@ -15,7 +15,10 @@ use bevy::{
 use district::sample;
 
 #[derive(Resource)]
-pub struct Palette(pub [Handle<Surface>; FINISHES.len()]);
+pub struct Palette {
+    pub surfaces: [Handle<Surface>; FINISHES.len()],
+    pub crowns: [Handle<Surface>; 5],
+}
 
 impl Palette {
     pub fn new(
@@ -117,10 +120,21 @@ impl Palette {
                 extension: SiteLight::new(kind, sky.clone()),
             })
         };
-        Self(FINISHES.map(&mut make))
+        let handles = FINISHES.map(&mut make);
+        // Oak and evergreen use the existing palette entries. Maple, birch and
+        // willow need individual colour and release timing, sharing one atlas.
+        let crowns = std::array::from_fn(|i| match i {
+            0 => handles[Leaf as usize].clone(),
+            2 => handles[Evergreen as usize].clone(),
+            _ => make(Leaf),
+        });
+        Self {
+            surfaces: handles,
+            crowns,
+        }
     }
     pub fn handle(&self, f: Finish) -> Handle<Surface> {
-        self.0[f as usize].clone()
+        self.surfaces[f as usize].clone()
     }
 }
 

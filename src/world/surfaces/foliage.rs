@@ -62,6 +62,8 @@ impl Sheet {
 struct Brush {
     pixels: Vec<u8>,
     origin: UVec2,
+    order: Option<Vec<u8>>,
+    rank: u8,
 }
 
 fn perp(v: Vec2) -> Vec2 {
@@ -79,6 +81,9 @@ impl Brush {
         if alpha == 0 || (alpha < self.pixels[i + 3] && alpha < 146) {
             return;
         }
+        if let Some(order) = &mut self.order {
+            order[i / 4] = self.rank;
+        }
         self.pixels[i..i + 4].copy_from_slice(&[
             color.x as u8,
             color.y as u8,
@@ -95,6 +100,9 @@ impl Brush {
         if d.length_squared() < 0.0001 {
             return;
         }
+        // A release rank per stamped blade, independent of season or view.
+        self.rank =
+            district::hash((u64::from(a.x.to_bits()) << 32) | u64::from(b.y.to_bits())) as u8;
         let x_axis = perp(d.normalize()) * width;
         let base = a - x_axis * leaf.offset;
         let top = base + d;
@@ -143,6 +151,7 @@ impl Brush {
     }
 
     fn stem(&mut self, a: Vec2, b: Vec2, r: f32, shade: f32) {
+        self.rank = 244;
         let span = b - a;
         let len = span.length();
         if len < 0.01 {
@@ -326,6 +335,8 @@ pub(super) fn foliage(tree: bool) -> Image {
     let mut brush = Brush {
         pixels: [198u8, 200, 184, 0].repeat(SIDE * SIDE),
         origin: UVec2::ZERO,
+        rank: 0,
+        order: tree.then(|| vec![0; SIDE * SIDE]),
     };
     let mut rng = Rng(948);
     let shrub = sheet!("shrub_01");
@@ -358,7 +369,42 @@ pub(super) fn foliage(tree: bool) -> Image {
         brush.fern(&mut rng);
         brush.shrub(&mut rng, false, &heart);
     }
-    image(SIDE, brush.pixels, false, true)
+    let mut atlas = image(SIDE, brush.pixels, false, true);
+    if let Some(order) = brush.order {
+        encode_release(atlas.data.as_mut().unwrap(), order);
+    }
+    atlas
+}
+
+// Reuse the alpha test shared by the colour, depth and shadow passes. Encode
+// retention only in covered texels after generating all mips. Each coarser
+// texel inherits the rank of the strongest child, so averaging does not make
+// distant crowns lose all their leaves at the midpoint of the season.
+fn encode_release(rgba: &mut [u8], mut order: Vec<u8>) {
+    let mut side = SIDE;
+    let mut offset = 0;
+    while side > 1 {
+        let mut next = vec![0; side * side / 4];
+        let plane = &mut rgba[offset..offset + 4 * side * side];
+        for y in (0..side).step_by(2) {
+            for x in (0..side).step_by(2) {
+                let i = y * side + x;
+                let ids = [i, i + 1, i + side, i + side + 1];
+                // Tile 2 is pine. It retains its original optical alpha.
+                let strongest = ids.into_iter().max_by_key(|&j| plane[4 * j + 3]).unwrap();
+                next[(y / 2) * (side / 2) + x / 2] = order[strongest];
+                for j in ids {
+                    let a = &mut plane[4 * j + 3];
+                    if *a >= 120 && (j / side < side / 2 || j % side >= side / 2) {
+                        *a = 121 + (u16::from(order[j]) * 133 / 255) as u8;
+                    }
+                }
+            }
+        }
+        order = next;
+        offset += 4 * side * side;
+        side /= 2;
+    }
 }
 
 #[cfg(test)]
@@ -373,15 +419,30 @@ mod tests {
         let mut side = SIDE;
         while side >= 64 {
             let tile = side / 2;
-            if tile <= 64 {
+            if tile <= 64 || side == SIDE {
                 for k in 0..4 {
                     let origin = (k / 2 * side + k % 2) * tile;
                     let mut leaves = 0;
+                    let mut retained = 0;
                     for y in 0..tile {
                         for x in 0..tile {
                             let alpha = data[start + (origin + y * side + x) * 4 + 3];
                             leaves += usize::from(alpha >= 120);
+                            if k != 2 {
+                                assert!(alpha < 255);
+                                retained += usize::from(alpha >= 187);
+                            }
                         }
+                    }
+                    if k != 2 {
+                        let ratio = retained as f32 / leaves as f32;
+                        assert!(
+                            (0.1..0.93).contains(&ratio),
+                            "tile {k} at {tile}px retains {ratio}"
+                        );
+                    }
+                    if tile > 64 {
+                        continue;
                     }
                     let fraction = leaves as f32 / (tile * tile) as f32;
                     assert!(

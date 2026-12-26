@@ -23,7 +23,7 @@ fn neighbor(i: usize, dx: i32, dz: i32) -> Option<usize> {
 
 // Trace toward the solar disk. Opaque construction cuts the direct path.
 // Partial crown transmission compounds where crowns overlap.
-fn beam(grid: &[Column], i: usize, h: f32, sun: Vec3, leaf: f32) -> f32 {
+fn beam(grid: &[Column], i: usize, h: f32, sun: Vec3) -> f32 {
     if sun.y <= 0. {
         return 0.;
     }
@@ -47,10 +47,15 @@ fn beam(grid: &[Column], i: usize, h: f32, sun: Vec3, leaf: f32) -> f32 {
             return 0.;
         }
         if c.crown > y && y > c.crown * 0.18 {
-            through *= 1. - leaf;
+            through *= 1. - interception(c);
         }
     }
     through
+}
+
+fn interception(c: Column) -> f32 {
+    // The remaining skeletal branches still intercept a little light.
+    0.11 + c.foliage * 0.59
 }
 
 fn rgb(data: &mut Vec<u8>, v: Vec3, a: f32) {
@@ -70,7 +75,6 @@ pub(super) fn bake(session: &Session, grid: &[Column], pixels: &mut Vec<u8>) {
     let warm = (1. - sun.y.max(0.) * 2.2).max(0.);
     let key = Vec3::new(1., 0.86, 0.67).lerp(Vec3::new(1., 0.44, 0.18), warm)
         * (w.daylight * (1. - w.cloud.powi(2)) * sun.y.clamp(0., 0.16) * 6.25);
-    let leaf = 0.24 + 0.46 * w.summer;
     let mut soil = Vec::with_capacity(grid.len());
     for (i, c) in grid.iter().enumerate() {
         let site = &session.map.sites[i];
@@ -85,17 +89,27 @@ pub(super) fn bake(session: &Session, grid: &[Column], pixels: &mut Vec<u8>) {
         a *= 1. - 0.48 * cell.wet;
         a = a.lerp(Vec3::new(0.75, 0.81, 0.85), (cell.snow / 18.).min(1.));
         soil.push(a);
-        rgb(pixels, c.paint, cover);
+        if c.crown > c.roof {
+            rgb(pixels, c.leaf_colour, c.foliage);
+        } else {
+            rgb(pixels, c.paint, cover);
+        }
     }
     let mut first = vec![Vec3::ZERO; grid.len()];
     let mut pass = vec![0.; grid.len()];
     let mut ground = vec![Vec3::ZERO; grid.len()];
     for h in HEIGHT {
         for (i, c) in grid.iter().enumerate() {
-            pass[i] = beam(grid, i, h, sun, leaf);
+            pass[i] = beam(grid, i, h, sun);
             if h == HEIGHT[0] {
-                ground[i] =
-                    soil[i] * pass[i] * sun.y.max(0.) * if c.crown > 0. { 1. - leaf } else { 1. };
+                ground[i] = soil[i]
+                    * pass[i]
+                    * sun.y.max(0.)
+                    * if c.crown > 0. {
+                        1. - interception(*c)
+                    } else {
+                        1.
+                    };
             }
         }
         for (i, energy) in first.iter_mut().enumerate() {
@@ -121,7 +135,7 @@ pub(super) fn bake(session: &Session, grid: &[Column], pixels: &mut Vec<u8>) {
                         let ratio = (extent - h) / separation;
                         let form = ratio / (1. + ratio * ratio).sqrt();
                         let material = if hit.crown > hit.roof {
-                            Vec3::new(0.11, 0.24, 0.055) * leaf
+                            hit.leaf_colour * interception(hit)
                         } else {
                             hit.paint
                         };
@@ -164,12 +178,15 @@ mod tests {
         let i = H / 2 * W + W / 2;
         let sun = Vec3::new(1., 0.6, 0.).normalize();
         grid[i + 1].roof = 6.;
-        assert_eq!(beam(&grid, i, 0.2, sun, 0.5), 0.);
-        assert_eq!(beam(&grid, i, 7., sun, 0.5), 1.);
+        assert_eq!(beam(&grid, i, 0.2, sun), 0.);
+        assert_eq!(beam(&grid, i, 7., sun), 1.);
         grid[i + 1].roof = 0.;
         grid[i + 1].crown = 7.;
-        assert_eq!(beam(&grid, i, 0.2, sun, 0.5), 0.5);
+        let dormant = beam(&grid, i, 0.2, sun);
+        grid[i + 1].foliage = 1.;
+        let summer = beam(&grid, i, 0.2, sun);
+        assert!(summer > 0. && summer < dormant && dormant < 1.);
         grid[i + 1].crown = 0.;
-        assert_eq!(beam(&grid, i, 0.2, sun, 0.5), 1.);
+        assert_eq!(beam(&grid, i, 0.2, sun), 1.);
     }
 }

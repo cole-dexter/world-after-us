@@ -10,7 +10,12 @@ from render_log import check_renderer
 STORM = (34 * 24 + 13) * 3600
 GUTTER = ([1.62, 1.3, 15.55], [3.65, 0.08, 12.7])
 QUAY = ([115.7, 5.1, 17.9], [155.0, 3.95, -32.0])
+# Four noon stops reached by pressing R in a new world.
+NOONS = [(55 + 90 * i) * 86400 - (4 * 3600 + 24 * 60) for i in range(4)]
 TRACKS = {
+    "seasons": [(t, STREET) for t in NOONS],
+    "colour": [(145 * 86400, STREET), (145 * 86400, CINEMA),
+               (155 * 86400, CAR), (239 * 86400 + 21 * 3600, STREET)],
     "light": [(0, STREET), (0, CAR), (0, CINEMA), (3 * 3600, STREET),
               (STORM, STREET), (STORM, GUTTER)],
     "growth": [(80 * YEAR, CAR), (150 * YEAR, STREET),

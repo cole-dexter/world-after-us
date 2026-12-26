@@ -190,11 +190,13 @@ pub fn read(eye: &Observer, s: &Session) -> Readout {
                         w.fines_kg * 0.001
                     )
                 } else if modern && c.tree > 0. {
+                    let species = c.species(&site);
+                    let growth = district::phenology(s.map.seed, s.snapshot.climate, s.shown)
+                        [species as usize];
                     format!(
-                        "{:?}   {:.0} yr   Pool {:.1} mm",
-                        c.species(&site),
+                        "{species:?}   {:.0} yr   Leaves {:.0}%",
                         c.age,
-                        c.pool
+                        growth.leaves * 100.
                     )
                 } else if c.snow > 0.1 {
                     format!("Snow water {:.1} mm  Pool {:.1} mm", c.snow, c.pool)
