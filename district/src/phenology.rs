@@ -15,16 +15,17 @@ pub struct Phenology {
     pub flush: f32,
 }
 
-// Ordered like SPECIES. Thresholds are illustrative for this fictional site.
-// Heat requirement to initiate bud break (°C days above 5 °C), critical
-// day length (h), senescence units before the first leaves detach.
-const TRAITS: [(f32, f32, f32); 5] = [
-    (155., 12.50, 25.), // oak
-    (92., 12.85, 21.),  // maple
-    (128., 0., 0.),     // pine retains needles
-    (70., 13.03, 19.),  // birch
-    (47., 12.28, 21.),  // willow
+// Model units at half spring opening, half autumn colour and half leaf
+// drop. Oak, maple and birch use 2002–2013 Harvard Forest fits. Pine,
+// willow, the daylight gates and transition widths remain illustrative.
+const MIDPOINTS: [[f32; 3]; 5] = [
+    [177., 17., 33.],  // oak
+    [186., 8., 16.],   // maple
+    [185., 0., 0.],    // evergreen pine
+    [204., 11., 19.],  // birch
+    [104., 10.5, 34.], // willow
 ];
+const CRITICAL_HOURS: [f32; 5] = [12.50, 12.85, 0., 13.03, 12.28];
 
 fn ramp(lo: f32, hi: f32, value: f32) -> f32 {
     let x = unit((value - lo) / (hi - lo));
@@ -60,21 +61,17 @@ impl Autumn {
     }
 }
 
-/// Crown state in SPECIES order, derived from seeded weather history.
-/// Work is bounded by one year, even for a cold jump to year 1,000.
-/// No mass is added to the ecosystem's existing litter inventory.
-pub fn phenology(seed: u64, climate: Climate, seconds: u64) -> [Phenology; 5] {
-    const DORMANCY: u64 = 40 * DAY;
-    const INTERVAL: u64 = 3 * 3600;
-    let now = START + seconds.min(LIMIT);
-    let start = now - (now - DORMANCY) % YEAR;
-    let recent = now - 24 * DAY;
-    let mut heat = 0.;
-    let mut autumn: [Autumn; 5] = Default::default();
-    let mut last = climate.day(seed, start / DAY - 1);
-    for date in start / DAY..now.div_ceil(DAY) {
+#[derive(Default)]
+struct Season {
+    heat: f32,
+    autumn: [Autumn; 5],
+}
+
+impl Season {
+    fn add(&mut self, last: super::Day, day: super::Day, date: u64, now: u64, start: u64) {
+        const INTERVAL: u64 = 3 * 3600;
+        let recent = now - 24 * DAY;
         let stamp = date * DAY;
-        let day = climate.day(seed, date);
         let light = daylight(date);
         let spring = stamp < start + 130 * DAY;
         let gate = ramp(10.5, 12.5, light);
@@ -88,19 +85,37 @@ pub fn phenology(seed: u64, climate: Climate, seconds: u64) -> [Phenology; 5] {
             let hour = ((t - stamp) as f32 + 0.5 * span as f32) / 3600.;
             let temp = temperature(last, day, hour);
             if spring {
-                heat += gate * (temp - 5.).max(0.) * dt;
+                self.heat += gate * (temp - 5.).max(0.) * dt;
             } else {
                 let prior = recent.saturating_sub(t).min(span) as f32 / DAY as f32;
                 let wind = last.wind + (day.wind - last.wind) * (hour / 8.).min(1.);
-                for (a, (_, critical, _)) in autumn.iter_mut().zip(TRAITS) {
+                for (a, critical) in self.autumn.iter_mut().zip(CRITICAL_HOURS) {
                     a.advance(light, critical, temp, wind, dt, prior);
                 }
             }
         }
+    }
+}
+
+/// Crown state in SPECIES order, derived from seeded weather history.
+/// Work is bounded by one year, even for a cold jump to year 1,000.
+/// No mass is added to the ecosystem's existing litter inventory.
+pub fn phenology(seed: u64, climate: Climate, seconds: u64) -> [Phenology; 5] {
+    const DORMANCY: u64 = 40 * DAY;
+    let now = START + seconds.min(LIMIT);
+    let start = now - (now - DORMANCY) % YEAR;
+    let mut season = Season::default();
+    let mut last = climate.day(seed, start / DAY - 1);
+    for date in start / DAY..now.div_ceil(DAY) {
+        let day = climate.day(seed, date);
+        season.add(last, day, date, now, start);
         last = day;
     }
+    let Season { heat, autumn } = season;
     std::array::from_fn(|i| {
-        let (threshold, _, shed) = TRAITS[i];
+        let [opening, pigment, drop] = MIDPOINTS[i];
+        let threshold = opening - 57.;
+        let shed = drop - 13.;
         let opened = ramp(threshold, threshold + 114., heat);
         let flush = ramp(threshold, threshold + 71., heat)
             * (1. - ramp(threshold + 100., threshold + 306., heat));
@@ -114,14 +129,19 @@ pub fn phenology(seed: u64, climate: Climate, seconds: u64) -> [Phenology; 5] {
         let a = &autumn[i];
         let lost = ramp(shed, shed + 26., a.loss);
         let leaves = opened * (1. - lost);
+        let width = pigment.min(8.5);
         Phenology {
             leaves,
-            colour: ramp(2., 19., a.age) * ramp(0., 0.05, leaves),
+            colour: ramp(pigment - width, pigment + width, a.age) * ramp(0., 0.05, leaves),
             fall: opened * (lost - ramp(shed, shed + 26., a.prior_loss)),
             flush,
         }
     })
 }
+
+#[cfg(test)]
+#[path = "phenology_fit.rs"]
+mod fit;
 
 #[cfg(test)]
 mod tests {
@@ -152,6 +172,7 @@ mod tests {
             Climate::Portland,
             Climate::Warm,
             Climate::HighWater,
+            Climate::Historical,
         ] {
             let at = |t| phenology(DEFAULT_SEED, climate, t);
             let early = at(150 * DAY);
@@ -186,9 +207,9 @@ mod tests {
         let reference = at(Climate::Portland, 342);
         assert!(projected[1].leaves > reference[1].leaves);
         assert_eq!(reference, at(Climate::HighWater, 342));
-        let late = at(Climate::Bellwater, 155);
+        let late = at(Climate::Bellwater, 135);
         assert!(late[3].fall > late[0].fall && late[1].colour > 0.9);
-        for (new, old) in late.into_iter().zip(at(Climate::Bellwater, 131)) {
+        for (new, old) in late.into_iter().zip(at(Climate::Bellwater, 111)) {
             assert!((old.leaves - new.leaves - new.fall).abs() < 0.001);
         }
     }

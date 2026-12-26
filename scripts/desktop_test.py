@@ -14,15 +14,15 @@ import zipfile
 from render_log import check_renderer
 
 YEAR = 360 * 86400
-# First bakery loss in the "century" example at seed 1979, snapshot version 5.
-BAKERY_LOSS = 27630 * 86400
+# First bakery loss in the "century" example at seed 1979, snapshot version 6.
+BAKERY_LOSS = 24330 * 86400
 
 
 def xdo(*args):
     return subprocess.check_output(["xdotool", *map(str, args)], text=True).strip()
 
 
-def test(archive, results, full, collapse=False, lighting=False, seasons=False):
+def test(archive, results, full, collapse=False, lighting=False, seasons=False, watershed=False):
     results.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as temp:
         home = Path(temp) / "save-test"
@@ -32,6 +32,8 @@ def test(archive, results, full, collapse=False, lighting=False, seasons=False):
         app.chmod(0o755)
         env = dict(os.environ, WORLD_AFTER_US_HOME=str(home), WGPU_BACKEND="vulkan")
         args = [app, "--low", "--size", "800x450", "--windowed", "--paused", "--trace"]
+        if watershed:
+            args += ["--days", "175"]
         if collapse:
             # Approach the measured transition in real time.
             args += ["--view", "6", "--seconds", str(BAKERY_LOSS - 5)]
@@ -124,6 +126,33 @@ def test(archive, results, full, collapse=False, lighting=False, seasons=False):
                 window = xdo("search", "--name", "^The World After Us$").splitlines()[0]
                 xdo("windowfocus", "--sync", window)
                 initial = still("opening settled")
+                if watershed:
+                    assert initial["age"] == 175 * 86400 and initial["paused"]
+                    key("F5", "save wet district", lambda e: "Saved point 1" in e["message"])
+                    path = home / "point-1.json"
+                    before = json.loads(path.read_text())["world"]
+                    assert before["version"] == 6
+                    trapped = before["cells"][2377]["cycle"]["grate_kg"]
+                    assert 1.9 < trapped <= 2.0
+                    assert any(c["cycle"]["basement_mm"] > 0 for c in before["cells"])
+                    print(f"Grate 2377 at day 175 holds {trapped:.3f} kg", flush=True)
+                    key("n", "climate panel", lambda e: e["menu"] == "Seed")
+                    for scenario in ["Portland", "Warm", "HighWater", "Historical"]:
+                        key("c", scenario, lambda e, s=scenario: e["scenario"] == s)
+                    xdo("type", "--delay", 40, "1979")
+                    wait("seed entered", lambda e: e["seed_input"] == "1979")
+                    photo("observed")
+                    key("Return", "start 1991", lambda e: e["climate"] == "Historical" and e["age"] == 0)
+                    still("historical world ready")
+                    key("i", "inspect", lambda e: e["inspect"])
+                    photo("historical")
+                    key("F9", "back to Bellwater", lambda e: "Restored point 1" in e["message"])
+                    loaded = still("settle after restore")
+                    assert loaded["age"] == initial["age"] and loaded["climate"] == "Bellwater"
+                    key("F5", "resave Bellwater", lambda e: "Saved point 1" in e["message"])
+                    assert json.loads(path.read_text())["world"] == before
+                    quit_cleanly()
+                    return
                 if seasons:
                     key("h", "open menu", lambda e: e["menu"] == "Explore")
                     key("Tab", "time menu", lambda e: e["menu"] == "Time")
@@ -274,7 +303,7 @@ def test(archive, results, full, collapse=False, lighting=False, seasons=False):
                     key("F5", "save millennium", lambda e: "Saved point 3" in e["message"])
                     third = json.loads((home / "point-3.json").read_text())
                     final = third["world"]
-                    assert final["seconds"] == limit and final["version"] == 5
+                    assert final["seconds"] == limit and final["version"] == 6
                     assert len(final["remains"]) == len(final["cells"])
                     assert len(final["ruins"]) == len(final["buildings"])
                     assert any(r["loss_mm"] > 5 for r in final["remains"])
@@ -376,8 +405,9 @@ if __name__ == "__main__":
     parser.add_argument("results", type=Path)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--full", action="store_true")
+    mode.add_argument("--watershed", action="store_true", help="Check coupled water, historical weather and save recovery")
     mode.add_argument("--seasons", action="store_true", help="Compare four noons, rewind and restore October")
     mode.add_argument("--lighting", action="store_true", help="Render all presets through live camera cuts")
     mode.add_argument("--collapse", action="store_true", help="Watch one simulated floor failure")
     args = parser.parse_args()
-    test(args.archive.resolve(), args.results.resolve(), args.full, args.collapse, args.lighting, args.seasons)
+    test(args.archive.resolve(), args.results.resolve(), args.full, args.collapse, args.lighting, args.seasons, args.watershed)

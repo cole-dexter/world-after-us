@@ -1,6 +1,7 @@
 //! Party walls, four independent structural bays, shop interiors, street fronts
 //! and roof silhouettes. Every detail is local to a wall, with +Z looking out.
 mod envelope;
+mod interiors;
 mod masonry;
 mod rooftops;
 mod sections;
@@ -455,11 +456,14 @@ impl Wall<'_> {
         let sides = [-1., 1.];
         for d in sides {
             let x = d * (w * 0.5 - 0.32);
+            // Recess the backing bed 42 mm to receive individually worn
+            // stone courses, leaving the rear wall in the same position.
+            let inset = if s.near() { 0.042 } else { 0. };
             m.block(
                 Ashlar,
-                vec3(x, 1.31, -0.47),
-                vec3(0.57, 2.62, 1.58),
-                f.trim * 0.84,
+                vec3(x, 1.31, -0.47 - inset * 0.5),
+                vec3(0.57, 2.62, 1.58 - inset),
+                f.trim * if s.near() { 0.49 } else { 0.84 },
             );
             m.ledge(
                 Stone,
@@ -772,6 +776,15 @@ impl Wall<'_> {
                 10,
                 f.paint * 1.65,
             );
+            // The near display case and its stock share the life of the
+            // shop joinery. A damp facade can lose them before the shell.
+            if self.b.rot > 0.58 + 0.26 * sample(self.key ^ ((d + 1.) as u64 + 930)) {
+                continue;
+            }
+            if matches!(f.store, "CAFE" | "COFFEE" | "MARIS") {
+                interiors::tea_table(m, self, x);
+                continue;
+            }
             m.block(
                 Stone,
                 vec3(x, 0.54, -0.76),
@@ -784,21 +797,25 @@ impl Wall<'_> {
                 vec3(2., 0.09, 0.89),
                 wood * 1.4,
             );
-            for j in 0..3 {
-                m.block(
-                    Stone,
-                    vec3(x, 0.87 + j as f32 * 0.43, -1.63),
-                    vec3(2.55, 0.064, 0.44),
-                    wood,
-                );
-                for k in 0..6 {
-                    let a = vec3(x + (k as f32 - 2.5) * 0.36, 1.055 + j as f32 * 0.43, -1.59);
+            if matches!(f.store, "BAKERY" | "BOOKS" | "POST" | "RECORDS" | "MARKET") {
+                interiors::pantry(m, self, x);
+            } else {
+                for j in 0..3 {
                     m.block(
                         Stone,
-                        a,
-                        vec3(0.29, rng.range(0.22, 0.36), 0.25),
-                        rgb(&merchandise, rng.0),
+                        vec3(x, 0.87 + j as f32 * 0.43, -1.63),
+                        vec3(2.55, 0.064, 0.44),
+                        wood,
                     );
+                    for k in 0..6 {
+                        let a = vec3(x + (k as f32 - 2.5) * 0.36, 1.055 + j as f32 * 0.43, -1.59);
+                        m.block(
+                            Stone,
+                            a,
+                            vec3(0.29, rng.range(0.22, 0.36), 0.25),
+                            rgb(&merchandise, rng.0),
+                        );
+                    }
                 }
             }
             if shopfronts::counter(m, self, x, &mut rng) {
@@ -925,6 +942,27 @@ impl Wall<'_> {
                     uv,
                     [color * 0.68, color, tone, tone * 0.68],
                 );
+                // A brittle shell lifts from the substrate. The broken
+                // edge casts its own shadow over the exposed brick. Keep
+                // every point inside the original opening clearance test.
+                let lip = |p: Vec3| a + (p - a) * 0.86 + Vec3::Z * (0.008 + 0.029 * self.b.spall);
+                let trim = self.front.shell.lerp(ink(0xc8b896), 0.32);
+                let mut peel = |u: Vec3, v: Vec3| {
+                    m.gradient(
+                        Render,
+                        [u, v, lip(v), lip(u)],
+                        [trim * 0.58, trim * 0.69, trim * 0.93, trim],
+                    );
+                    m.quad(Stone, [lip(u), lip(v), v, u], trim * 0.34);
+                };
+                peel(prev[1], next[1]);
+                peel(next[0], prev[0]);
+                if i == 1 {
+                    peel(prev[0], prev[1]);
+                }
+                if i == 6 {
+                    peel(next[1], next[0]);
+                }
                 prev = next;
             }
         }
@@ -970,6 +1008,9 @@ impl Wall<'_> {
                     );
                 }
                 m.quad(Stone, head, tint * 0.79);
+                if self.s.near() {
+                    masonry::crest(m, head, key, tint, wear);
+                }
                 let steel = 0.022 * (1. - 2. * wear) - site.loss_mm * 0.001;
                 if self.s.near() && steel > 0.004 {
                     m.rod(

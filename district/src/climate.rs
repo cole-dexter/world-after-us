@@ -43,6 +43,7 @@ fn peak(t: f32) -> f32 {
 struct Day {
     summer: f32,
     mean: f32,
+    observed_range: Option<f32>,
     rain: f32,
     onset: f32,
     duration: f32,
@@ -50,6 +51,7 @@ struct Day {
     wind: f32,
 }
 
+mod archive;
 mod normals;
 pub use normals::{Climate, PORTLAND};
 #[path = "phenology.rs"]
@@ -75,6 +77,7 @@ fn daily(seed: u64, day: u64) -> Day {
     Day {
         summer,
         mean,
+        observed_range: None,
         rain,
         cloud,
         onset: 1. + sample(key ^ 5) * 11.,
@@ -86,6 +89,16 @@ fn daily(seed: u64, day: u64) -> Day {
 // Blend the daily mean and cloud together through the morning. This keeps
 // the temperature continuous at midnight, including under a changing front.
 fn temperature(previous: Day, d: Day, hour: f32) -> f32 {
+    if let Some(amplitude) = d.observed_range {
+        let shape = peak((hour - 15.) / 24.);
+        let value = d.mean + amplitude * shape;
+        // Close the curve at midnight, keeping 03:00 and 15:00 fixed.
+        if hour < 3. {
+            let midnight = previous.mean + previous.observed_range.unwrap_or(0.) * peak(9. / 24.);
+            return midnight + (value - midnight) * (hour / 3.);
+        }
+        return value;
+    }
     let blend = (hour / 8.).min(1.);
     let cloud = previous.cloud + (d.cloud - previous.cloud) * blend;
     previous.mean + (d.mean - previous.mean) * blend + (5. - 3. * cloud) * peak((hour - 15.) / 24.)

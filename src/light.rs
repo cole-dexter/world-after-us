@@ -23,7 +23,7 @@ use bevy::{
     math::vec3,
     pbr::{
         ContactShadows, ScreenSpaceAmbientOcclusion, ScreenSpaceAmbientOcclusionQualityLevel,
-        ScreenSpaceReflections,
+        ScreenSpaceReflections, ScreenSpaceTransmission,
     },
     post_process::{bloom::Bloom, dof::DepthOfField},
     prelude::*,
@@ -76,6 +76,9 @@ impl Plugin for Atmospherics {
             );
     }
 }
+#[derive(Resource)]
+pub(crate) struct CloudMap(pub Handle<Image>);
+
 fn sky_texture() -> Image {
     let pixels =
         crate::world::surfaces::jpeg(include_bytes!("../assets/scans/kloofendal.jpg"), 4096, 1024);
@@ -134,6 +137,8 @@ fn setup(
         },
         VolumetricLight,
     ));
+    let clouds = images.add(sky_texture());
+    commands.insert_resource(CloudMap(clouds.clone()));
     commands.spawn((
         Mesh3d(
             meshes.add(
@@ -144,7 +149,7 @@ fn setup(
         ),
         MeshMaterial3d(skies.add(Sky {
             data: default(),
-            clouds: images.add(sky_texture()),
+            clouds,
         })),
         NotShadowCaster,
     ));
@@ -207,7 +212,16 @@ fn quality(
             };
         }
     }
+    // Floodwater uses a forward pass over the already-lit opaque scene.
+    if let Some(mut pond) = materials.get_mut(&palette.handle(Finish::Pond)) {
+        pond.base.specular_transmission = if q.advanced() { 0.18 } else { 0. };
+        pond.base.ior = 1.333;
+        pond.base.thickness = 0.012;
+        pond.base.metallic = 0.;
+        pond.base.reflectance = 0.354;
+    }
     if q.advanced() {
+        camera.insert(ScreenSpaceTransmission::default());
         camera.insert(ContactShadows {
             linear_steps: if ultra { 26 } else { 14 },
             length: 0.32,
@@ -226,6 +240,7 @@ fn quality(
     } else {
         camera.remove::<(
             VolumetricFog,
+            ScreenSpaceTransmission,
             ScreenSpaceReflections,
             DeferredPrepass,
             ContactShadows,

@@ -31,9 +31,20 @@ https://polyhaven.com/a/old_tyre
 Dry Branches Medium 01  /  Rico Cilliers
 https://polyhaven.com/a/dry_branches_medium_01
 
+Croissant  /  Dario Barresi (scanning), Greg Zaal (processing)
+https://polyhaven.com/a/croissant
+Carrot Cake  /  Greg Zaal (photography), James Ray Cock (processing)
+https://polyhaven.com/a/carrot_cake
+Shelf 01  /  Gabriel Radić
+https://polyhaven.com/a/Shelf_01
+Wooden Table 01  /  Ethan Place
+https://polyhaven.com/a/WoodenTable_01
+
 The renderer tints the surface maps and repacks height, normal and
 roughness data. The upper hemisphere of the HDR panorama supplies a
-moving cloud mask. The two glTF exports retain the original geometry,
-UV coordinates and textures. The game fits the tyres to its own rims
+moving cloud mask. The six glTF exports retain the original
+geometry and surface maps. The game fits the tyres to its own rims
 and places individual branches from the set in litter-rich cells.
+The four commercial props share a runtime atlas. UVs are rescaled and
+offset into their own tile, and furniture is fitted to the rooms.
 The separate foliage notice lists the sources for plant cutouts.

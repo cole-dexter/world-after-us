@@ -1,3 +1,6 @@
+@if(!PREPASS_PIPELINE && VIEW_TRANSMISSION_TEXTURE && DEPTH_PREPASS && !MULTISAMPLED)
+import bevy_pbr::render::mesh_view_bindings::{depth_prepass_texture, view_transmission_texture, view_transmission_sampler};
+
 // Bellwater surface response. Both rendering paths use the same inputs.
 import bevy_pbr::render::{
     pbr_functions::alpha_discard,
@@ -23,6 +26,9 @@ import bevy_pbr::render::{
 @group(constants::MATERIAL_BIND_GROUP) @binding(104) var<uniform> sun: vec4<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(105) var<uniform> winds: vec4<f32>;
 
+@group(constants::MATERIAL_BIND_GROUP) @binding(106) var clouds: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(107) var cloud_sampler: sampler;
+
 // World metres, never screen UVs. Adjacent blocks share the same pattern.
 fn hash(p: vec2<f32>) -> f32 {
     var v = fract(p.xyx * vec3<f32>(0.1031, 0.11369, 0.13787));
@@ -38,19 +44,67 @@ fn grain(p: vec2<f32>) -> f32 {
                mix(hash(cell+vec2<f32>(0.0,1.0)),hash(cell+1.0),t.x),t.y);
 }
 
-// Seven atlas bands. Openness, heights and water, facade albedo, then four heights of bounced light.
+// Sky, heights, albedo, four diffuse and four directional bands, then moisture.
+const ROW: f32 = 1.0/12.0;
 fn site_uv(p: vec3<f32>) -> vec2<f32> {
     let size = vec2<f32>(textureDimensions(visibility));
-    return vec2<f32>(0.5,0.5/7.0)+p.xz/(size*4.0);
+    return vec2<f32>(0.5,0.5*ROW)+p.xz/(size*4.0);
 }
 fn sky_access(p: vec3<f32>) -> f32 {
     let uv = site_uv(p);
-    let f = textureSampleLevel(visibility,sky_filter,clamp(uv,vec2<f32>(0.0,0.001),vec2<f32>(1.0,0.14185)),0.0);
+    let f = textureSampleLevel(visibility,sky_filter,clamp(uv,vec2<f32>(0.0,0.001),vec2<f32>(1.0,ROW-0.001)),0.0);
     let t = clamp((vec4<f32>(p.y) - vec4<f32>(0.2,4.0,10.0,18.0))
         / vec4<f32>(3.8,6.0,8.0,12.0),vec4<f32>(0.0),vec4<f32>(1.0));
     let access = f.x + dot(t,vec4<f32>(f.yzw,1.0)-f);
-    let edge = abs(uv*vec2<f32>(1.0,7.0)-0.5);
+    let edge = abs(uv*vec2<f32>(1.0,12.0)-0.5);
     return mix(access,1.0,smoothstep(0.49,0.53,max(edge.x,edge.y)));
+}
+
+// Recover lit facades, trams and tree silhouettes in transparent water.
+// Infinite reverse-Z projection, clip.w in metres. Only the forward
+// transmission pass may read the opaque scene copy.
+@if(!PREPASS_PIPELINE && VIEW_TRANSMISSION_TEXTURE && DEPTH_PREPASS && !MULTISAMPLED)
+fn reflected_scene(p: vec3<f32>, ray: vec3<f32>, fallback: vec3<f32>) -> vec3<f32> {
+    if ray.y < 0.015 { return fallback; }
+    let origin = view.clip_from_world*vec4<f32>(p + vec3<f32>(0.0,0.024,0.0),1.0);
+    let slope = view.clip_from_world*vec4<f32>(ray,0.0);
+    let dims = vec2<f32>(textureDimensions(depth_prepass_texture));
+    var prev = 0.04;
+    var dist = 0.125;
+    var hit = false;
+    var limit = 0.0;
+    let steps = select(21,36,winds.z>2.0);
+    var at = vec2<f32>(0.0);
+    var depth_error = 100.0;
+    for (var i=0; i<steps+5; i++) {
+        let q = origin + dist*slope;
+        if q.w<=0.0 { break; }
+        let uv = q.xy/q.w * vec2<f32>(0.5,-0.5)+0.5;
+        if min(uv.x,uv.y)<=0.0 || max(uv.x,uv.y)>=1.0 { break; }
+        let z = textureLoad(depth_prepass_texture,vec2<i32>(uv*dims),0);
+        let delta = q.w - q.z/max(0.000001,z);
+        if delta >= 0.0 {
+            limit = dist;
+            hit = true;
+            at = uv;
+            depth_error = delta;
+        } else {
+            prev = dist;
+        }
+        if hit {
+            dist = (limit+prev)*0.5;
+            if limit-prev < 0.025 { break; }
+        } else {
+            dist += select(0.22,0.12,winds.z>2.0) + dist*select(0.247,0.146,winds.z>2.0);
+            if dist>55.0 || i>=steps { break; }
+        }
+    }
+    if !hit {return fallback;}
+    let inset = min(at,1.0-at);
+    let edge = smoothstep(0.005,0.075,min(inset.x,inset.y));
+    let trust = edge*(1.0-smoothstep(0.1,0.6+0.027*limit,depth_error))*smoothstep(0.15,0.6,limit);
+    let reflected = textureSampleLevel(view_transmission_texture,view_transmission_sampler,at,0.0).rgb;
+    return mix(fallback,min(reflected,vec3<f32>(6.0)),trust);
 }
 
 // A short walk across the height field supplies local reflections even
@@ -68,18 +122,18 @@ fn local_reflection(p: vec3<f32>, ray: vec3<f32>) -> vec3<f32> {
             break;
         }
         let texel = vec2<i32>(floor(site_uv(hit)*vec2<f32>(dims)));
-        if any(texel<vec2<i32>(0)) || texel.x>=dims.x || texel.y>=dims.y/7 || hit.y>=32.0 { break; }
-        let s = textureLoad(visibility,texel+vec2<i32>(0,dims.y/7),0);
+        if any(texel<vec2<i32>(0)) || texel.x>=dims.x || texel.y>=dims.y/12 || hit.y>=32.0 { break; }
+        let s = textureLoad(visibility,texel+vec2<i32>(0,dims.y/12),0);
         if hit.y < s.r*31.875 {
             let course = fract(hit.y/3.45);
             let across = fract((hit.x+hit.z)/2.8+s.a);
             let pane = abs(course-0.5)<0.24 && abs(across-0.5)<0.265;
-            let stone = textureLoad(visibility,texel+vec2<i32>(0,2*dims.y/7),0).rgb;
+            let stone = textureLoad(visibility,texel+vec2<i32>(0,2*dims.y/12),0).rgb;
             result *= select(stone,vec3<f32>(0.075,0.104,0.14),pane)*(0.51+0.034*hit.y);
             break;
         }
         if hit.y < s.g*31.875 && hit.y > s.g*7.0 {
-            let foliage = textureLoad(visibility,texel+vec2<i32>(0,2*dims.y/7),0);
+            let foliage = textureLoad(visibility,texel+vec2<i32>(0,2*dims.y/12),0);
             let occupancy = grain(hit.xz*1.47);
             if occupancy > 0.17+0.83*foliage.a {
                 travel += select(2.9,1.55,close);
@@ -89,6 +143,10 @@ fn local_reflection(p: vec3<f32>, ray: vec3<f32>) -> vec3<f32> {
             break;
         }
         travel += select(2.9,1.55,close);
+    }
+@if(!PREPASS_PIPELINE && VIEW_TRANSMISSION_TEXTURE && DEPTH_PREPASS && !MULTISAMPLED)
+    if optics.x == 5.0 && winds.z>=2.0 {
+        result = reflected_scene(p,ray,result);
     }
     return result;
 }
@@ -120,7 +178,7 @@ fn soft(p: vec2<f32>) -> f32 {
                mix(jitter(base+vec2<f32>(0.0,1.0)),jitter(base+vec2<f32>(1.0,1.0)),u.x), u.y);
 }
 
-fn marine_banks(p: vec2<f32>) -> f32 {
+fn banks(p: vec2<f32>) -> f32 {
     var uv = p;
     var sum = 0.0;
     var scale = 0.52;
@@ -132,31 +190,70 @@ fn marine_banks(p: vec2<f32>) -> f32 {
     return sum;
 }
 
+// Cross-fade two low fog fields across the high photo's longitude seam.
+fn projected_bank(uv: vec2<f32>, phase: f32) -> f32 {
+    let opacity = smoothstep(125.0,138.0,-phase);
+    let field = banks(uv);
+    if opacity<=0.0 {return field;}
+    return mix(field,banks(uv+vec2<f32>(138.0,0.0)),opacity);
+}
+
+// The same two cloud layers obscure the solar disk and cast the ground
+// shadow. High layer at 1,480 m in an angular photograph, lower banks at
+// 505 m. Optical path increases towards the horizon.
+fn scanned_layer(d: vec3<f32>, p: vec3<f32>, drift: f32) -> vec4<f32> {
+    let h = max(0.0,d.y);
+    let footprint = vec3<f32>(p.x,0.0,p.z)*h/1480.0;
+    let ray = normalize(d*(1.0-p.y/1480.0)+footprint);
+    let bearing = atan2(ray.x, -ray.z) * 0.15915494;
+    let uv = vec2<f32>(bearing + 0.27 + drift/138.0, 1.0 - asin(clamp(ray.y,0.0,1.0))*0.63661977);
+    let photo = textureSampleLevel(clouds, cloud_sampler, uv, 0.0).rgb;
+    return vec4<f32>(photo,smoothstep(0.26,0.91,photo.r/max(photo.b,0.001)));
+}
+fn layer_opacity(bank: f32, vapor: f32, overcast: f32, height: f32) -> vec2<f32> {
+    let high = vapor*smoothstep(0.01,0.23,overcast)*(1.0-smoothstep(0.65,0.99,overcast));
+    let density = smoothstep(0.61-overcast*0.46,0.83-overcast*0.42,bank+vapor*0.10);
+    let tau = density*smoothstep(0.23,0.89,overcast)*2.85/max(0.40,height);
+    let low = 1.0-exp(-tau);
+    return vec2<f32>(1.0-(1.0-high)*(1.0-low),low)*smoothstep(0.0,0.095,height);
+}
+
 // Reconstruct diffuse transfer and beam visibility, with no ambient return
 // above the last probe. Match the cloud sheet to the same projection as sky.
 fn exchange(p: vec3<f32>, n: vec3<f32>, pbr: ptr<function,PbrInput>) {
     let uv = site_uv(p+n*1.6);
-    if uv.x<=0.0 || uv.x>=1.0 || uv.y<0.001 || uv.y>0.14185 {return;}
+    if uv.x<=0.0 || uv.x>=1.0 || uv.y<0.001 || uv.y>ROW-0.001 {return;}
     let h = clamp((p.y-0.2)/3.8,0.0,1.0)+clamp((p.y-4.0)/6.0,0.0,1.0)
             + clamp((p.y-10.0)/8.0,0.0,1.0);
     let lo = min(floor(h),2.0);
-    let start = uv + vec2<f32>(0.0, (3.0+lo)/7.0);
+    let start = uv + vec2<f32>(0.0, (3.0+lo)*ROW);
     let a = textureSampleLevel(visibility,sky_filter,start,0.0);
-    let b = textureSampleLevel(visibility,sky_filter,start+vec2<f32>(0.0,1.0/7.0),0.0);
+    let b = textureSampleLevel(visibility,sky_filter,start+vec2<f32>(0.0,1.0*ROW),0.0);
     let field = mix(a,b,h-lo);
     let facing = max(dot(n,sun.xyz),0.0);
     var shadow = 0.0;
-    if winds.z>=2.0 && sun.y>0.03 && sun.w>0.1 {
-        let slope = sun.xz / (sun.y+0.11);
+    if sun.y>0.03 && sun.w>0.06 {
+        let slope = sun.xz/(sun.y+0.11);
         let az = slope+(p.xz-slope*p.y)/505.0;
-        let bank = marine_banks(az * vec2<f32>(1.46,2.4)+winds.xy);
-        let cover = smoothstep(0.58-sun.w*0.43,0.84-sun.w*0.43,bank);
-        shadow = cover * (0.12+0.42*sun.w)*smoothstep(0.1,0.45,sun.w)
-            * (1.0-smoothstep(0.75,1.0,sun.w));
+        let site = az*vec2<f32>(1.46,2.4)+winds.xy;
+        var bank = projected_bank(site,winds.x);
+        if winds.z>=2.0 {
+            let penumbra = vec2<f32>(0.009,0.015)/max(0.25,sun.y);
+            bank = 0.5*bank + 0.25*(projected_bank(site+penumbra,winds.x)+projected_bank(site-penumbra,winds.x));
+        }
+        let upper = scanned_layer(sun.xyz,p,winds.x);
+        let layers = layer_opacity(bank,upper.w,sun.w,sun.y);
+        shadow = (0.37*layers.x+0.35*layers.y)*(1.0-smoothstep(0.75,1.0,sun.w));
+        let direct = shadow * facing * field.a;
         (*pbr).material.base_color = vec4<f32>((*pbr).material.base_color.rgb *
-            (1.0-shadow*facing*field.a), (*pbr).material.base_color.a);
+            (1.0-vec3<f32>(1.0,0.96,0.88)*direct), (*pbr).material.base_color.a);
+        (*pbr).specular_occlusion *= 1.0-0.38*direct;
     }
-    let gain = (0.26-0.13*max(n.y,0.0)) * (1.0-smoothstep(18.0,28.0,p.y));
+    let m0 = textureSampleLevel(visibility,sky_filter,start+vec2<f32>(0.0,4.0*ROW),0.0);
+    let m1 = textureSampleLevel(visibility,sky_filter,start+vec2<f32>(0.0,5.0*ROW),0.0);
+    let direction = mix(m0,m1,h-lo).xyz*2.0-1.0;
+    let incidence = clamp(1.0 + 1.15*dot(n,direction),0.18,2.15);
+    let gain = incidence*(0.32-0.14*max(n.y,0.0)) * (1.0-smoothstep(18.0,28.0,p.y));
     let diffuse = (*pbr).material.base_color.rgb * (1.0-(*pbr).material.metallic);
     let bounced = diffuse*field.rgb*gain*(1.0-shadow)*winds.w;
     (*pbr).material.emissive += vec4<f32>(bounced,0.0);
@@ -180,6 +277,8 @@ fn respond(pbr: ptr<function, PbrInput>) {
     var mirror = 0.0;
     let dist = distance(view.world_position, p);
     let detail = 1.0-smoothstep(12.0,55.0,dist);
+    let soil_uv = clamp(site_uv(p-n*1.25),vec2<f32>(0.0,0.001),vec2<f32>(1.0,ROW-0.001));
+    let site = textureSampleLevel(visibility,sky_filter,soil_uv+vec2<f32>(0.0,11.0*ROW),0.0);
     let wall = p.xz + vec2<f32>(p.y*0.679,p.y*0.837);
     let across = vec2<f32>(p.x+p.z,p.y);
     if family == 1.0 {
@@ -188,15 +287,20 @@ fn respond(pbr: ptr<function, PbrInput>) {
         let stain = grain(across*vec2<f32>(6.4,0.43))*0.6
                     + grain(across*vec2<f32>(24.1,1.44))*0.4;
         let streaks = smoothstep(0.53,0.86,stain)*(1.0-abs(n.y));
-        let damp = clamp(0.57*dust + 0.39*streaks + film*0.51,0.0,1.0);
+        // Capillary wetting just above a flooded footing. A patchy fringe
+        // follows mortar pores rather than a horizontal stripe.
+        let wicking = (1.0-smoothstep(0.16,0.54+site.g+0.44*stain,p.y))
+                      * site.g*(1.0-abs(n.y));
+        let damp = clamp(0.42*dust + 0.28*streaks + film*(0.32+0.30*stain)+0.71*wicking,0.0,1.0);
+        tint *= mix(vec3<f32>(1.0),vec3<f32>(0.64,0.73,0.64),wicking);
         tint *= mix(vec3<f32>(1.0),vec3<f32>(0.53,0.49,0.41),damp) * (0.79+0.42*fleck);
         (*pbr).material.perceptual_roughness *= 1.0-film*(0.18+0.41*max(n.y,0.0))*fleck;
     } else if family == 2.0 {
         let q = mat2x2<f32>(0.8,0.6,-0.6,0.8) * p.xz;
         let wear = grain(q*0.72)*0.42 + grain(q*2.6)*0.29 + grain(q*7.5)*0.19 + grain(q*26.0)*0.10;
         let grit = grain(q*84.4);
-        let pond = textureSampleLevel(visibility,sky_filter,clamp(site_uv(p),vec2<f32>(0.0,0.001),vec2<f32>(1.0,0.14185))+vec2<f32>(0.0,1.0/7.0),0.0).b;
-        let wet = max(film,pond*0.87);
+        let pond = textureSampleLevel(visibility,sky_filter,clamp(site_uv(p),vec2<f32>(0.0,0.001),vec2<f32>(1.0,ROW-0.001))+vec2<f32>(0.0,1.0*ROW),0.0).b;
+        let wet = max(film*(0.87+0.13*openness), max(pond*0.87,site.r*0.39));
         let film_depth = smoothstep(0.18,0.86,wear + 0.41*wet - 0.3 + pond*0.1) * wet;
         mirror = film_depth * film_depth;
         tint *= (0.61 + 0.79*wear) * (1.0 + (grit-0.5)*detail*0.36);
@@ -213,7 +317,12 @@ fn respond(pbr: ptr<function, PbrInput>) {
         // Long-wavelength waviness on old glazing and uneven rain trails.
         let bend = vec2<f32>(grain(wall*1.28),grain(wall*1.68 + 9.7)) - 0.5;
         let clean = grain(across * vec2<f32>(59.2,1.9));
-        let drops = smoothstep(0.47,0.91,clean)*film;
+        let path = across * vec2<f32>(11.0,1.63);
+        let descent = t*(0.22+0.47*hash(vec2<f32>(floor(path.x),1.0)));
+        let bead = fract(path + vec2<f32>(0.0,descent))-0.5;
+        let bead_size = length(bead*vec2<f32>(1.0,2.4));
+        let drops = smoothstep(0.47,0.91,clean)*film
+            + (1.0-smoothstep(0.02,0.095,bead_size))*rain;
         let warp = (bend*0.037 + vec2<f32>(drops*0.054,0.0))*detail;
         (*pbr).N = normalize((*pbr).N+vec3<f32>(warp.x,warp.y,-warp.x));
         (*pbr).material.perceptual_roughness += (0.094*clean+0.10*drops)*detail;
@@ -236,8 +345,15 @@ fn respond(pbr: ptr<function, PbrInput>) {
     } else if family == 6.0 {
         let variation = grain(wall*1.73);
         let cluster = grain(wall*13.1);
+        // Water and intercepted snow are stores in the underlying site.
+        // Cutout opacity still comes from the individual leaf silhouette.
+        let loaded = site.a * smoothstep(0.03,0.62,n.y+variation-0.37);
+        let crown = smoothstep(0.65,2.8,p.y);
+        tint *= 1.0 - 0.23*site.b*crown;
+        (*pbr).material.perceptual_roughness *= 1.0 - 0.54*site.b*crown;
         tint *= 1.0+(cluster-0.50)*1.16*detail;
         tint *= mix(vec3<f32>(0.72,0.81,0.92),vec3<f32>(1.36,1.12,0.84),variation);
+        tint = mix(tint,vec3<f32>(0.66,0.72,0.78)*(0.81+0.21*variation),loaded*crown);
     } else if family == 7.0 {
         let patina = grain(wall*3.3)*0.7 + grain(wall*18.7)*0.3;
         (*pbr).material.perceptual_roughness += (patina-0.57)*0.35;
@@ -254,7 +370,8 @@ fn respond(pbr: ptr<function, PbrInput>) {
     }
     if mirror>0.055 && detail>0.0 {
         let dir = reflect(-(*pbr).V, (*pbr).N);
-        let fresnel = 0.043+0.91*pow(1.0-clamp(dot((*pbr).V,(*pbr).N),0.0,1.0),5.0);
+        let f0 = select(0.043,0.0204,family==5.0 || family==4.0);
+        let fresnel = f0+(1.0-f0)*pow(1.0-clamp(dot((*pbr).V,(*pbr).N),0.0,1.0),5.0);
         let weight = detail * mirror * select(incident.a,0.93,family==3.0 && (*pbr).material.base_color.a<0.999);
         (*pbr).specular_occlusion *= 1.0-0.66*weight;
         (*pbr).material.emissive = (*pbr).material.emissive + vec4<f32>(local_reflection(p,dir)*(weight*fresnel),0.0);

@@ -108,9 +108,13 @@ pub(super) fn counter(m: &mut Canvas, wall: &Wall, x: f32, rng: &mut Rng) -> boo
                 wall.front.paint,
             );
             lettering(m, base + vec3(0., -0.28, 0.406), "BELLWATER", 0.124, flour);
-            // A shallow slatted tray under the left pane, scales under the
-            // right. The timber stain is a local proxy for food spoilage.
+            // The east window faces Tideway. A shallow slatted loaf tray
+            // faces the side street, with a brass scale next door.
             if x < 0. {
+                if interiors::pastries(m, wall, base) {
+                    return true;
+                }
+                let rot = interiors::spoilage(wall.s);
                 for z in [-0.26, 0.26] {
                     m.block(
                         Stone,
@@ -129,8 +133,7 @@ pub(super) fn counter(m: &mut Canvas, wall: &Wall, x: f32, rng: &mut Rng) -> boo
                     );
                 }
                 for j in -2..=2 {
-                    let rot = (b.rot * 18. + b.damp * 0.64).min(1.);
-                    if b.rot > 0.025 + 0.032 * rng.f() {
+                    if rot > 0.61 + 0.37 * rng.f() {
                         continue;
                     }
                     let angle = rng.range(-0.1, 0.1);
@@ -357,6 +360,19 @@ pub(super) fn fluting(m: &mut Canvas, wall: &Wall, base: f32, top: f32) {
 pub(super) fn pier(m: &mut Canvas, wall: &Wall, x: f32) {
     let trim = wall.front.trim;
     let wet = 0.35 + wall.b.damp * 0.45 + wall.b.spall * 0.2;
+    let wear = wall.b.spall.max(wall.b.weathering.mortar);
+    let step = 0.381;
+    for j in 0..4 {
+        let id = hash(wall.key ^ if x < 0. { 391 + j } else { 859 + j });
+        let y = 0.687 + step * (j as f32 + 0.5);
+        if wear > 0.62 + 0.5 * sample(id) {
+            continue;
+        }
+        let p = vec3(x, y, 0.315);
+        let size = Vec2::new(0.566, step - 0.001 - 0.009 * wear);
+        let tint = trim * (0.79 + sample(id ^ 627) * 0.22 - 0.09 * wet);
+        m.facing_stone(p, size, id, wear, tint);
+    }
     let dark = trim.lerp(ink(0x453d29), wet.min(1.)) * 0.37;
     m.gradient(
         Stone,

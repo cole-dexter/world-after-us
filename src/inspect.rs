@@ -57,7 +57,10 @@ pub fn read(eye: &Observer, s: &Session) -> Readout {
         Focus::Column(id, k) => {
             let b = s.snapshot.buildings[id][k];
             let lot = &s.map.lots[id];
-            let why = if b.levels < lot.floors {
+            let cellar = s.water()[lot.roof[k]].cycle.basement_mm;
+            let why = if cellar > 0.5 && b.levels > 0 {
+                "Trapped water keeps the foundation wet."
+            } else if b.levels < lot.floors {
                 "Lost floors expose slabs and reduce lateral support."
             } else if b.capacity - b.demand < 0.08 {
                 "Little reserve remains to carry the roof above."
@@ -95,7 +98,14 @@ pub fn read(eye: &Observer, s: &Session) -> Readout {
                     ("Spalling", b.spall),
                 ],
                 reason: why,
-                detail: format!("Support {:.2}   /   Load {:.2}", b.capacity, b.demand),
+                detail: if s.snapshot.version >= 6 && b.levels > 0 && cellar > 0.05 {
+                    format!(
+                        "Base {:.1} mm   Support {:.2} / {:.2}",
+                        cellar, b.capacity, b.demand
+                    )
+                } else {
+                    format!("Support {:.2}   /   Load {:.2}", b.capacity, b.demand)
+                },
             }
         }
         Focus::Ground(i, tile) => {
@@ -113,7 +123,15 @@ pub fn read(eye: &Observer, s: &Session) -> Readout {
                 .lot
                 .filter(|_| modern && c.exposed)
                 .map(|lot| s.snapshot.buildings[lot][s.map.lots[lot].bay(x, z)].weathering);
-            let why = if c.snow > 0.1 {
+            let coupled = s.snapshot.version >= 6;
+            let flow = c.cycle;
+            let why = if coupled && site.drain && flow.grate_kg > 0.02 {
+                "Leaves slow this inlet. A strong surge can tear the mat free."
+            } else if coupled && flow.branch_snow_mm > 0.04 {
+                "Snow held by branches can melt and drip onto the ground."
+            } else if coupled && flow.canopy_mm > 0.01 {
+                "The crown holds rain. Only part reaches the ground at once."
+            } else if c.snow > 0.1 {
                 "Snow stores water here until thaw releases it."
             } else if ruin.is_some_and(|r| r.disintegration > 0.65) {
                 "Frost and roots split the rubble. Fine debris buries the base."
@@ -183,7 +201,13 @@ pub fn read(eye: &Observer, s: &Session) -> Readout {
                     ("Roots", c.roots),
                 ],
                 reason: why,
-                detail: if let Some(w) = debris {
+                detail: if coupled && site.drain {
+                    format!(
+                        "Grate {:.0} g   Pool {:.1} mm",
+                        flow.grate_kg * 1000.,
+                        c.pool
+                    )
+                } else if let Some(w) = debris {
                     format!(
                         "Rubble {:.1} t   Fines {:.1} t",
                         w.rubble_kg * 0.001,
@@ -193,11 +217,20 @@ pub fn read(eye: &Observer, s: &Session) -> Readout {
                     let species = c.species(&site);
                     let growth = district::phenology(s.map.seed, s.snapshot.climate, s.shown)
                         [species as usize];
-                    format!(
-                        "{species:?}   {:.0} yr   Leaves {:.0}%",
-                        c.age,
-                        growth.leaves * 100.
-                    )
+                    if coupled && flow.branch_snow_mm > 0.04 {
+                        format!("{species:?}   Branch snow {:.1} mm", flow.branch_snow_mm)
+                    } else if coupled && (flow.canopy_mm > 0.01 || flow.drip_mm > 0.1) {
+                        format!(
+                            "{species:?}   Held {:.1}   Drip {:.1} mm",
+                            flow.canopy_mm, flow.drip_mm
+                        )
+                    } else {
+                        format!(
+                            "{species:?}   {:.0} yr   Leaves {:.0}%",
+                            c.age,
+                            growth.leaves * 100.
+                        )
+                    }
                 } else if c.snow > 0.1 {
                     format!("Snow water {:.1} mm  Pool {:.1} mm", c.snow, c.pool)
                 } else if let Some(r) = ruin {

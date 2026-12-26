@@ -1,6 +1,7 @@
 //! Small mesh writer for the district's architectural vocabulary. Coordinates
 //! are local to the current frame. One indexed mesh per material per batch,
 //! including all the tiny parts (no entity or draw per window or brick).
+mod facing;
 mod objects;
 use bevy::{
     asset::RenderAssetUsages,
@@ -9,6 +10,7 @@ use bevy::{
     prelude::*,
     render::render_resource::PrimitiveTopology,
 };
+pub use objects::Fitting;
 use std::f32::consts::TAU;
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq, Hash)]
@@ -37,10 +39,11 @@ pub enum Finish {
     Oxide,
     Rubber,
     Deadwood,
+    Stock,
 }
-pub const FINISHES: [Finish; 23] = [
+pub const FINISHES: [Finish; 24] = [
     Stone, Brick, Road, Metal, Glass, Water, Pane, Shade, Leaf, Herb, Moss, Pond, Evergreen, Sign,
-    Bark, Snow, Render, Ashlar, Spall, Enamel, Oxide, Rubber, Deadwood,
+    Bark, Snow, Render, Ashlar, Spall, Enamel, Oxide, Rubber, Deadwood, Stock,
 ];
 use Finish::*;
 

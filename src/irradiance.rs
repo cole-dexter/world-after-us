@@ -18,6 +18,7 @@ use bevy::{
 };
 use district::{CELL_M, FLOOR_M, H, W, center};
 
+const BANDS: usize = 12;
 pub type Surface = ExtendedMaterial<StandardMaterial, SiteLight>;
 
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
@@ -36,6 +37,9 @@ pub struct SiteLight {
     sun: Vec4,
     #[uniform(105)]
     winds: Vec4,
+    #[texture(106)]
+    #[sampler(107)]
+    clouds: Option<Handle<Image>>,
 }
 impl MaterialExtension for SiteLight {
     fn fragment_shader() -> ShaderRef {
@@ -68,6 +72,7 @@ impl SiteLight {
             incident: Vec4::ZERO,
             sun: Vec4::ZERO,
             winds: Vec4::ZERO,
+            clouds: None,
         }
     }
 }
@@ -194,10 +199,24 @@ pub fn field(session: &Session) -> Image {
         ]);
     }
     transfer::bake(session, &grid, &mut pixels);
+    // Last band stores moisture, foundation water, canopy water and snow.
+    for (i, c) in session.water().iter().enumerate() {
+        let cellar = session.map.sites[i].lot.map_or(0., |id| {
+            let lot = &session.map.lots[id];
+            let [x, z] = center(i);
+            session.water()[lot.roof[lot.bay(x, z)]].cycle.basement_mm
+        });
+        pixels.extend([
+            (c.wet * 255.) as u8,
+            (cellar * 8.) as u8,
+            (c.cycle.canopy_mm * 305.) as u8,
+            (c.cycle.branch_snow_mm * 180.) as u8,
+        ]);
+    }
     let mut im = Image::new(
         Extent3d {
             width: W as u32,
-            height: 7 * H as u32,
+            height: (BANDS * H) as u32,
             depth_or_array_layers: 1,
         },
         TextureDimension::D2,
@@ -221,6 +240,7 @@ fn update(
     presentation: Res<Exposure>,
     settings: Res<Settings>,
     palette: Res<Palette>,
+    deck: Res<crate::light::CloudMap>,
     mut images: ResMut<Assets<Image>>,
     mut mats: ResMut<Assets<Surface>>,
     mut state: Local<State>,
@@ -295,14 +315,16 @@ fn update(
         } else {
             old.x.abs()
         };
-        if (1. ..=5.).contains(&optics.x.abs()) || optics.x.abs() >= 8. {
+        if optics.x != 0. {
             optics.y = presentation.pavement;
             optics.z = rain;
-            if matches!(optics.x, 4. | 5.) || (optics.x == 2. && rain > 0.) {
+            if matches!(optics.x, 4. | 5.) || ((2. ..=3.).contains(&optics.x) && rain > 0.) {
                 optics.w = state.phase;
             }
         }
-        let light = if (2. ..=5.).contains(&optics.x) || optics.x == 8. {
+        let light = if optics.x == 5. {
+            incident.extend(1.)
+        } else if (2. ..=5.).contains(&optics.x) || optics.x == 8. {
             incident.extend(reflect)
         } else {
             Vec4::ZERO
@@ -317,6 +339,7 @@ fn update(
             0.
         };
         if (optics != old
+            || mat.extension.clouds.is_none()
             || mat.extension.sun != sun
             || mat.extension.winds != winds
             || mat.extension.incident != light
@@ -328,6 +351,7 @@ fn update(
             mat.extension.optics = optics;
             mat.extension.sun = sun;
             mat.extension.winds = winds;
+            mat.extension.clouds = Some(deck.0.clone());
             mat.extension.incident = light;
             if let Some(im) = &changed {
                 mat.extension.sky = im.clone();
@@ -340,13 +364,30 @@ fn update(
 mod tests {
     use super::*;
     #[test]
+    fn cloud_projection_matches_sky_and_receivers() {
+        let layers = |shader: &'static str| {
+            shader
+                .split_once("fn jitter")
+                .unwrap()
+                .1
+                .split_once("return vec2<f32>(1.0-(1.0-high)")
+                .unwrap()
+                .0
+        };
+        assert_eq!(
+            layers(include_str!("surface.wesl")),
+            layers(include_str!("sky.wesl"))
+        );
+    }
+
+    #[test]
     fn field_matches_live_roofs_and_retained_water() {
         use district::{CELLS, DEFAULT_SEED, Timeline};
         let mut view = Session::new(Timeline::new(DEFAULT_SEED));
         let i = view.map.sites.iter().position(|s| s.lot.is_some()).unwrap();
         let before = field(&view).data.unwrap();
         let offset = 4 * (CELLS + i);
-        assert_eq!(before.len(), 28 * CELLS);
+        assert_eq!(before.len(), 4 * BANDS * CELLS);
         assert!(before[offset] > 0);
         let id = view.map.sites[i].lot.unwrap();
         let [x, z] = center(i);
@@ -354,10 +395,15 @@ mod tests {
         let snapshot = std::sync::Arc::make_mut(&mut view.snapshot);
         snapshot.buildings[id][k].levels = 0;
         snapshot.cells[i].pool = 10.;
+        snapshot.cells[i].cycle.canopy_mm = 0.5;
+        snapshot.cells[i].cycle.branch_snow_mm = 1.;
+        snapshot.cells[view.map.lots[id].roof[k]].cycle.basement_mm = 21.;
         let after = field(&view).data.unwrap();
         assert_eq!(after[offset], 0);
         assert_eq!(after[offset + 2], 128);
         assert_eq!(after[offset + 3], before[offset + 3]);
+        let water = 4 * (11 * CELLS + i);
+        assert_eq!(&after[water + 1..water + 4], &[168, 152, 180]);
     }
 
     #[test]

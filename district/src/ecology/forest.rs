@@ -135,6 +135,13 @@ const TRAITS: [Traits; 5] = [
     },
 ];
 
+// Eastern white pine has a slow establishment stage, then a sharp increase
+// in leader extension. See docs/CALIBRATION.md for the reference stand.
+fn pine_growth(age: f32) -> f32 {
+    let phase = unit((age - 2.) / 10.);
+    0.36 + 2.4 * phase.powi(2)
+}
+
 impl Species {
     fn traits(self) -> Traits {
         TRAITS[self as usize]
@@ -145,6 +152,7 @@ impl Species {
 }
 
 pub(super) struct Habitat {
+    pub calibrated: bool,
     pub key: u64,
     pub depth: f32,
     pub soil: f32,
@@ -272,7 +280,12 @@ pub(super) fn advance(
     let individual = hash(site.key ^ (u64::from(stand.generation) * 1_831));
     let ceiling =
         (0.56 + 0.44 * sample(individual ^ 5)) * (0.7 + 0.3 * h.light) * h.depth.clamp(0.2, 1.);
-    let increment = met.growing * (0.048 + 0.042 * h.light) * t.growth * vigor;
+    let growth = if h.calibrated && species == Species::Pine {
+        pine_growth(old.age)
+    } else {
+        t.growth
+    };
+    let increment = met.growing * (0.048 + 0.042 * h.light) * growth * vigor;
     let dieback = 0.017 * h.flooded * (1. - t.flood) + 0.023 * stand.disease;
     c.tree = unit(c.tree + (increment * (1. - old.tree / ceiling) - dieback * old.tree) / 12.);
     let lifespan = t.old_age * (0.76 + 0.48 * sample(individual ^ 12));
@@ -298,8 +311,48 @@ mod tests {
     use super::*;
     use crate::{CELLS, DEFAULT_SEED, District, index};
 
+    #[test]
+    fn pine_height_increment_in_an_open_reference_stand() {
+        // Full light and water, no infection or competition, ceiling=1.
+        // Nominal unmodified leader height includes the renderer's 1.63 scale.
+        use crate::{Climate, MONTH, STEP};
+        let mut height = [0.034; 2];
+        let mut by_year = [[0.; 2]; 20];
+        for month in 0..240 {
+            let growing = (0..6)
+                .map(|step| {
+                    Climate::Historical
+                        .forcing(DEFAULT_SEED, month * MONTH + step * STEP)
+                        .growing
+                })
+                .sum::<f32>()
+                / 6.;
+            let growth = [
+                Species::Pine.traits().growth,
+                pine_growth(month as f32 / 12.),
+            ];
+            for j in 0..2 {
+                let dh = growing * (0.048 + 0.042) * growth[j] * (1. - height[j]) / 12.;
+                height[j] += dh;
+                by_year[month as usize / 12][j] += dh * 10.2 * 1.63;
+            }
+        }
+        let window = |a: usize, b: usize| {
+            [0, 1].map(|i| by_year[a..b].iter().map(|h| h[i]).sum::<f32>() / (b - a) as f32)
+        };
+        println!(
+            "Leader growth m/yr [legacy, revised] years 0–3 {:?}, 10–15 {:?}, peak {:?}",
+            window(0, 3),
+            window(10, 15),
+            [0, 1].map(|i| by_year.iter().map(|h| h[i]).fold(0., f32::max))
+        );
+        assert!(window(0, 3)[1] < window(10, 15)[1]);
+        assert!((window(10, 15)[1] - 1.).abs() < 0.1);
+    }
+
     fn sunny() -> Habitat {
         Habitat {
+            calibrated: true,
             key: 1,
             depth: 1.,
             soil: 1.,

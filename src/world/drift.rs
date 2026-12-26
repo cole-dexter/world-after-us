@@ -178,8 +178,8 @@ mod tests {
             district::phenology(1979, district::Climate::Bellwater, day * district::DAY).map(supply)
         };
         assert_eq!(at(0), [0.; 5]);
-        assert!(at(155)[1] > 0.);
-        assert_eq!(at(155)[2], 0.);
+        assert!(at(135)[1] > 0.);
+        assert_eq!(at(135)[2], 0.);
         assert_eq!(at(180), [0.; 5]);
     }
     #[test]

@@ -44,6 +44,17 @@ def generate(meta):
         "are printed once, with the corresponding reference after each component.",
         "The Rust standard library notices are included separately.",
         "",
+        "Weather / NOAA National Centers for Environmental Information",
+        "Portland International Jetport, Maine, station USW00014764.",
+        "1991-2020 U.S. Climate Normals and GHCN-Daily observations.",
+        "The simulation converts the daily record to a repeating 360-day calendar.",
+        "https://www.ncei.noaa.gov/data/global-historical-climatology-network-daily/access/USW00014764.csv",
+        "",
+        "Calibration / Harvard Forest, CC0 1.0",
+        "O'Keefe and VanScoy, HF003 v37, https://doi.org/10.6073/pasta/bc5d2c15df4fa81aeadcd59ed7580c91",
+        "Boose and VanScoy, HF001 v35, https://doi.org/10.6073/pasta/00eae8d70316abe9b27a18760093d3fb",
+        "The app uses fitted parameters. Original observations are test inputs.",
+        "",
     ]
 
     def add(path):

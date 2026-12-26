@@ -25,12 +25,14 @@ stops, press G. Enter advances, Backspace goes back, Esc ends the walk.
     ] / [          Forward or back ten years.
     J / Shift J    Forward or back one hundred years.
     C              Compare this view with year zero, or year 100 at the start.
-    I              Inspect the wall or ground for breakup, steel loss and burial.
+    I              Inspect walls or ground. Check a grate for trapped leaves,
+                   a tree for held water or a building for foundation flooding.
     O              Map layers for moisture, roots and damage. Again to clear.
     F5 / F9        Save or restore. F6 cycles through three points.
     Home           Reset the current world. N enters a different numeric seed.
     N then C       Choose a climate, type a seed and press Enter to start over.
                    Use the top controller button to cycle climates.
+                   Historical uses Portland 1991-2020 weather on a 30-year loop.
     P              Cycle Low, Balanced, High and Ultra.
     B              Toggle environmental sound. No music or voice.
     F11            Fullscreen. T changes text size.

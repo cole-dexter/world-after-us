@@ -2,7 +2,8 @@ use crate::*;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
-pub const SNAPSHOT_VERSION: u32 = 5;
+pub const SNAPSHOT_VERSION: u32 = 6;
+pub const STORM_VERSION: u32 = 5;
 const DECAY_VERSION: u32 = 4;
 const SNOW_VERSION: u32 = 3;
 const LEGACY_VERSION: u32 = 2;
@@ -46,11 +47,12 @@ impl Snapshot {
     pub fn validate(&self, map: &District) -> Result<(), &'static str> {
         if !matches!(
             self.version,
-            LEGACY_VERSION | SNOW_VERSION | DECAY_VERSION | SNAPSHOT_VERSION
+            LEGACY_VERSION | SNOW_VERSION | DECAY_VERSION | STORM_VERSION | SNAPSHOT_VERSION
         ) {
             return Err("Unsupported snapshot version");
         }
-        if (self.version < SNAPSHOT_VERSION && self.climate != Climate::Bellwater)
+        if (self.version < SNAPSHOT_VERSION && self.climate == Climate::Historical)
+            || (self.version < STORM_VERSION && self.climate != Climate::Bellwater)
             || self.seed != map.seed
             || self.seconds > LIMIT
             || self.cells.len() != CELLS
@@ -69,6 +71,12 @@ impl Snapshot {
         }
         for (i, cell) in self.cells.iter().enumerate() {
             let [x, z] = center(i);
+            if (self.version < SNAPSHOT_VERSION && cell.cycle != Cycle::default())
+                || (cell.cycle.grate_kg != 0. && !map.sites[i].drain)
+                || (cell.cycle.basement_mm != 0. && map.sites[i].lot.is_none())
+            {
+                return Err("Invalid canopy or drainage history");
+            }
             if cell.exposed
                 != map.sites[i]
                     .lot
@@ -203,11 +211,18 @@ impl Timeline {
     pub fn load(mut snapshot: Snapshot) -> Result<Self, &'static str> {
         let version = match snapshot.version {
             1 | LEGACY_VERSION => LEGACY_VERSION,
-            SNOW_VERSION | DECAY_VERSION | SNAPSHOT_VERSION => snapshot.version,
+            SNOW_VERSION | DECAY_VERSION | STORM_VERSION | SNAPSHOT_VERSION => snapshot.version,
             _ => return Err("Unsupported snapshot version"),
         };
         // A cold rewind must use the same hydrology as the loaded state.
         let mut t = Self::origin(snapshot.seed, version, snapshot.climate);
+        if version < SNAPSHOT_VERSION {
+            for cell in &mut snapshot.cells {
+                if cell.cycle == Cycle::missing() {
+                    cell.cycle = Cycle::default();
+                }
+            }
+        }
         if version == LEGACY_VERSION {
             for cell in &mut snapshot.cells {
                 if cell.snow == -1. {
@@ -310,9 +325,19 @@ impl Timeline {
             let met = forcing(self.map.seed, tick * STEP);
             let now = &mut self.now;
             let sites = self.access.as_ref().map_or(&self.map.sites, |a| &a.sites);
-            let modern = now.version >= SNAPSHOT_VERSION;
-            if modern {
+            let modern = now.version >= STORM_VERSION;
+            let coupled = now.version >= SNAPSHOT_VERSION;
+            if coupled {
                 self.hydrology.advance(
+                    sites,
+                    &mut now.cells,
+                    &mut now.remains,
+                    self.map.seed,
+                    scenario,
+                    tick * STEP,
+                );
+            } else if modern {
+                self.hydrology.advance_v5(
                     sites,
                     &mut now.cells,
                     &mut now.remains,
@@ -325,7 +350,7 @@ impl Timeline {
                 water::route(sites, &mut now.cells, met, &mut self.transfers, feedback);
             }
             for (site, cell) in sites.iter().zip(&mut now.cells) {
-                weathering(site, cell, met);
+                ecology::weathering_for(site, cell, met, coupled);
             }
             now.seconds = (tick + 1) * STEP;
             if now.seconds.is_multiple_of(MONTH) {
@@ -346,7 +371,13 @@ impl Timeline {
                     climate,
                     now.seconds / MONTH,
                     (now.version >= DECAY_VERSION).then_some(now.remains.as_slice()),
-                    modern,
+                    if coupled {
+                        ecology::Forest::Seasonal(self.hydrology.cover())
+                    } else if modern {
+                        ecology::Forest::Cohorts
+                    } else {
+                        ecology::Forest::Original
+                    },
                 );
                 // A fresh collapse gets zero exposure in its first frame.
                 decay::advance(&self.map, now, climate, sites);

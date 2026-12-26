@@ -143,12 +143,16 @@ impl Wall<'_> {
                 Vec3::Z * reach,
                 ink(0x61503c),
             );
-            m.ledge(
-                Stone,
-                vec3(0., y + F - 0.09, 0.),
-                vec3(w, 0.18, 0.44),
-                f.trim * 0.71,
-            );
+            if self.s.near() {
+                broken_edge(m, self, n);
+            } else {
+                m.ledge(
+                    Stone,
+                    vec3(0., y + F - 0.09, 0.),
+                    vec3(w, 0.18, 0.44),
+                    f.trim * 0.71,
+                );
+            }
             for i in 0..4 {
                 let x = (i as f32 / 3. - 0.5) * (w - 0.21);
                 m.block(
@@ -194,18 +198,13 @@ impl Wall<'_> {
                         );
                     }
                     1 => {
-                        m.block(
-                            Stone,
-                            p + Vec3::Y * 0.26,
-                            vec3(0.72, 1.34, 0.49),
-                            ink(0x6a4833),
-                        );
-                        for k in 0..4 {
-                            m.ledge(
-                                Stone,
-                                p + vec3(0., -0.22 + k as f32 * 0.31, 0.255),
-                                vec3(0.61, 0.265, 0.12),
-                                ink(0x88553a),
+                        if self.b.rot < 0.71 {
+                            m.fitting(
+                                Fitting::Cabinet,
+                                vec3(x - 0.66, y + 0.08, -1.63),
+                                rng.range(-0.18, 0.18),
+                                vec3(0.86, 1., 1.3),
+                                0.89 - self.b.rot * 0.72,
                             );
                         }
                     }
@@ -223,12 +222,168 @@ impl Wall<'_> {
                         );
                     }
                 }
-                for _ in 0..3 {
-                    let p = vec3(x + rng.range(-0.8, 0.8), y + 0.04, 0.13);
-                    let q = p + vec3(0., rng.range(-0.38, 0.08), rng.range(0.25, 0.92));
-                    m.rod(Metal, p, q, 0.029, f.iron);
+                // Fragments still inside the room come from the broken
+                // partition, following the retained surface fraction.
+                for _ in 0..4 {
+                    let p = vec3(x + rng.range(-0.83, 0.81), y + 0.08, rng.range(-0.65, -0.1));
+                    let r = rng.range(0.047, 0.21) * (1. - self.b.spall * 0.58);
+                    debris::mineral(m, p, r, rng.0, f.shell * 0.83);
                 }
             }
         }
+    }
+}
+
+/// The fractured edge is generated only where the neighbour actually
+/// lost this storey. The line of the tear is stable through subsequent
+/// damage. A joint losing bearing brings the exposed face towards the wall.
+fn broken_edge(m: &mut Canvas, wall: &Wall, level: u8) {
+    let salt = hash(wall.key ^ (level as u64 + 9619));
+    let y = (level + 1) as f32 * F;
+    let deck = wall.b.weathering.decks[level as usize];
+    let damage = (0.16 + 0.36 * deck.joint + 0.23 * wall.b.spall + 0.25 * deck.slab).min(1.);
+    let iron = wall.b.corrosion;
+    let steel_radius = 0.015 * (1. - iron) - 0.005 * deck.joint;
+    let dust = ink(0xc7b8a1).lerp(ink(0x766956), damage);
+    let steel = ink(0x675447).lerp(ink(0x80391c), iron);
+    let thickness = if level + 1 == wall.b.levels {
+        0.144
+    } else {
+        0.22
+    };
+    let count = (wall.w / 0.29).ceil() as u64;
+    let edge = |i: u64| {
+        let x = wall.w * (i as f32 / count as f32 - 0.5);
+        let k = hash(salt ^ i);
+        let large = sample(salt ^ (i / 3 + 708));
+        let reach = 0.08 + (0.14 + 0.43 * large) * (1. - damage) + sample(k) * 0.094;
+        let foot = vec3(x, y - 0.14, reach);
+        let nose = foot
+            + vec3(
+                0.,
+                thickness * (0.24 + 0.51 * sample(k ^ 859)),
+                0.13 * (sample(k ^ 634) - 0.37),
+            );
+        let top = foot + vec3(0., thickness, 0.059 - 0.106 * sample(k ^ 727));
+        [foot, nose, top]
+    };
+    let mut a = edge(0);
+    for i in 1..=count {
+        let k = hash(salt ^ i);
+        let b = edge(i);
+        let col = dust * (0.71 + 0.36 * sample(k ^ 642));
+        let top = wall.front.trim * 0.67;
+        m.quad(
+            Stone,
+            [a[0].with_z(0.), b[0].with_z(0.), b[0], a[0]],
+            col * 0.33,
+        );
+        m.gradient(
+            Stone,
+            [a[0], b[0], b[1], a[1]],
+            [col * 0.49, col * 0.51, col, col],
+        );
+        m.quad(Stone, [a[1], b[1], b[2], a[2]], col * 0.91);
+        m.gradient(
+            Stone,
+            [a[2], b[2], b[2].with_z(0.), a[2].with_z(0.)],
+            [col, col, top, top],
+        );
+        if i == 1 || i == count {
+            let mut side = if i == 1 { a } else { b };
+            if i == 1 {
+                side.reverse();
+            }
+            m.quad(
+                Stone,
+                [side[0], side[0].with_z(0.), side[2].with_z(0.), side[2]],
+                col * 0.64,
+            );
+            m.tri(Stone, side[0], side[2], side[1], col * 0.79);
+        }
+        // Broken bars bend away from their still embedded ends. A rib of
+        // concrete remains between the bends on less eroded spans.
+        if steel_radius > 0.004 && sample(k ^ 481) > 0.63 + iron * 0.3 {
+            let start = a[1].lerp(b[1], 0.54).with_y(y - 0.079);
+            let p = start + vec3(0.027, 0.013, 0.146);
+            let v = vec3(sample(k ^ 336) - 0.54, -0.45 - sample(k ^ 511), 0.56)
+                * (0.18 + 0.35 * sample(k ^ 227));
+            m.rod(Oxide, start - Vec3::Z * 0.076, p, steel_radius, steel);
+            m.rod(
+                Oxide,
+                p,
+                p + v * 0.36 + Vec3::Z * 0.051,
+                steel_radius,
+                steel,
+            );
+            m.rod(
+                Oxide,
+                p + v * 0.36 + Vec3::Z * 0.051,
+                p + v,
+                steel_radius,
+                steel,
+            );
+        }
+        a = b;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::world::Detail;
+    use bevy::mesh::VertexAttributeValues;
+    use district::{DEFAULT_SEED, Timeline};
+
+    #[test]
+    fn fractured_deck_loses_exposed_steel_and_projection_as_support_is_lost() {
+        let t = Timeline::new(DEFAULT_SEED);
+        let l = &t.map.lots[0];
+        let tip = |loss| {
+            let mut b = t.now.buildings[0][0];
+            b.weathering.decks[0].joint = loss;
+            b.weathering.decks[0].slab = loss;
+            b.spall = loss;
+            b.corrosion = loss;
+            let f = Front::new(l, b);
+            let wall = Wall {
+                l,
+                b,
+                front: &f,
+                w: l.w,
+                key: l.key,
+                s: Scene {
+                    map: &t.map,
+                    state: &t.now,
+                    block: l.block,
+                    detail: Detail::Near,
+                },
+            };
+            let mut m = Canvas::default();
+            broken_edge(&mut m, &wall, 0);
+            let mut reach = 0f32;
+            let mut steel = 0;
+            for (kind, mesh) in m.bake() {
+                if kind == Oxide {
+                    steel = mesh.count_vertices();
+                }
+                if kind == Stone {
+                    let Some(VertexAttributeValues::Float32x3(v)) =
+                        mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+                    else {
+                        panic!("no edge")
+                    };
+                    for p in v {
+                        reach = reach.max(p[2]);
+                    }
+                }
+            }
+            (reach, steel)
+        };
+        let fresh = tip(0.);
+        let old = tip(1.);
+        assert!(fresh.0 > old.0 && old.0 > 0.);
+        assert!(fresh.1 > 0);
+        assert_eq!(old.1, 0);
     }
 }

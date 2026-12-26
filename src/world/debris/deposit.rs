@@ -125,3 +125,94 @@ pub(super) fn slab(m: &mut Canvas, key: u64, size: f32, tint: Tone) {
         m.tri(Stone, -crown, lower[n], lower[j], tint * 0.51);
     }
 }
+
+/// The same collision fragment retains interlocked lengths of wall until
+/// enough mortar has gone for it to be rendered as mineral chips. Random
+/// lengths belong to the fracture, not the current frame.
+pub(super) fn brickwork(m: &mut Canvas, key: u64, r: f32, wear: f32, tint: Tone) {
+    let original = r / (1. - wear).max(0.5);
+    let courses = (1.24 * original / 0.108).round().clamp(2., 6.) as usize;
+    let pitch = 1.24 * r / courses as f32;
+    let mut rng = Rng(district::hash(key));
+    let mortar = ink(0xab9b84).lerp(tint, 0.43);
+    // Keep a packed core between the two broken faces.
+    m.block(
+        Brick,
+        Vec3::NEG_Y * r * 0.083,
+        vec3(1.38, 1.074, 0.82) * r,
+        tint * 0.69,
+    );
+    for j in 0..courses {
+        let y = -0.62 * r + j as f32 * pitch;
+        let high = j + 1 == courses;
+        let a = rng.range(-1.05, -0.7) * r;
+        let b = rng.range(0.7, 1.05) * r;
+        let crack = rng.range(-0.21, 0.21) * r;
+        let stagger = if j % 2 == 0 { 0.17 } else { -0.17 };
+        let split = crack + stagger * r;
+        let joint = pitch * (0.052 + 0.16 * wear);
+        let depth = if high { 0.56 } else { 0.72 };
+        for (lo, hi) in [(a, split - joint), (split + joint, b)] {
+            let z1 = rng.range(0.76, 1.08) * r * depth;
+            let z2 = -rng.range(0.74, 1.13) * r * depth;
+            let band = (hi - lo) * 0.12;
+            let foot = [
+                vec3(lo, y, z1),
+                vec3(hi, y, z1),
+                vec3(hi, y, z2),
+                vec3(lo, y, z2),
+            ];
+            let mut cap = foot;
+            for (id, p) in cap.iter_mut().enumerate() {
+                p.y += pitch * rng.range(if high { 0.53 } else { 0.87 }, 0.99);
+                p.x += if id == 0 || id == 3 { band } else { -band } * rng.f();
+                p.z *= rng.range(0.89, 1.07);
+            }
+            let clay = ink(0xb26849).lerp(tint, 0.53 + wear * 0.51) * rng.range(0.63, 1.32);
+            for i in 0..4 {
+                let n = (i + 1) % 4;
+                m.gradient(
+                    Stone,
+                    [foot[i], foot[n], cap[n], cap[i]],
+                    [clay * 0.51, clay * 0.51, clay, clay],
+                );
+            }
+            m.quad(
+                Stone,
+                cap,
+                if high && rng.f() > 0.5 { clay } else { mortar },
+            );
+            m.quad(Stone, [foot[0], foot[3], foot[2], foot[1]], clay * 0.51);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::mesh::VertexAttributeValues;
+
+    #[test]
+    fn masonry_stays_within_the_fallen_fragment() {
+        for seed in 0..24 {
+            let size = 0.17 + sample(seed) * 0.47;
+            let mut m = Canvas::default();
+            brickwork(&mut m, seed, size, 0.24, Vec3::ONE);
+            let mut count = 0;
+            for (_, mesh) in m.bake() {
+                let Some(VertexAttributeValues::Float32x3(points)) =
+                    mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+                else {
+                    panic!("missing fragment positions")
+                };
+                count += points.len();
+                for p in points {
+                    assert!(p[0].abs() <= size * 1.08);
+                    assert!(p[1].abs() <= size * 0.64);
+                    assert!(p[2].abs() <= size * 0.89);
+                }
+            }
+            assert!((120..=312).contains(&count));
+        }
+    }
+}

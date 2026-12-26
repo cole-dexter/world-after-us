@@ -14,7 +14,7 @@ pub fn help() -> String {
   --view 1..6             Start at a particular viewpoint
   --size WIDTHxHEIGHT     Window dimensions
   --low | --medium | --high | --ultra
-  --climate NAME          bellwater (default), portland, warm or highwater
+  --climate NAME          bellwater (default), portland, warm, highwater or historical
   --windowed              Override saved fullscreen
   --paused                Start with time stopped
   --hide-ui               Start in photo mode
@@ -81,7 +81,13 @@ impl Options {
                         "portland" => district::Climate::Portland,
                         "warm" => district::Climate::Warm,
                         "highwater" => district::Climate::HighWater,
-                        _ => return Err("Expected bellwater, portland, warm or highwater".into()),
+                        "historical" => district::Climate::Historical,
+                        _ => {
+                            return Err(
+                                "Expected bellwater, portland, warm, highwater or historical"
+                                    .into(),
+                            );
+                        }
                     }
                 }
                 "--ultra" => out.quality = Some(Quality::Ultra),
@@ -192,6 +198,10 @@ mod tests {
             assert!(parse(invalid).is_err(), "{invalid}");
         }
         assert_eq!(parse("--year 500 --days 1").unwrap().t, 500 * YEAR + DAY);
+        assert_eq!(
+            parse("--climate historical").unwrap().climate,
+            district::Climate::Historical
+        );
         assert_eq!(
             parse("--ultra --climate portland").unwrap().climate,
             district::Climate::Portland

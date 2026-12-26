@@ -105,6 +105,9 @@ pub(super) fn update(lot: &Lot, bays: &mut [Bay; 4], cells: &[Cell], met: Forcin
             .map(|n| b.levels.saturating_sub(n.levels) as f32)
             .sum::<f32>()
             / lot.floors as f32;
+        // Stored cellar floodwater raises moisture in the lowest deck and
+        // persistent saturation increases frost and footing damage.
+        let flooded = unit(roof.cycle.basement_mm / 38.);
         let leak = roof.damage * (0.4 + 0.6 * roof.wet);
         let driven = unit(met.rain / 135.) * unit(met.wind / 9.) * (0.38 + 0.31 * open);
         b.damp = unit(
@@ -114,7 +117,8 @@ pub(super) fn update(lot: &Lot, bays: &mut [Bay; 4], cells: &[Cell], met: Forcin
                         + leak * 0.54
                         + b.ivy * 0.18
                         + met.rain * 0.00145
-                        + 0.17 * driven),
+                        + 0.17 * driven
+                        + 0.32 * flooded),
         );
         let vine_access = 0.22 + 0.78 * sample(key ^ 714);
         b.ivy = unit(
@@ -163,7 +167,8 @@ pub(super) fn update(lot: &Lot, bays: &mut [Bay; 4], cells: &[Cell], met: Forcin
                     * (0.0013 * foot.wet
                         + 0.0026 * foot.roots
                         + 0.005 * unit(foot.pool / 25.)
-                        + 0.015 * foot.wet * met.frost),
+                        + 0.015 * foot.wet * met.frost
+                        + flooded * (0.006 + 0.018 * met.frost)),
         );
         b.crack = unit(
             b.crack
@@ -195,7 +200,10 @@ pub(super) fn update(lot: &Lot, bays: &mut [Bay; 4], cells: &[Cell], met: Forcin
                 .iter()
                 .filter(|n| n.levels as usize <= level)
                 .count();
-            let moisture = seep + 0.31 * driven * gaps as f32 + 0.16 * wet;
+            let moisture = seep
+                + 0.31 * driven * gaps as f32
+                + 0.16 * wet
+                + if level == 0 { 0.47 * flooded } else { 0. };
             deck.damp = unit(deck.damp * 0.72 + moisture * 0.28);
             seep = deck.damp * (0.12 + 0.58 * deck.slab + 0.25 * b.crack);
             let vulnerable = 0.84 + 0.32 * sample(key ^ (level + 45) as u64);

@@ -7,7 +7,8 @@ const INITIAL_AGE_SCALE: f32 = 38.;
 // Include trees present on day one and allow for rounding of monthly f32 increments.
 const MAX_AGE_YEARS: f32 = crate::MAX_YEAR as f32 + INITIAL_AGE_SCALE + 1.;
 
-/// Soil, pool and snow water equivalent in mm, age in years. All other quantities in [0,1].
+/// Water stores in mm, age in years, normalized cover and damage.
+/// The canopy cohort and water cycle carry their own units.
 /// The three cover layers can overlap vertically.
 #[derive(Clone, Copy, Default, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Cell {
@@ -17,6 +18,8 @@ pub struct Cell {
     /// Drainable water storage below the rooting layer, mm.
     #[serde(default)]
     pub groundwater: f32,
+    #[serde(default = "crate::Cycle::missing")]
+    pub cycle: crate::Cycle,
     pub pool: f32,
     /// Snow water equivalent in mm. Only legacy saves may omit this field.
     #[serde(default = "missing_field")]
@@ -81,6 +84,7 @@ impl Cell {
             && (0. ..=POOL_MM).contains(&self.pool)
             && (0. ..=crate::AQUIFER_MM).contains(&self.groundwater)
             && (0. ..=SNOW_MM).contains(&self.snow)
+            && self.cycle.valid()
             && self.cohort.valid()
             && (0. ..=MAX_AGE_YEARS).contains(&self.age)
             && [
@@ -102,6 +106,10 @@ impl Cell {
 
 /// Fast, local five-day changes. The hydrology pass has already committed.
 pub fn weathering(s: &Site, c: &mut Cell, met: Forcing) {
+    weathering_for(s, c, met, false)
+}
+
+pub(crate) fn weathering_for(s: &Site, c: &mut Cell, met: Forcing, coupled: bool) {
     // The exposure index exists even over healthy soil. A lamp or bike
     // next to a tree still weathers without a hard wearing layer to crack.
     let annual = s.salt
@@ -130,7 +138,7 @@ pub fn weathering(s: &Site, c: &mut Cell, met: Forcing) {
         + 0.003 * unit(c.pool / 12.)
         + 0.003 * (1. - s.low_point);
     c.damage = unit(c.damage + fatigue * stress / 72.);
-    if s.drain {
+    if s.drain && !coupled {
         c.clog = unit(c.clog + (0.024 + 0.065 * c.litter + 0.07 * c.roots) / 72.);
     }
 }
@@ -142,7 +150,13 @@ pub fn succession(
     met: Forcing,
     month: u64,
 ) {
-    recruit(sites, cells, previous, met, month, None, true);
+    recruit(sites, cells, previous, met, month, None, Forest::Cohorts);
+}
+
+pub(crate) enum Forest {
+    Original,
+    Cohorts,
+    Seasonal([f32; 5]),
 }
 
 pub(crate) fn recruit(
@@ -152,13 +166,28 @@ pub(crate) fn recruit(
     met: Forcing,
     month: u64,
     remains: Option<&[crate::Remains]>,
-    modern: bool,
+    forest: Forest,
 ) {
+    let modern = !matches!(forest, Forest::Original);
+    let seasonal = match forest {
+        Forest::Seasonal(cover) => Some(cover),
+        _ => None,
+    };
     previous.clear();
     previous.extend_from_slice(cells);
     for (i, (s, c)) in sites.iter().zip(cells.iter_mut()).enumerate() {
         let roof = s.surface == Surface::Roof && !c.exposed;
         let old = previous[i];
+        let shade_cover = |j: usize| {
+            let tree = previous[j].tree;
+            if tree > 0.
+                && let Some(cover) = seasonal
+            {
+                tree * (0.16 + 0.84 * cover[previous[j].species(&sites[j]) as usize])
+            } else {
+                tree
+            }
+        };
         let mut seed_rain = 0.;
         let mut roots = 0.;
         let mut shade = 0.;
@@ -167,7 +196,7 @@ pub(crate) fn recruit(
             seed_rain += adj.grass * 0.18 + adj.scrub * 0.26 + adj.tree * 0.56;
             if roof == (sites[n].surface == Surface::Roof && !adj.exposed) {
                 roots += adj.tree * 0.135;
-                shade += adj.tree * 0.085;
+                shade += shade_cover(n) * 0.085;
             }
         }
         let soil = if s.surface.soil() {
@@ -194,7 +223,7 @@ pub(crate) fn recruit(
                 + old.grass * 0.055
                 + old.tree * 0.1,
         );
-        let opening = (light * (1. - 0.79 * c.tree) * (1. - 0.76 * c.scrub)).max(0.04);
+        let opening = (light * (1. - 0.79 * shade_cover(i)) * (1. - 0.76 * c.scrub)).max(0.04);
         let sprout = c.seeds * 0.64 + 0.065 * sample(key ^ 1) + c.grass * 2.;
         let loss =
             (0.04 + 0.16 * c.scrub + 0.17 * c.tree + 0.35 * inundated + 0.055 * (1. - water))
@@ -204,7 +233,8 @@ pub(crate) fn recruit(
         let bush = (0.42 * old.scrub + 0.21 * old.grass * c.seeds) * (1. - old.scrub);
         let bush_loss = (0.014 + c.tree * 0.094 + 0.18 * inundated) * old.scrub;
         c.scrub = unit(
-            old.scrub + (spring * soil * light * (1. - 0.78 * c.tree) * bush - bush_loss) / 12.,
+            old.scrub
+                + (spring * soil * light * (1. - 0.78 * shade_cover(i)) * bush - bush_loss) / 12.,
         );
 
         if modern {
@@ -215,6 +245,7 @@ pub(crate) fn recruit(
                     sites,
                     i,
                     forest::Habitat {
+                        calibrated: seasonal.is_some(),
                         key,
                         depth,
                         soil,
@@ -255,9 +286,11 @@ pub(crate) fn recruit(
             c.tree
         };
         c.roots = unit(c.roots * 0.93 + 0.07 * (roots + anchor + c.scrub * 0.34 + c.grass * 0.08));
+        // The storm solver has already moved and decomposed leaf litter.
+        let trees = if seasonal.is_some() { 0. } else { old.tree };
         c.litter = unit(
             c.litter
-                + (old.tree * 0.07 + old.scrub * 0.046 + old.grass * 0.052
+                + (trees * 0.07 + old.scrub * 0.046 + old.grass * 0.052
                     - c.litter * (0.055 + 0.11 * c.wet * met.warmth))
                     / 12.,
         );

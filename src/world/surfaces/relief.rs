@@ -1,4 +1,4 @@
-//! Height fields and the two glTF material sets.
+//! Height fields and the glTF material sets.
 use super::*;
 
 const N: usize = 1024;
@@ -60,6 +60,46 @@ pub(super) fn object_material(
                 channel!($name, "arm"),
             ]
         };
+    }
+    if kind == Stock {
+        // Downsample each 1K source into a 512px quadrant, reusing the
+        // same material for cabinets, counter tables and pastries.
+        let sources = [
+            set!("croissant"),
+            set!("carrot_cake"),
+            set!("Shelf_01"),
+            set!("WoodenTable_01"),
+        ];
+        let mut atlas = |channel: usize| {
+            let mut out = vec![255; N * N * 4];
+            for (slot, maps) in sources.iter().enumerate() {
+                let src = jpeg(maps[channel], N, N);
+                let origin = (slot / 2 * N + slot % 2) * N / 2;
+                for y in 0..N / 2 {
+                    for x in 0..N / 2 {
+                        let i = 6 * (y * N + x);
+                        let base = 4 * (origin + y * N + x);
+                        for c in 0..3 {
+                            let p = i + c;
+                            let sum = u16::from(src[p])
+                                + u16::from(src[p + 3])
+                                + u16::from(src[p + 3 * N])
+                                + u16::from(src[p + 3 * N + 3]);
+                            out[base + c] = (sum / 4) as u8;
+                        }
+                    }
+                }
+            }
+            images.add(image(N, out, channel != 0, false))
+        };
+        mat.base_color_texture = Some(atlas(0));
+        mat.normal_map_texture = Some(atlas(1));
+        let packed = atlas(2);
+        mat.occlusion_texture = Some(packed.clone());
+        mat.metallic_roughness_texture = Some(packed);
+        mat.perceptual_roughness = 1.;
+        mat.reflectance = 0.32;
+        return;
     }
     let [base, normal, arm] = match kind {
         Rubber => set!("old_tyre"),

@@ -76,7 +76,7 @@ impl Palette {
                         surface.cull_mode = None;
                     }
                 }
-                Rubber | Deadwood => object_material(kind, &mut surface, images),
+                Rubber | Deadwood | Stock => object_material(kind, &mut surface, images),
                 Stone | Road | Bark | Brick | Moss | Render | Ashlar | Spall | Enamel | Oxide => {
                     if let Some((depth, scale)) = masonry_depth(kind) {
                         surface.depth_map = Some(images.add(depth));

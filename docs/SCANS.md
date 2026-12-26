@@ -8,6 +8,20 @@ Walk up to the ochre car beside the red hydrant. Look along the lower edge of th
 
 The same site and the same panels appear in both pictures. In this seed, the model's local metal wear index reaches 0.81 at year 80. Each panel has its own threshold for losing its paint. The wheel arches and lower door seams tend to rust first. The steel loss and burial model determines how long a shell stays visible. See [decay through year 1,000](DECAY.md) for the longer view and [the model notes](MODEL.md) for the limits of this approximation.
 
+## Inside the bakery in the development build
+
+Press **6** and follow the shopfront to the window marked **RYE** and **BUNS**. Look below the gold lettering. A cake stands on a ceramic foot and croissants rest on a tray. Compare the worn shelves behind the counter with those in the bookshop. The pavement is the viewing area. The interior is a shallow room built to give the glass depth as you walk past.
+
+The [croissant](https://polyhaven.com/a/croissant) is a scan by Dario Barresi processed by Greg Zaal. The [cake](https://polyhaven.com/a/carrot_cake) comes from Greg Zaal's photographs processed by James Ray Cock. The shelves and tea tables are CC0 models. The building, locations of the props and remaining shop fittings are procedural. [What the renderer does with each object](ARCHITECTURE.md#photographic-surfaces-and-scanned-meshes).
+
+Try **F5** before advancing. As warm days accumulate, the display darkens, shrinks and disappears, leaving the tray and stand in place until the joinery fails. Press **F9** to inspect the starting display again. The food changes are visual approximations on the five-day mesh clock.
+
+To record the counter and then the street from the same two camera positions used during development, use a fresh output folder and the repository's [capture script](../scripts/field_views.py).
+
+```sh
+python3 scripts/field_views.py target/release/world-after-us dist/interiors bakery
+```
+
 ## Compare the details
 
 Both columns below use the same camera positions, seed 1979 and the same spring afternoon. These are unedited 1280 × 720 captures from the native Linux window on Balanced. Select an image to see the original size.

@@ -58,7 +58,11 @@ def sources():
             name = f"{asset}_{channel}_1k.jpg"
             original = name.replace("leaves_02_diff_", "leaves_02_diffuse_")
             yield name, f"Textures/jpg/1k/{asset}/{original}"
-    for asset, size in (("old_tyre", "4k"), ("dry_branches_medium_01", "8k")):
+    for asset, size in (
+        ("old_tyre", "4k"), ("dry_branches_medium_01", "8k"),
+        ("croissant", "8k"), ("carrot_cake", "8k"),
+        ("Shelf_01", "4k"), ("WoodenTable_01", "4k"),
+    ):
         folder = f"objects/{asset}/"
         # The 1K exports refer to the original, resolution-independent buffer.
         yield folder + asset + ".bin", f"Models/gltf/{size}/{asset}/{asset}.bin"

@@ -128,10 +128,14 @@ impl Basin {
 }
 
 #[derive(Default, Clone, Copy)]
-struct Event {
+pub(super) struct Event {
+    pub(super) heat: f32,
+    pub(super) retention: f32,
+    pub(super) drain: f32,
     hours: f32,
+    fraction: f32,
     gated_hours: f32,
-    rain: f32,
+    pub(super) rain: f32,
     snow: Snow,
     et: f32,
 }
@@ -170,14 +174,26 @@ fn events(seed: u64, scenario: Climate, time: u64, duration: u64) -> ([Event; MA
             pulse.rain += rain;
             pulse.snow.advance(snow, heat);
             pulse.et += et;
+            pulse.heat += heat;
         },
     );
+    let mut mid = time;
+    for pulse in &mut pulses[..=n] {
+        pulse.fraction = pulse.hours * (3600. / duration as f32);
+        let duration = (pulse.hours * 3600.).round() as u64;
+        let wind = scenario.weather(seed, mid + duration / 2).wind_ms;
+        pulse.retention = 1. / (1. + pulse.hours * (0.003 + (wind - 4.).max(0.) * 0.003));
+        pulse.drain = pulse.hours / (3. + pulse.hours);
+        mid += duration;
+    }
     (pulses, n + 1)
 }
 
 #[derive(Default, Clone, Copy)]
-struct State {
+pub(super) struct State {
+    pub(super) fall: f32,
     incoming: [f32; MAX_EVENTS],
+    leaves: [f32; MAX_EVENTS],
     deposit: f32,
 }
 
@@ -185,6 +201,9 @@ pub struct Stormwater {
     order: Vec<usize>,
     capacity: Vec<f32>,
     routed: Vec<State>,
+    season: cycle::Season,
+    links: Vec<cycle::Link>,
+    inlets: Vec<usize>,
 }
 
 impl Stormwater {
@@ -210,6 +229,11 @@ impl Stormwater {
                 .map(|(i, s)| Basin::new(i, s).capacity)
                 .collect(),
             routed: vec![State::default(); sites.len()],
+            season: cycle::Season::default(),
+            links: (0..sites.len())
+                .map(|i| cycle::Link::new(i, sites))
+                .collect(),
+            inlets: (0..sites.len()).filter(|&i| sites[i].drain).collect(),
         }
     }
 
@@ -226,10 +250,29 @@ impl Stormwater {
         start: u64,
     ) -> Budget {
         let (steps, n) = events(seed, scenario, start, STEP);
-        self.solve(sites, cells, remains, &steps[..n])
+        self.season.sample(seed, scenario, start, STEP);
+        self.solve_for(sites, cells, remains, &steps[..n], true)
+    }
+
+    pub(crate) fn cover(&self) -> [f32; 5] {
+        self.season.cover
     }
 
     #[inline(always)]
+    pub(crate) fn advance_v5(
+        &mut self,
+        sites: &[Site],
+        cells: &mut [Cell],
+        remains: &mut [Remains],
+        seed: u64,
+        scenario: Climate,
+        start: u64,
+    ) -> Budget {
+        let (steps, n) = events(seed, scenario, start, STEP);
+        self.solve_for(sites, cells, remains, &steps[..n], false)
+    }
+
+    #[cfg(test)]
     fn solve(
         &mut self,
         sites: &[Site],
@@ -237,7 +280,27 @@ impl Stormwater {
         remains: &mut [Remains],
         steps: &[Event],
     ) -> Budget {
+        self.solve_for(sites, cells, remains, steps, false)
+    }
+
+    #[inline(always)]
+    fn solve_for(
+        &mut self,
+        sites: &[Site],
+        cells: &mut [Cell],
+        remains: &mut [Remains],
+        steps: &[Event],
+        coupled: bool,
+    ) -> Budget {
         let mut b = Budget::default();
+        if coupled {
+            self.season
+                .drop_leaves(sites, cells, &mut self.routed, &mut b);
+            for &i in &self.inlets {
+                let link = &mut self.links[i];
+                link.count = link.receiver.iter().filter(|&&r| !cells[r].exposed).count();
+            }
+        }
         for e in steps {
             b.rain += f64::from(e.rain) * cells.len() as f64;
             b.snowfall += f64::from(e.snow.snowfall) * cells.len() as f64;
@@ -258,10 +321,21 @@ impl Stormwater {
                 cracks + (1. - cracks) * open
             };
             let intake = 0.225 * permeability; // mm/hour
-            let shade = (0.4 + 0.6 * s.light) * (1. - 0.3 * c.tree);
-            let plants = 0.42 + c.grass * 0.44 + c.tree * 0.58 + c.scrub * 0.34;
+            let mut cover = c.tree;
+            let mut leaf = c.tree;
+            if coupled {
+                c.cycle.drip_mm = 0.;
+                if c.tree > 0. {
+                    leaf *= self.season.cover[c.species(s) as usize];
+                    cover = 0.12 * c.tree + 0.88 * leaf;
+                }
+            }
+            let overhead =
+                coupled && (cover > 0. || c.cycle.canopy_mm > 0. || c.cycle.branch_snow_mm > 0.);
+            let shade = (0.4 + 0.6 * s.light) * (1. - 0.3 * cover);
+            let plants = 0.42 + c.grass * 0.44 + leaf * 0.58 + c.scrub * 0.34;
             let coastal_grate = s.drain && center(i)[0] >= crate::HALF_X - 24.;
-            let drain = if s.drain {
+            let mut drain = if s.drain {
                 11.25 * (1. - c.clog).powi(2)
             } else {
                 0.
@@ -279,20 +353,30 @@ impl Stormwater {
             let mut exposure = 0.;
             let mut recharge = 0.;
             for (k, e) in steps.iter().enumerate() {
-                let mut water = c.pool + e.rain + state.incoming[k];
+                let mut et = e.et * shade;
+                let mut fresh = 0.;
+                let mut water = c.pool + if overhead { 0. } else { e.rain } + state.incoming[k];
                 if c.snow > 0. || e.snow.snowfall > 0. {
-                    let melt = e.snow.melt(&mut c.snow, s.light * (1. - 0.35 * c.tree));
+                    let light = s.light * (1. - 0.35 * cover);
+                    let melt = e.snow.melt(&mut c.snow, light);
+                    if overhead && e.snow.snowfall > 0. {
+                        e.snow.melt(&mut fresh, light);
+                    }
                     water += melt;
                     b.melt += f64::from(melt);
-                    if c.snow > SNOW_MM {
-                        b.exported += f64::from(c.snow - SNOW_MM);
-                        c.snow = SNOW_MM;
-                    }
+                }
+                if overhead {
+                    water += c
+                        .cycle
+                        .intercept(cover, e, fresh, &mut c.snow, &mut et, &mut b);
+                }
+                if c.snow > SNOW_MM {
+                    b.exported += f64::from(c.snow - SNOW_MM);
+                    c.snow = SNOW_MM;
                 }
                 let soak = (intake * e.hours).min(water).min(SOIL_MM - c.soil);
                 c.soil += soak;
                 water -= soak;
-                let et = e.et * shade;
                 let film = water.min(et * 0.55);
                 let uptake = c.soil.min((et - film) * plants);
                 water -= film;
@@ -305,13 +389,33 @@ impl Stormwater {
                 } else {
                     e.hours
                 };
+                if coupled {
+                    // Apportion the seasonal loss across the events so
+                    // early runoff cannot transport the entire step's litter.
+                    c.cycle.leaves_kg += state.leaves[k] + state.fall * e.fraction;
+                    if s.drain {
+                        cycle::trap(c, water, e.hours, &mut b);
+                        drain = 11.25 * (1. - c.clog).powi(2);
+                    }
+                }
                 let outfall = (drain * open_hours).min(water);
                 water -= outfall;
+                if coupled && s.drain {
+                    self.links[i].divert(c, e.hours, &mut water);
+                }
                 recharge += leach;
                 b.exported += f64::from(outfall);
                 if water > trap && s.outlet != i && !c.exposed {
                     let sent = water - trap;
                     self.routed[s.outlet].incoming[k] += sent;
+                    if coupled && c.cycle.leaves_kg > 0. {
+                        let ground = if s.surface.soil() { 0.32 } else { 0.88 };
+                        let mobile = ground * (1. - 0.71 * c.roots) * unit(sent / 12.);
+                        let washed = c.cycle.leaves_kg * mobile;
+                        c.cycle.leaves_kg -= washed;
+                        self.routed[s.outlet].leaves[k] += washed;
+                        b.washed_kg += f64::from(washed);
+                    }
                     water = trap;
                     // Equivalent thickness entrained by overland flow. Rain
                     // intensity above 1 mm/h increases detachment. Rooted
@@ -323,9 +427,27 @@ impl Stormwater {
                 exposure += e.hours * unit(c.soil / SOIL_MM + c.pool / 23.);
             }
             // Slow reservoir feedback is evaluated once after the events.
-            // On a standing roof percolation leaves via the rainwater system.
+            // A damaged roof leaks part of its percolation into the cellar.
+            if coupled {
+                if roof || c.cycle.basement_mm > 0. {
+                    c.cycle.seep(
+                        if roof { recharge } else { 0. },
+                        c.damage,
+                        duration / 120.,
+                        &mut b,
+                    );
+                }
+                if c.cycle.leaves_kg > 0. || c.cycle.grate_kg > 0. {
+                    self.season.decay(c, &mut b);
+                    if s.drain {
+                        cycle::obstruction(c);
+                    }
+                }
+            }
             if roof {
-                b.exported += f64::from(recharge);
+                if !coupled {
+                    b.exported += f64::from(recharge);
+                }
             } else {
                 let saturation = c.groundwater / AQUIFER_MM;
                 let fraction = duration / 120.;
@@ -346,6 +468,11 @@ impl Stormwater {
             let retained = r.cover_mm - erosion + state.deposit;
             r.cover_mm = retained.min(650.);
             b.sediment_exported += f64::from(retained - r.cover_mm);
+        }
+        if coupled {
+            for &i in &self.inlets {
+                self.links[i].deliver(cells, &mut b);
+            }
         }
         b
     }
@@ -382,11 +509,18 @@ impl WaterView {
         if duration != 0 && state.version >= 5 {
             self.access.refresh(map, &state.buildings, false);
             let (steps, n) = events(map.seed, state.climate, seconds - duration, duration);
-            self.solver.solve(
+            let coupled = state.version >= crate::SNAPSHOT_VERSION;
+            if coupled {
+                self.solver
+                    .season
+                    .sample(map.seed, state.climate, seconds - duration, duration);
+            }
+            self.solver.solve_for(
                 &self.access.sites,
                 &mut self.cells,
                 &mut self.remains,
                 &steps[..n],
+                coupled,
             );
         }
         &self.cells
@@ -644,3 +778,7 @@ mod tests {
         assert!(state == start);
     }
 }
+
+#[cfg(test)]
+#[path = "coupling_tests.rs"]
+mod coupling_tests;

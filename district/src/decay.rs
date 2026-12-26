@@ -36,15 +36,20 @@ pub struct Ruin {
 // exposure years. Integrating in depth space avoids an extra stored clock.
 // 75 micrometres in the first *unprotected reference* year is a coastal
 // scenario parameter. This is not an ISO site classification.
-fn penetrate(depth: f32, years: f32) -> f32 {
-    const FIRST_MM: f32 = 0.075;
+const LEGACY_MM: f32 = 0.075;
+// Annualized uncoated carbon steel rates at 4 and 8 months, marine
+// exposure in Bonassola (Paterlini et al., 2024, table 13). A reference
+// only. The instantaneous measurements cannot fit a century-long curve.
+const MARINE_MM: f32 = (79.3 + 75.8) / 2_000.;
+
+fn penetrate(depth: f32, years: f32, first_mm: f32) -> f32 {
     const TRANSITION: f32 = 20.;
-    let knee = FIRST_MM * TRANSITION.sqrt();
+    let knee = first_mm * TRANSITION.sqrt();
     let slope = knee / (2. * TRANSITION);
     if depth >= knee {
         return depth + years * slope;
     }
-    let squared = depth * depth + FIRST_MM * FIRST_MM * years;
+    let squared = depth * depth + first_mm * first_mm * years;
     if squared < knee * knee {
         squared.sqrt()
     } else {
@@ -83,14 +88,14 @@ impl Remains {
         self.glass = unit(self.glass + (1. - self.glass) * risk / MONTHS_PER_YEAR);
     }
 
-    fn advance(&mut self, site: &Site, c: &Cell, climate: Forcing) {
+    fn advance(&mut self, site: &Site, c: &Cell, climate: Forcing, first_mm: f32) {
         let pond = unit(c.pool / 18.);
         let rain = unit(climate.rain / 120.);
         let moisture = 0.36 + 0.91 * c.wet + 0.31 * rain + 0.17 * pond + 0.1 * c.litter;
         // The existing five-day finish wear opens defects in the coating.
         let open = 0.08 + 0.92 * unit(c.metal / 0.13);
         let dose = site.salt * moisture * open / MONTHS_PER_YEAR;
-        self.loss_mm = penetrate(self.loss_mm, dose);
+        self.loss_mm = penetrate(self.loss_mm, dose, first_mm);
         if site.surface == Surface::Roof && !c.exposed {
             return;
         }
@@ -148,8 +153,17 @@ impl Ruin {
 
 pub(crate) fn advance(map: &District, now: &mut Snapshot, climate: Forcing, sites: &[Site]) {
     for ((ground, c), site) in now.remains.iter_mut().zip(&now.cells).zip(sites) {
-        ground.advance(site, c, climate);
-        if now.version >= crate::SNAPSHOT_VERSION {
+        ground.advance(
+            site,
+            c,
+            climate,
+            if now.version >= 6 {
+                MARINE_MM
+            } else {
+                LEGACY_MM
+            },
+        );
+        if now.version >= crate::STORM_VERSION {
             ground.fittings(site, c, climate);
         }
     }
@@ -195,16 +209,24 @@ mod tests {
     }
 
     #[test]
+    fn marine_reference_matches_field_scale_across_monthly_steps() {
+        let after_year = (0..12).fold(0., |d, _| penetrate(d, 1. / 12., MARINE_MM));
+        assert!((after_year - 0.07755).abs() < 1e-6);
+        let after_century = (0..1200).fold(0., |d, _| penetrate(d, 1. / 12., MARINE_MM));
+        assert!((penetrate(0., 100., MARINE_MM) - after_century).abs() < 1e-4);
+    }
+
+    #[test]
     fn penetration_preserves_depth_when_partitioning_across_the_knee() {
         let mut depth = 0.;
         for _ in 0..1200 {
-            depth = penetrate(depth, 1. / 12.);
+            depth = penetrate(depth, 1. / 12., LEGACY_MM);
         }
-        let century = penetrate(0., 100.);
+        let century = penetrate(0., 100., LEGACY_MM);
         assert!((century - depth).abs() < 0.0001);
-        assert!((penetrate(0., 1.) - 0.075).abs() < 1e-6);
-        assert!((penetrate(0., 4.) - 0.150).abs() < 1e-6);
-        assert!(penetrate(century, 1.) - century < 0.01);
+        assert!((penetrate(0., 1., LEGACY_MM) - 0.075).abs() < 1e-6);
+        assert!((penetrate(0., 4., LEGACY_MM) - 0.150).abs() < 1e-6);
+        assert!(penetrate(century, 1., LEGACY_MM) - century < 0.01);
     }
 
     #[test]
@@ -227,7 +249,7 @@ mod tests {
                 ..Default::default()
             };
             for _ in 0..600 {
-                r.advance(&Site { salt, ..site }, &c, climate);
+                r.advance(&Site { salt, ..site }, &c, climate, MARINE_MM);
                 ruin.advance(&c, r, climate, 1.);
             }
             (r, ruin)

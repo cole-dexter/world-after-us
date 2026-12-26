@@ -55,7 +55,15 @@ fn blade(m: &mut Canvas, p: Vec3, kind: Species, wet: f32, rng: &mut Rng, near: 
 
 // Align deposits to the actual street section. The same half-step used
 // by the paving mesh follows root uplift and the cover of old roadbed.
-fn place(m: &mut Canvas, s: Scene, origin: Vec2, p: Vec2, kind: Species, key: u64) {
+fn place(
+    m: &mut Canvas,
+    s: Scene,
+    cells: &[district::Cell],
+    origin: Vec2,
+    p: Vec2,
+    kind: Species,
+    key: u64,
+) {
     let extent = (p - origin).abs().max_element();
     if p.x.abs() >= HALF_X - 0.14 || p.y.abs() >= HALF_Z - 0.14 || (23.61..24.17).contains(&extent)
     {
@@ -63,7 +71,7 @@ fn place(m: &mut Canvas, s: Scene, origin: Vec2, p: Vec2, kind: Species, key: u6
     }
     let i = index(p.x, p.y);
     let site = s.map.sites[i];
-    let cell = s.state.cells[i];
+    let cell = cells[i];
     let mut rng = Rng(key);
     if (!cell.exposed && site.lot.is_some()) || cell.snow >= rng.range(0.1, 22.) {
         return;
@@ -85,12 +93,94 @@ fn place(m: &mut Canvas, s: Scene, origin: Vec2, p: Vec2, kind: Species, key: u6
     } else {
         0.009
     };
-    let y = base + offset + rng.range(0., 0.009);
+    let floating = if s.state.version >= 6 && !grate && cell.pool > 0.75 {
+        0.011 + cell.pool * 0.001
+    } else {
+        0.
+    };
+    let y = base + f32::max(offset, floating) + rng.range(0., 0.009);
     blade(m, vec3(p.x, y, p.y), kind, cell.wet, &mut rng, s.near());
 }
 
-pub(super) fn build(m: &mut Canvas, s: Scene) {
+/// Draw material where runoff actually left it. Dry mass survives after
+/// the source tree has gone. A smooth saturating count keeps individual
+/// blades stable as water moves. Species of transported fragments is unknown.
+pub(in crate::world) fn stored(m: &mut Canvas, s: Scene, cells: &[district::Cell]) {
     if s.far() {
+        return;
+    }
+    let origin = Vec2::from_array(block_center(s.block));
+    let chunk = &s.map.chunks[s.block];
+    let weight = |kg: f32| kg / (0.39 + kg);
+    let loose: f32 = chunk
+        .iter()
+        .map(|&i| weight(cells[i].cycle.leaves_kg))
+        .sum();
+    let trapped: f32 = chunk.iter().map(|&i| weight(cells[i].cycle.grate_kg)).sum();
+    if loose + trapped == 0. {
+        return;
+    }
+    let rate = if s.near() {
+        (NEAR as f32 / loose.max(1.)).min(128.)
+    } else {
+        (MIDDLE as f32 / loose.max(1.)).min(22.)
+    };
+    let bars = if s.near() {
+        GRATES as f32 / trapped.max(1.)
+    } else {
+        0.
+    };
+    for &i in chunk {
+        let c = &cells[i];
+        let site = s.map.sites[i];
+        let pos = Vec2::from_array(center(i));
+        let axis = (pos - origin).abs();
+        for grate in [false, true] {
+            let count = if grate {
+                bars * weight(c.cycle.grate_kg)
+            } else {
+                rate * weight(c.cycle.leaves_kg)
+            };
+            if count < 1. || (grate && !paving::visible(m, s, vec3(pos.x, 0., pos.y), 0.29)) {
+                continue;
+            }
+            for j in 0..count as u64 {
+                let key = hash(site.key ^ (j + if grate { 3730 } else { 13931 }));
+                let mut rng = Rng(key);
+                let delta = if grate {
+                    let side = if sample(site.key ^ 824) < 0.5 {
+                        -1.
+                    } else {
+                        1.
+                    };
+                    let v = vec2(rng.range(-0.72, 0.72), side * rng.range(-0.22, 0.43));
+                    if axis.x >= axis.y { v.yx() } else { v }
+                } else {
+                    let mut patch = Rng(hash(site.key ^ (j % 6 + 119)));
+                    vec2(
+                        patch.range(-1.23, 1.23) + rng.range(-0.59, 0.59),
+                        patch.range(-1.15, 1.15) + rng.range(-0.64, 0.64),
+                    )
+                };
+                let species = if !grate && c.tree > 0. && c.species(&site) != Species::Pine {
+                    c.species(&site)
+                } else {
+                    [
+                        Species::Oak,
+                        Species::Birch,
+                        Species::Willow,
+                        Species::Maple,
+                    ][(key % 4) as usize]
+                };
+                place(m, s, cells, origin, pos + delta, species, hash(key));
+            }
+        }
+    }
+}
+
+pub(super) fn build(m: &mut Canvas, s: Scene) {
+    // The new model supplies a storm-resolved overlay instead.
+    if s.far() || s.state.version >= 6 {
         return;
     }
     let seasons = crate::exposure::mesh_canopy(s.state);
@@ -150,7 +240,7 @@ fn scatter(m: &mut Canvas, s: Scene, supply: [f32; 5]) {
                 p[axis] = origin[axis] + local[axis].signum() * (24.18 + 0.69 * rng.f().powi(2));
             }
             if (p - origin).abs().max_element() < 30. {
-                place(m, s, origin, p, kind, hash(key));
+                place(m, s, &s.state.cells, origin, p, kind, hash(key));
             }
         }
     }
@@ -184,7 +274,7 @@ fn scatter(m: &mut Canvas, s: Scene, supply: [f32; 5]) {
             if (p - origin).x.abs() >= (p - origin).y.abs() {
                 delta = delta.yx();
             }
-            place(m, s, origin, p + delta, kind, hash(key));
+            place(m, s, &s.state.cells, origin, p + delta, kind, hash(key));
         }
     }
 }
@@ -226,6 +316,45 @@ mod tests {
     }
 
     #[test]
+    fn transported_leaves_follow_grate_storage_without_a_live_tree() {
+        let map = District::new(DEFAULT_SEED);
+        let state = Snapshot::fresh(&map);
+        let mut water = state.cells.clone();
+        for c in &mut water {
+            c.tree = 0.;
+            c.cycle = Default::default();
+        }
+        let i = index(116., 2.);
+        assert!(map.sites[i].drain);
+        let block = district::block_at(116., 2.);
+        let count = |cells: &[district::Cell]| {
+            let mut m = Canvas::default();
+            stored(
+                &mut m,
+                Scene {
+                    state: &state,
+                    map: &map,
+                    block,
+                    detail: Detail::Near,
+                },
+                cells,
+            );
+            m.bake()
+                .into_iter()
+                .map(|(_, mesh)| mesh.count_vertices())
+                .sum::<usize>()
+        };
+        assert_eq!(count(&water), 0);
+        water[i].cycle.grate_kg = 1.5;
+        let heavy = count(&water);
+        assert!(heavy > 0 && heavy <= 17 * GRATES);
+        water[i].cycle.grate_kg = 0.04;
+        assert!(count(&water) < heavy);
+        water[i].cycle.grate_kg = 0.;
+        assert_eq!(count(&water), 0);
+    }
+
+    #[test]
     fn reloading_late_in_a_tick_preserves_the_drift() {
         let map = District::new(DEFAULT_SEED);
         let mut state = Snapshot::fresh(&map);
@@ -236,6 +365,7 @@ mod tests {
         state.cells[i].tree = 0.7;
         state.cells[i].cohort.species = Species::Maple;
         state.cells[i].cohort.generation = 1;
+        state.version = 5;
         let count = |state: &Snapshot| {
             let mut m = Canvas::default();
             build(
@@ -253,7 +383,7 @@ mod tests {
                 .sum::<usize>()
         };
         assert_eq!(count(&state), 0);
-        state.seconds = 150 * district::DAY;
+        state.seconds = 130 * district::DAY;
         let n = count(&state);
         assert!(n > 0);
         state.seconds += district::STEP - 1;

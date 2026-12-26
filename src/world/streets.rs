@@ -3,7 +3,7 @@ pub(super) mod fixtures;
 mod paving;
 pub(crate) use paving::lift;
 mod transport;
-mod windfall;
+pub(super) mod windfall;
 use super::{
     Scene,
     letters::lettering,

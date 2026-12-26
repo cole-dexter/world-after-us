@@ -4,7 +4,7 @@ On Tideway, compare **K** → **100**, **300**, then **1000**. Keep the camera f
 
 ## One street through time
 
-[See the current forest and storm captures](FIELD.md). The comparisons here record earlier model revisions. The run table below uses the current model.
+[See the current forest and storm captures](FIELD.md). The comparisons here record earlier model revisions. The run table below records the model before the version 6 changes to drainage and corrosion.
 
 | Year 100 | Year 300 |
 | --- | --- |
@@ -35,9 +35,9 @@ The [monthly model](../district/src/decay.rs) uses the same five-day weather and
 
 ### The reference steel curve
 
-At a reference exposure of `t` years the accumulated loss is `0.075 × sqrt(t)` mm for the first 20 equivalent years. Beyond 20 years the model uses the tangent, about 0.00839 mm per additional equivalent year. The update integrates in depth space, including partial months crossing the transition. A sheltered site can take many calendar years to accumulate one reference year.
+At a reference exposure of `t` years the accumulated loss is `0.07755 × sqrt(t)` mm in version 6 and `0.075 × sqrt(t)` mm in earlier snapshots for the first 20 equivalent years. Beyond 20 years the model uses the tangent, about 0.00867 mm per additional equivalent year in version 6. The update integrates in depth space, including partial months crossing the transition. A sheltered site can take many calendar years to accumulate one reference year.
 
-A [review of atmospheric corrosion models](https://doi.org/10.3390/ma10040422) describes power-law and power-linear fits, including differing choices for when rates stabilize. The square-root exponent, 75 micrometre reference first year and exposure weights are scenario choices. Chloride deposition, atmospheric pollutants, paint systems, detailed pitting and burial chemistry are unknown. Extrapolating the curve to a millennium is highly uncertain.
+A [review of atmospheric corrosion models](https://doi.org/10.3390/ma10040422) describes power-law and power-linear fits, including differing choices for when rates stabilize. The [version 6 reference scale](CALIBRATION.md) uses two field measurements. The square-root exponent, transition and exposure weights remain scenario choices. Chloride deposition, atmospheric pollutants, paint systems, detailed pitting and burial chemistry are unknown. Extrapolating the curve to a millennium is highly uncertain.
 
 ### Evidence and limits
 

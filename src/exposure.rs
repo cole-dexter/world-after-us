@@ -49,7 +49,9 @@ impl Exposure {
             air,
             pavement: road_film(scenario, seed, seconds),
             canopy: district::phenology(seed, scenario, seconds),
-            cloud_x: (seconds % 300_000) as f32 * 0.00046,
+            // Project the lower layer 505 m above the street. A west
+            // wind carries the cloud shadow east (about 4.25 m/s).
+            cloud_x: -((seconds % 11_232) as f32) * (138. / 11_232.),
             generation,
             when: seconds,
             following: false,
@@ -85,7 +87,7 @@ impl Exposure {
             prev.flush = mix(prev.flush, next.flush);
         }
         if motion && self.when != sample.when {
-            self.cloud_x += dt * a.wind_ms * 0.019;
+            self.cloud_x = -(-self.cloud_x + dt * a.wind_ms * (1.46 / 505.)).rem_euclid(138.);
         }
         self.when = sample.when;
         self.following = true;

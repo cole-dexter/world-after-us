@@ -1,4 +1,4 @@
-//! Only the two bundled glTFs are read. Keep the artists' UV seams and
+//! Only the bundled glTFs are read. Keep the artists' UV seams and
 //! split normals. Each asset is decoded once across all block workers.
 use super::*;
 use bevy::mesh::VertexAttributeValues;
@@ -27,6 +27,31 @@ macro_rules! object {
 }
 static TYRE: LazyLock<Vec<Part>> = LazyLock::new(|| object!("old_tyre"));
 static BRANCHES: LazyLock<Vec<Part>> = LazyLock::new(|| object!("dry_branches_medium_01"));
+
+/// Each commercial prop occupies one quadrant of a shared texture atlas.
+#[derive(Clone, Copy)]
+#[repr(usize)]
+pub enum Fitting {
+    Croissant,
+    Cake,
+    Cabinet,
+    Table,
+}
+static STOCK: LazyLock<[Part; 4]> = LazyLock::new(|| {
+    let mut props = [
+        object!("croissant").pop().unwrap(),
+        object!("carrot_cake").pop().unwrap(),
+        object!("Shelf_01").pop().unwrap(),
+        object!("WoodenTable_01").pop().unwrap(),
+    ];
+    for (slot, part) in props.iter_mut().enumerate() {
+        let offset = vec2((slot % 2) as f32, (slot / 2) as f32);
+        for uv in &mut part.uv {
+            *uv = ((Vec2::from_array(*uv) + offset) * 0.5).to_array();
+        }
+    }
+    props
+});
 
 struct Part {
     positions: Vec<[f32; 3]>,
@@ -143,6 +168,21 @@ impl Canvas {
             .extend(part.indices.iter().map(|&i| base + u32::from(i)));
     }
 
+    /// Place the lowest vertex on a local horizontal surface. Only the
+    /// display bays nearest the observer request these meshes.
+    pub fn fitting(&mut self, kind: Fitting, at: Vec3, yaw: f32, scale: Vec3, value: f32) {
+        let part = &STOCK[kind as usize];
+        self.local(at, Quat::from_rotation_y(yaw), |m| {
+            m.object(
+                Stock,
+                part,
+                Vec3::NEG_Y * part.floor * scale.y,
+                scale,
+                value,
+            );
+        });
+    }
+
     /// The donor tyre has a 600 mm outside diameter and a 165 mm section.
     /// Its axle follows local Z. The rim and brake assembly are built to fit.
     pub fn tyre(&mut self, center: Vec3, radius: f32, width: f32, shade: f32, settle: f32) {
@@ -229,6 +269,29 @@ mod tests {
             assert!(part.floor < 0.);
         }
     }
+    #[test]
+    fn shop_fittings_share_a_batch_and_land_on_their_supports() {
+        use Fitting::*;
+        let mut m = Canvas::default();
+        for (slot, kind) in [Croissant, Cake, Cabinet, Table].into_iter().enumerate() {
+            let start = m.batches[Stock as usize].positions.len();
+            m.fitting(kind, Vec3::Y * 0.56, 0.64, vec3(1., 1.25, 0.93), 1.);
+            let b = &m.batches[Stock as usize];
+            let floor = b.positions[start..]
+                .iter()
+                .map(|p| p[1])
+                .fold(f32::INFINITY, f32::min);
+            assert!((floor - 0.56).abs() < 1e-5);
+            assert!(
+                b.uv[start..].iter().all(
+                    |uv| ((uv[0] * 2.) as usize, (uv[1] * 2.) as usize) == (slot % 2, slot / 2)
+                )
+            );
+            assert!(b.tangents[start..].iter().flatten().all(|v| v.is_finite()));
+        }
+        assert_eq!(m.bake().len(), 1);
+    }
+
     #[test]
     fn branch_placement_depends_on_litter_and_is_bounded() {
         let count = |amount| {

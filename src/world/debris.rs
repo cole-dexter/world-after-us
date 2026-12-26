@@ -158,8 +158,12 @@ fn geometry(m: &mut Canvas, s: Scene, p: Vec3, r: &Fragment, size: f32, i: usize
     }
     let rot = Quat::from_rotation_y(r.tilt * PI) * Quat::from_rotation_z(r.tilt * 0.68);
     m.local(p, rot, |m| {
-        if s.near() && !i.is_multiple_of(4) && size > 0.17 {
-            deposit::slab(m, key, size, col);
+        if s.near() && size > 0.17 {
+            if i.is_multiple_of(4) {
+                deposit::brickwork(m, key, size, wear, col);
+            } else {
+                deposit::slab(m, key, size, col);
+            }
         } else {
             m.block(
                 if i.is_multiple_of(4) { Brick } else { Stone },

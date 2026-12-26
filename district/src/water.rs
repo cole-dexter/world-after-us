@@ -1,3 +1,5 @@
+mod cycle;
+pub use cycle::{Cycle, leaf_storage};
 mod storm;
 pub use storm::*;
 
@@ -22,13 +24,34 @@ pub struct Budget {
     pub exported: f64,
     /// Dry fines exported past the storage ceiling, equivalent mm.
     pub sediment_exported: f64,
+    /// Internal transfers and components of evaporation, summed site mm.
+    pub intercepted: f64,
+    pub canopy_evaporation: f64,
+    pub drip: f64,
+    pub basement_inflow: f64,
+    /// Part of basement inflow caused by surcharged inlets.
+    pub backflow: f64,
+    /// Dry weight in kg district-wide. Shed is the source, humified and
+    /// exported are sinks. Washed, caught and flushed are diagnostic flows.
+    pub shed_kg: f64,
+    pub humified_kg: f64,
+    pub exported_kg: f64,
+    pub washed_kg: f64,
+    pub caught_kg: f64,
+    pub flushed_kg: f64,
 }
 
 pub fn storage(cells: &[Cell]) -> f64 {
     cells
         .iter()
         .map(|c| {
-            f64::from(c.soil) + f64::from(c.pool) + f64::from(c.snow) + f64::from(c.groundwater)
+            f64::from(c.soil)
+                + f64::from(c.pool)
+                + f64::from(c.snow)
+                + f64::from(c.groundwater)
+                + f64::from(c.cycle.canopy_mm)
+                + f64::from(c.cycle.branch_snow_mm)
+                + f64::from(c.cycle.basement_mm)
         })
         .sum()
 }

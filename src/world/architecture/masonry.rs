@@ -101,6 +101,51 @@ pub(super) fn corbels(m: &mut Canvas, wall: &Wall, x: f32, y: f32, span: f32, ke
     }
 }
 
+/// Remaining headers follow the four unequal heights of the support.
+/// Individual faces shrink and vanish with the failed bay's mineral loss.
+pub(super) fn crest(m: &mut Canvas, head: [Vec3; 4], key: u64, tint: Tone, wear: f32) {
+    let interpolate = |x: f32, d: f32| {
+        // Match the two underlying triangles at the diagonal.
+        if x >= d {
+            head[0] * (1. - x) + head[1] * (x - d) + head[2] * d
+        } else {
+            head[0] * (1. - d) + head[3] * (d - x) + head[2] * x
+        }
+    };
+    let n = ((head[1].x - head[0].x) / 0.213).round().clamp(2., 8.) as u64;
+    for j in 0..n {
+        let mut rng = Rng(hash(key ^ (518 + j)));
+        if wear > rng.range(0.02, 0.53) {
+            continue;
+        }
+        let a = (j as f32 + 0.029) / n as f32;
+        let b = (j as f32 + 0.966) / n as f32;
+        let z = rng.range(0.51, 0.98);
+        let base = [
+            interpolate(a, 0.04),
+            interpolate(b, 0.04),
+            interpolate(b, z),
+            interpolate(a, z),
+        ];
+        let mut upper = base;
+        let high = rng.range(0.059, 0.136) * (1. - wear);
+        for p in &mut upper {
+            p.y += high * rng.range(0.54, 1.);
+            p.x += rng.range(-0.008, 0.008);
+        }
+        let clay = ink(0xb26841).lerp(tint, 0.36 + wear) * rng.range(0.65, 1.);
+        for i in 0..4 {
+            let next = (i + 1) % 4;
+            m.gradient(
+                Stone,
+                [base[i], base[next], upper[next], upper[i]],
+                [clay * 0.47, clay * 0.54, clay, clay],
+            );
+        }
+        m.quad(Stone, upper, clay.lerp(tint, 0.57));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

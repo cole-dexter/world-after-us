@@ -1,4 +1,4 @@
-# Two experiments beside the Atlantic
+# Weather experiments beside the Atlantic
 
 Open the new district panel with **N**. Cycle the climate with **C**, type **1979** and press **Enter**. This starts over, so save your current world first. Each point keeps its climate. **Home** returns to the start of the same experiment and **F9** restores the saved one.
 
@@ -8,6 +8,7 @@ Open the new district panel with **N**. Cycle the climate with **C**, type **197
 | Portland normals | `--climate portland` | Daily weather drawn from monthly temperature, wet-day frequency and precipitation constraints |
 | Portland +3°C | `--climate warm` | Same Portland storms, wind, cloud cover and sunlight with a constant 3°C air temperature perturbation |
 | High water +0.8 m | `--climate highwater` | Portland weather, higher tidal datum, reduced gravity drainage at the eastern gates when submerged |
+| Portland 1991–2020 | `--climate historical` | [Recorded weather](CALIBRATION.md) from Portland Jetport, mapped to the 360-day calendar. The thirty-year record repeats while the district continues to age. |
 
 These choices are controlled experiments. They keep the urban plan and random seed fixed. They describe alternative conditions throughout the run. They do not predict how the climate will change over the coming millennium.
 

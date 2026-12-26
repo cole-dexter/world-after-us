@@ -10,6 +10,7 @@ pub enum Climate {
     Portland,
     Warm,
     HighWater,
+    Historical,
 }
 
 /// Mean °F, precipitation in inches, days with >= .01 inch, >= 1 inch,
@@ -36,10 +37,14 @@ impl Climate {
             Self::Portland => "Portland normals",
             Self::Warm => "Portland +3°C",
             Self::HighWater => "High water +0.8 m",
+            Self::Historical => "Portland 1991–2020",
         }
     }
 
     pub(super) fn day(self, seed: u64, day: u64) -> Day {
+        if self == Self::Historical {
+            return super::archive::portland(seed, day);
+        }
         let mut d = daily(seed, day);
         if self == Self::Bellwater {
             return d;

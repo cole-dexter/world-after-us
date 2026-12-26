@@ -95,13 +95,30 @@ fn particles() -> Mesh {
     .with_inserted_indices(Indices::U32(indices))
 }
 
+// Project the same crown storage that wets the ground. The mobile part
+// above the capillary reserve can keep dripping when open air is dry.
+fn crown(tree: f32, leaves: f32, storage: f32) -> [u8; 3] {
+    let cover = tree * (0.12 + 0.88 * leaves);
+    let mobile = (storage - 0.54 * cover).max(0.);
+    [
+        (tree * 112.) as u8,
+        (cover * 255.) as u8,
+        (mobile * 440.) as u8,
+    ]
+}
+
 fn heights(session: &Session) -> Vec<u8> {
+    let leaves = district::phenology(
+        session.map.seed,
+        session.snapshot.climate,
+        session.water_time(),
+    );
     session
         .map
         .sites
         .iter()
         .enumerate()
-        .map(|(i, site)| {
+        .flat_map(|(i, site)| {
             let [x, z] = center(i);
             let height = site
                 .lot
@@ -110,7 +127,17 @@ fn heights(session: &Session) -> Vec<u8> {
                     CURB_M + session.snapshot.buildings[id][k].levels as f32 * FLOOR_M
                 })
                 .unwrap_or_else(|| site.surface.height());
-            (height * 8.).round() as u8
+            let c = session.water()[i];
+            let [h, cover, drip] = if session.snapshot.version >= 6 && c.tree > 0.1 {
+                crown(
+                    c.tree,
+                    leaves[c.species(site) as usize].leaves,
+                    c.cycle.canopy_mm,
+                )
+            } else {
+                [0; 3]
+            };
+            [(height * 8.).round() as u8, h, cover, drip]
         })
         .collect()
 }
@@ -130,7 +157,7 @@ fn start(
         },
         TextureDimension::D2,
         heights(&session),
-        TextureFormat::R8Unorm,
+        TextureFormat::Rgba8Unorm,
         RenderAssetUsages::default(),
     ));
     commands.spawn((
@@ -147,7 +174,8 @@ fn start(
 
 #[derive(Default)]
 struct AirState {
-    roof: Option<(u64, usize)>,
+    roof: Option<(u64, usize, u64)>,
+    dripping: bool,
     phase: f32,
 }
 fn update(
@@ -164,7 +192,27 @@ fn update(
 ) {
     let w = presentation.air;
     let (handle, mut visible) = particles.into_inner();
-    if w.rain_mm_h < 0.004 {
+    let key = (
+        session.generation,
+        session.snapshot.failures.len(),
+        session.water_time(),
+    );
+    if state.roof == Some(key) && w.rain_mm_h < 0.004 && !state.dripping {
+        visible.set_if_neq(Visibility::Hidden);
+        return;
+    }
+    let Some(mut drops) = materials.get_mut(&handle.0) else {
+        return;
+    };
+    if state.roof != Some(key) {
+        if let Some(mut roof) = images.get_mut(&drops.roof) {
+            let map = heights(&session);
+            state.dripping = map.as_chunks::<4>().0.iter().any(|v| v[3] > 0);
+            roof.data = Some(map);
+        }
+        state.roof = Some(key);
+    }
+    if w.rain_mm_h < 0.004 && !state.dripping {
         if *visible != Visibility::Hidden {
             *visible = Visibility::Hidden;
         }
@@ -172,16 +220,6 @@ fn update(
     }
     if *visible != Visibility::Visible {
         *visible = Visibility::Visible;
-    }
-    let Some(mut drops) = materials.get_mut(&handle.0) else {
-        return;
-    };
-    let key = (session.generation, session.snapshot.failures.len());
-    if state.roof != Some(key) {
-        if let Some(mut roof) = images.get_mut(&drops.roof) {
-            roof.data = Some(heights(&session));
-        }
-        state.roof = Some(key);
     }
     if let Some(t) = track.time() {
         state.phase = t;
@@ -201,4 +239,16 @@ fn update(
         map: Vec4::new(HALF_X, HALF_Z, CELL_M, 255. / 8.),
         light: light.extend(0.29 + 0.38 * snow),
     };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn droplets_start_only_above_the_capillary_reserve() {
+        assert_eq!(crown(1., 1., 0.54), [112, 255, 0]);
+        assert_eq!(crown(1., 1., 1.85)[2], 255);
+        assert!(crown(1., 0., 0.2)[2] > 0);
+        assert!(crown(1., 0., 0.)[1] < crown(1., 1., 0.)[1]);
+    }
 }

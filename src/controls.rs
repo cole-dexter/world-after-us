@@ -646,7 +646,8 @@ pub fn input(
                     Bellwater => Portland,
                     Portland => Warm,
                     Warm => HighWater,
-                    HighWater => Bellwater,
+                    HighWater => Historical,
+                    Historical => Bellwater,
                 };
             }
             A::Sound => {

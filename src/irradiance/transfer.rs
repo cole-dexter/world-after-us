@@ -95,6 +95,10 @@ pub(super) fn bake(session: &Session, grid: &[Column], pixels: &mut Vec<u8>) {
             rgb(pixels, c.paint, cover);
         }
     }
+    // First angular moment of incoming radiance. A wall facing a sunlit
+    // facade sees more reflected light than its sheltered reverse.
+    let mut moments = Vec::with_capacity(4 * grid.len());
+    let luma = Vec3::new(0.2126, 0.7152, 0.0722);
     let mut first = vec![Vec3::ZERO; grid.len()];
     let mut pass = vec![0.; grid.len()];
     let mut ground = vec![Vec3::ZERO; grid.len()];
@@ -115,6 +119,7 @@ pub(super) fn bake(session: &Session, grid: &[Column], pixels: &mut Vec<u8>) {
         for (i, energy) in first.iter_mut().enumerate() {
             // Near-field ground reflection seen by vertical and downward faces.
             let mut gathered = ground[i] * (0.34 / (1. + h * 0.16));
+            let mut moment = Vec3::NEG_Y * gathered.dot(luma);
             for (dx, dz) in SPOKES {
                 let direction = Vec3::new(dx as f32, 0., dz as f32).normalize();
                 let facing = (-sun.dot(direction)).max(0.);
@@ -139,13 +144,17 @@ pub(super) fn bake(session: &Session, grid: &[Column], pixels: &mut Vec<u8>) {
                         } else {
                             hit.paint
                         };
-                        gathered += material * (0.125 * form * facing * pass[outside]);
+                        let contribution = material * (0.125 * form * facing * pass[outside]);
+                        let axis = (direction + Vec3::Y * (0.45 * ratio).min(1.5)).normalize();
+                        moment += axis * contribution.dot(luma);
+                        gathered += contribution;
                         break;
                     }
                     outside = j;
                 }
             }
             *energy = gathered;
+            moments.push(moment / (0.002 + gathered.dot(luma)));
         }
         for (i, c) in grid.iter().enumerate() {
             let mut exchange = Vec3::ZERO;
@@ -167,6 +176,9 @@ pub(super) fn bake(session: &Session, grid: &[Column], pixels: &mut Vec<u8>) {
                 pass[i],
             );
         }
+    }
+    for m in moments {
+        rgb(pixels, m * 0.5 + Vec3::splat(0.5), m.length());
     }
 }
 #[cfg(test)]

@@ -29,6 +29,10 @@ The neighborhood, street names, signs, transit livery, cinema artwork, plan, car
 | [Rusty Metal 02](https://polyhaven.com/a/rusty_metal_02) | Rob Tuytel | Surface oxidation and exposed vehicle frames, 1 m repeat |
 | [Old Tyre](https://polyhaven.com/a/old_tyre) | MP | Near wheel geometry, tread, sidewalls and packed material maps |
 | [Dry Branches Medium 01](https://polyhaven.com/a/dry_branches_medium_01) | Rico Cilliers | Three photoscanned branches on the forest floor |
+| [Croissant](https://polyhaven.com/a/croissant) | Dario Barresi (scanning), Greg Zaal (processing) | Pastries in the east windows of the Tideway bakery |
+| [Carrot Cake](https://polyhaven.com/a/carrot_cake) | Greg Zaal (photography), James Ray Cock (processing) | Iced cake on a ceramic stand |
+| [Shelf 01](https://polyhaven.com/a/Shelf_01) | Gabriel Radić | Painted timber cabinets in the shops and some exposed rooms |
+| [Wooden Table 01](https://polyhaven.com/a/WoodenTable_01) | Ethan Place | Tea tables in the cafés and hotel |
 | [Island Tree 01](https://polyhaven.com/a/island_tree_01) | Rob Tuytel, Rico Cilliers | Broadleaf sprays from scanned leaves |
 | [Pine Tree 01](https://polyhaven.com/a/pine_tree_01) | Rob Tuytel, Rico Cilliers | Photographic needle clusters |
 | [Shrub 01](https://polyhaven.com/a/shrub_01) | Rico Cilliers | Leaves on shrubs and broadleaf trees |
@@ -37,13 +41,15 @@ The neighborhood, street names, signs, transit livery, cinema artwork, plan, car
 
 The ten tiling surfaces use the original 1K diffuse, OpenGL normal and roughness JPEGs. The renderer recenters the color for tinting, adjusts normal strength, packs roughness into the green channel and builds mipmaps. The upper half of the 4K HDR panorama is exposed one stop lower before conversion to a 4096 × 1024 sRGB JPEG. The sky shader derives cloud density from its colors and combines this with moving banks, weather and solar lighting.
 
-[Old Tyre](../assets/scans/objects/old_tyre) and [Dry Branches](../assets/scans/objects/dry_branches_medium_01) supply geometry and matching 1K maps. The original UV layouts and normals are retained. The [plant sampler](../src/world/surfaces/foliage.rs) crops individual specimens from five pairs of colour and opacity maps, then assembles new sprays and tufts. Only Dry Branches, Island Tree and Fern are described here as scans of those objects. The painted bodywork uses a metal surface sample, and the car design is original.
+[Old Tyre](../assets/scans/objects/old_tyre) and [Dry Branches](../assets/scans/objects/dry_branches_medium_01) supply geometry and matching 1K maps. The original UV layouts and normals are retained. The [plant sampler](../src/world/surfaces/foliage.rs) crops individual specimens from five pairs of colour and opacity maps, then assembles new sprays and tufts. The [shop interiors](../src/world/architecture/interiors.rs) place the four new objects inside the procedural rooms. Poly Haven credits scanning for the croissant and photography and processing for the cake. The two pieces of furniture are supplied models. The rooms themselves are original to Bellwater. The painted bodywork uses a metal surface sample, and the car design is original.
 
 Run `python3 scripts/scans.py` for an offline check against the [surface and object](../assets/scans/SHA256SUMS) and [plant](../assets/scans/foliage/SHA256SUMS) SHA-256 manifests. The optional `--fetch` flag restores these files directly from Poly Haven. Reproducing the sky conversion uses FFmpeg 7.1.5, ImageMagick 7.1.1-43 Q16 and matching JPEG libraries. The [script](../scripts/scans.py) verifies the original HDR digest and rejects any final file that differs from the manifest.
 
 ## Climate and sound
 
-[NOAA NCEI](https://www.ncei.noaa.gov/data/normals-monthly/1991-2020/access/USW00014764.csv) provides the 1991–2020 monthly normals from Portland International Jetport, Maine. The [weather comparison](CLIMATE.md) identifies the five columns, conversions, assumptions and checks. The audio is original procedural synthesis distributed under the project license. The [CPAL](https://github.com/RustAudio/cpal) output library is covered by Apache 2.0. Target-specific credits ship with each build.
+[NOAA NCEI](https://www.ncei.noaa.gov/data/normals-monthly/1991-2020/access/USW00014764.csv) provides the 1991–2020 monthly normals from Portland International Jetport, Maine. The [weather comparison](CLIMATE.md) identifies the five columns, conversions, assumptions and checks. The historical scenario also uses [NOAA GHCN-Daily](https://www.ncei.noaa.gov/data/global-historical-climatology-network-daily/access/USW00014764.csv) for station USW00014764. The [calibration notes](CALIBRATION.md) cite Harvard Forest's CC0 HF001 and HF003 records, the USDA Forest Service pine study and published carbon steel rates. Only the NOAA weather tables ship with the game.
+
+The audio is original procedural synthesis distributed under the project license. The [CPAL](https://github.com/RustAudio/cpal) output library is covered by Apache 2.0. Target-specific credits ship with each build.
 
 ## Letterforms
 

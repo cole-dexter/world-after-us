@@ -12,7 +12,14 @@ GUTTER = ([1.62, 1.3, 15.55], [3.65, 0.08, 12.7])
 QUAY = ([115.7, 5.1, 17.9], [155.0, 3.95, -32.0])
 # Four noon stops reached by pressing R in a new world.
 NOONS = [(55 + 90 * i) * 86400 - (4 * 3600 + 24 * 60) for i in range(4)]
+COUNTER = ([-9.18, 1.83, 8.03], [-10.70, 1.505, 7.73])
+BAKERY = ([-7.4, 1.76, 6.83], [-10.7, 1.46, 7.72])
+INLET = ([117.43, 1.42, 3.23], [116., 0.035, 2.0])
 TRACKS = {
+    "watershed": [(0, BAKERY), (0, COUNTER), (135 * 86400 - 4 * 3600, STREET),
+                  (175 * 86400, INLET), (75 * YEAR, BAKERY), (103 * YEAR, STREET)],
+    "squall": [(STORM, STREET), (STORM, GUTTER)],
+    "bakery": [(0, COUNTER), (0, BAKERY)],
     "seasons": [(t, STREET) for t in NOONS],
     "colour": [(145 * 86400, STREET), (145 * 86400, CINEMA),
                (155 * 86400, CAR), (239 * 86400 + 21 * 3600, STREET)],
@@ -38,7 +45,8 @@ def record(binary, directory, take):
     log = sequence.with_suffix(".log")
     with log.open("xb") as out:
         subprocess.run([
-            binary, "--windowed", "--medium", "--size", "1280x720", "--hide-ui",
+            binary, "--windowed", "--high" if take == "squall" else "--medium",
+            "--size", "1280x720", "--hide-ui",
             "--seed", "1979", "--sequence", sequence,
         ], stdout=out, stderr=subprocess.STDOUT, check=True)
     check_renderer(log.read_text(encoding="utf-8", errors="replace").splitlines())

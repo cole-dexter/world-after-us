@@ -42,6 +42,7 @@ struct Resident {
     task: Option<Task<Built>>,
     geometry: Vec<Entity>,
     pools: Option<Entity>,
+    litter: Option<Entity>,
     snow: Option<Entity>,
     snow_stamp: Option<(u64, u64)>,
     wet: Option<(u64, u64)>,
@@ -317,6 +318,9 @@ fn retire(zone: &mut Resident, commands: &mut Commands) {
     for entity in zone.geometry.drain(..) {
         commands.entity(entity).despawn();
     }
+    if let Some(e) = zone.litter.take() {
+        commands.entity(e).despawn();
+    }
     if let Some(e) = zone.pools.take() {
         commands.entity(e).despawn();
     }
@@ -512,16 +516,21 @@ pub fn stream(
                     commands.entity(e).despawn();
                 }
                 let mut m = Canvas::default();
-                streets::wet(
-                    &mut m,
-                    session.water(),
-                    Scene {
-                        block: id,
-                        detail,
-                        map: &session.map,
-                        state: &session.snapshot,
-                    },
-                );
+                let scene = Scene {
+                    block: id,
+                    detail,
+                    map: &session.map,
+                    state: &session.snapshot,
+                };
+                if let Some(e) = zone.litter.take() {
+                    commands.entity(e).despawn();
+                }
+                if session.snapshot.version >= 6 {
+                    let mut leaves = Canvas::default();
+                    streets::windfall::stored(&mut leaves, scene, session.water());
+                    zone.litter = overlay(leaves, &mut commands, &mut meshes, &palette);
+                }
+                streets::wet(&mut m, session.water(), scene);
                 zone.pools = overlay(m, &mut commands, &mut meshes, &palette);
                 zone.wet = Some(water_stamp);
             } else {
