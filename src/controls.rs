@@ -208,15 +208,25 @@ pub struct Devices<'w, 's> {
     pads: Query<'w, 's, &'static Gamepad>,
 }
 
+// These stay available even while the date or seed field owns the keyboard.
+// Editing a number must not trigger a viewpoint shortcut.
+fn window_shortcuts(k: &ButtonInput<KeyCode>, mut push: impl FnMut(Action)) {
+    use KeyCode::*;
+    if k.any_pressed([ControlLeft, ControlRight]) && k.just_pressed(KeyQ) {
+        push(Action::Quit);
+    }
+    if k.just_pressed(F11) {
+        push(Action::Fullscreen);
+    }
+    if k.just_pressed(F12) {
+        push(Action::Capture);
+    }
+}
+
 fn shortcuts(k: &ButtonInput<KeyCode>, mut push: impl FnMut(Action)) {
     use Action::*;
     use KeyCode::*;
     let shift = k.any_pressed([ShiftLeft, ShiftRight]);
-    let ctrl = k.any_pressed([ControlLeft, ControlRight]);
-    if ctrl && k.just_pressed(KeyQ) {
-        push(Quit);
-        return;
-    }
     let sign = if shift { -1 } else { 1 };
     for (key, action) in [
         (Escape, ToggleMenu),
@@ -244,8 +254,6 @@ fn shortcuts(k: &ButtonInput<KeyCode>, mut push: impl FnMut(Action)) {
         (F5, Save),
         (F6, Slot),
         (F9, Load),
-        (F11, Fullscreen),
-        (F12, Capture),
         (KeyP, Graphics),
         (KeyT, LargeText),
         (KeyL, Sensitivity),
@@ -369,6 +377,7 @@ pub fn input(
         ui.dragging = Some(n);
         actions.push(A::Dial(n));
     }
+    window_shortcuts(key, |a| actions.push(a));
     let editing = matches!(ui.page, Page::Seed | Page::Year);
     if editing {
         for event in devices.typing.read() {
@@ -744,6 +753,22 @@ mod tests {
         );
         assert_eq!(ui.page_in_direction(false), Action::Page(Page::Explore));
         assert_eq!(ui.page_in_direction(true), Action::Page(Page::Time));
+    }
+    #[test]
+    fn window_commands_leave_numeric_input_alone() {
+        let mut keys = ButtonInput::default();
+        for code in [KeyCode::Digit2, KeyCode::F11, KeyCode::F12] {
+            keys.press(code);
+        }
+        let mut actions = vec![];
+        window_shortcuts(&keys, |a| actions.push(a));
+        assert_eq!(actions, vec![Action::Fullscreen, Action::Capture]);
+        keys.clear();
+        keys.press(KeyCode::ControlLeft);
+        keys.press(KeyCode::KeyQ);
+        actions.clear();
+        window_shortcuts(&keys, |a| actions.push(a));
+        assert_eq!(actions, vec![Action::Quit]);
     }
     #[test]
     fn keyboard_and_buttons_share_actions() {
