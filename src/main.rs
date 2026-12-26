@@ -59,6 +59,9 @@ fn main() -> AppExit {
         .insert_resource(archive)
         .insert_resource(options)
         .init_resource::<diagnostics::Captures>()
+        .init_resource::<diagnostics::MainLoop>()
+        .add_systems(First, diagnostics::begin)
+        .add_systems(Last, diagnostics::end)
         .add_plugins(DefaultPlugins.set(WindowPlugin {
             primary_window: Some(Window {
                 title: "The World After Us".into(),

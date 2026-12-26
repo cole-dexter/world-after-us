@@ -35,11 +35,32 @@ pub fn verify(options: &Options) -> AppExit {
     AppExit::Success
 }
 
+/// Elapsed wall time between the first and last main-world schedules.
+/// Excludes rendering, platform event handling and time waiting for a present.
+/// The sample is consumed in the next Update alongside that frame interval.
+#[derive(Resource, Default)]
+pub struct MainLoop {
+    began: Option<Instant>,
+    previous_ms: f64,
+}
+
+pub fn begin(args: Res<Options>, mut timings: ResMut<MainLoop>) {
+    if args.profile > 0 || args.trace {
+        timings.began = Some(Instant::now());
+    }
+}
+pub fn end(mut timings: ResMut<MainLoop>) {
+    if let Some(start) = timings.began.take() {
+        timings.previous_ms = start.elapsed().as_secs_f64() * 1000.;
+    }
+}
+
 #[derive(Default)]
 pub struct Samples {
     settled: usize,
     last: Option<Instant>,
     ms: Vec<f64>,
+    main_ms: Vec<f64>,
     capture_started: bool,
     capture_finished: bool,
 }
@@ -99,6 +120,7 @@ pub fn record(
     mut samples: Local<Samples>,
     captures: Res<Captures>,
     stream: Res<Stream>,
+    timings: Res<MainLoop>,
     args: Res<Options>,
     settings: Res<Settings>,
     session: Res<Session>,
@@ -112,6 +134,7 @@ pub fn record(
         let state = serde_json::json!({
             "focused":window.focused, "ready":ui.ready, "pending":stream.pending,
             "active":stream.active, "completed":stream.completed, "vertices":stream.vertices,
+            "main_ms":timings.previous_ms,"resident":stream.resident,"building":stream.tasks,"uploads":stream.uploads,
             "age":session.shown, "target":session.dial.target, "seed":session.map.seed,
             "rate":session.dial.rate, "paused":session.dial.paused, "seeking":session.seeking,
             "pose":eye.pose, "captured":eye.captured, "view": eye.view+1, "quality":settings.quality,
@@ -141,16 +164,21 @@ pub fn record(
         samples
             .ms
             .push(now.duration_since(last).as_secs_f64() * 1000.);
+        samples.main_ms.push(timings.previous_ms);
         if samples.ms.len() == args.profile {
             samples.ms.sort_by(f64::total_cmp);
+            samples.main_ms.sort_by(f64::total_cmp);
             let ms = &samples.ms;
+            let main = &samples.main_ms;
             println!(
-                "PROFILE  frames={}  mean={:.2}ms  p50={:.2}ms  p95={:.2}ms  max={:.2}ms  active={}  static_vertices={}  static_batches={}  trees={}  blocks_built={}  mesh_cpu_sum={:.2}ms",
+                "PROFILE  frames={}  mean={:.2}ms  p50={:.2}ms  p95={:.2}ms  max={:.2}ms  main_p50={:.3}ms  main_p95={:.3}ms  active={}  static_vertices={}  static_batches={}  trees={}  blocks_built={}  mesh_elapsed_sum={:.2}ms",
                 ms.len(),
                 ms.iter().sum::<f64>() / ms.len() as f64,
                 percentile(ms, 0.5),
                 percentile(ms, 0.95),
                 ms.last().unwrap(),
+                percentile(main, 0.5),
+                percentile(main, 0.95),
                 stream.active,
                 stream.vertices,
                 stream.batches,

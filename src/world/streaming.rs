@@ -30,6 +30,9 @@ pub struct Stream {
     pub batches: usize,
     pub trees: usize,
     pub active: usize,
+    pub resident: [usize; 3],
+    pub tasks: usize,
+    pub uploads: usize,
 }
 
 #[derive(Default)]
@@ -384,6 +387,13 @@ pub fn stream(
             )
         }));
     }
+    let mut resident = [0; 3];
+    for stamp in stream.blocks.iter().filter_map(|z| z.version) {
+        resident[stamp.detail as usize] += 1;
+    }
+    stream.resident = resident;
+    stream.tasks = stream.blocks.iter().filter(|z| z.task.is_some()).count();
+    stream.uploads = uploads;
     stream.pending = pending;
     stream.completed += completed;
     stream.active = active;

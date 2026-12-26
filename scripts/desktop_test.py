@@ -46,7 +46,7 @@ def test(archive, results, full):
             threading.Thread(target=reader, daemon=True).start()
             current = {}
 
-            def wait(label, predicate, timeout=90):
+            def wait(label, predicate, timeout=180):
                 nonlocal current
                 deadline = time.monotonic() + timeout
                 while time.monotonic() < deadline:
@@ -57,10 +57,12 @@ def test(archive, results, full):
                     if event is None:
                         raise RuntimeError(f"Unexpected exit before {label}. See {results}/renderer.log")
                     current = event
+                    assert event["building"] <= 4 and event["uploads"] <= 3
+                    assert sum(event["resident"]) <= event["active"] <= 20
                     if predicate(event):
                         print(f"{event['wall']:7.2f}s  {label:<31}  {event['age']/YEAR:6.2f} y  "
                               f"pending {event['pending']:2}  meshes {event['completed']:4}  "
-                              f"CPU sum {event['compile_ms']:7.1f} ms", flush=True)
+                              f"Mesh sum {event['compile_ms']:7.1f} ms", flush=True)
                         return event
                 raise TimeoutError(f"{label} timed out, last frame {current}")
 
@@ -102,7 +104,15 @@ def test(archive, results, full):
                 xdo("keyup", "e")
                 key("4", "high crossing", lambda e: e["view"] == 4)
                 still("high LOD settled")
+                if full:
+                    key("5", "east breakwater", lambda e: e["view"] == 5)
+                    shore = still("coast eviction settled")
+                    assert shore["active"] < initial["active"]
+                    assert shore["resident"][0] >= 1
                 key("1", "Tideway", lambda e: e["view"] == 1 and not e["pose"]["fly"])
+                if full:
+                    returned = still("return LOD settled")
+                    assert returned["active"] == initial["active"]
                 key("F5", "save point 1", lambda e: "Saved point 1" in e["message"])
                 point = json.loads((home / "point-1.json").read_text())
                 assert point["world"]["seconds"] == 0
