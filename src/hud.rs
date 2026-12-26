@@ -371,7 +371,11 @@ impl Sheet {
                 if eye.captured {
                     "TAB   RELEASE MOUSE"
                 } else {
-                    "SPACE   PAUSE    /    J   +100 YR"
+                    if s.dial.paused {
+                        "SPACE   PLAY     /    J   +100 YR"
+                    } else {
+                        "SPACE   PAUSE    /    J   +100 YR"
+                    }
                 },
             );
         }
@@ -855,11 +859,16 @@ pub fn draw(
         let y = if ui.page == Page::World {
             20.
         } else {
-            h * 0.5 + 146.
+            h * 0.5 + 164.
         };
         let width = (ui.message.len() as f32 * 8.5 + 44.).clamp(215., w - 80.);
-        sheet.fill((w - width) * 0.5, y, width, 36., 4., INK.with_alpha(0.9));
-        sheet.center(w * 0.5, y + 8., width - 12., Body, 16., PAPER, &ui.message);
+        let middle = if ui.page == Page::World {
+            w * 0.5
+        } else {
+            w * 0.5 - 76.
+        };
+        sheet.fill(middle - width * 0.5, y, width, 36., 4., INK);
+        sheet.center(middle, y + 8., width - 12., Body, 16., AMBER, &ui.message);
     }
     ui.hits = sheet.hot;
 

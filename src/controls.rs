@@ -295,8 +295,11 @@ pub fn input(
         window.cursor_position()
     };
     if ui.ready {
-        ui.remaining = (ui.remaining - dt).max(0.);
-        ui.opening = (ui.opening - dt).max(0.);
+        // Physics limits a single movement step. Notices count wall time even
+        // on a slow software renderer or while the window is unfocused.
+        let elapsed = time.delta_secs();
+        ui.remaining = (ui.remaining - elapsed).max(0.);
+        ui.opening = (ui.opening - elapsed).max(0.);
     } else if stream.completed > 0 && stream.pending == 0 {
         ui.ready = true;
     }
@@ -387,6 +390,7 @@ pub fn input(
             continue;
         }
         ui.opening = 0.;
+        ui.remaining = 0.;
         if matches!(
             action,
             A::Rate(_) | A::ChangeRate(_) | A::Jump(_) | A::Reset | A::Pause | A::Load | A::NewSeed
@@ -623,7 +627,7 @@ pub fn input(
         eye.velocity = Vec3::ZERO;
     }
     let elapsed = if ui.ready && active {
-        time.delta_secs_f64().min(1.)
+        time.delta_secs_f64().min(2.)
     } else {
         0.
     };

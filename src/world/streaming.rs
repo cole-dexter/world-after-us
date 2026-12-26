@@ -47,8 +47,25 @@ struct Resident {
 struct Stamp {
     generation: u64,
     detail: Detail,
-    period: u64,
+    step: u64,
     failures: usize,
+}
+impl Stamp {
+    /// Fast travel can reuse geometry within a rate bucket. Stopping, a
+    /// structural failure, or a load always resolves the exact displayed tick.
+    fn represents(self, requested: Self, exact: bool) -> bool {
+        let period = match requested.detail {
+            Detail::Near => MONTH * 3,
+            Detail::Middle => YEAR,
+            Detail::Far => YEAR * 3,
+        } / STEP;
+        self == requested
+            || (!exact
+                && self.generation == requested.generation
+                && self.detail == requested.detail
+                && self.failures == requested.failures
+                && self.step / period == requested.step / period)
+    }
 }
 struct Built {
     version: Stamp,
@@ -115,7 +132,7 @@ pub fn verify_meshes(map: &District, state: &Snapshot) -> usize {
                 Stamp {
                     generation: 0,
                     detail,
-                    period: 0,
+                    step: 0,
                     failures: 0,
                 },
             );
@@ -281,21 +298,17 @@ pub fn stream(
                 duration += built.duration;
             }
         }
-        let period = match detail {
-            Detail::Near => MONTH * 3,
-            Detail::Middle => YEAR,
-            Detail::Far => YEAR * 3,
-        };
+        let exact = !session.seeking && (session.dial.paused || session.dial.rate < 4);
         let version = Stamp {
             generation: session.generation,
             detail,
-            period: session.shown / period,
+            step: session.shown / STEP,
             failures: failures[id],
         };
         if zone.task.is_some() {
             in_flight += 1;
         }
-        if zone.version != Some(version) || zone.task.is_some() {
+        if !zone.version.is_some_and(|v| v.represents(version, exact)) || zone.task.is_some() {
             pending += 1;
             if zone.task.is_none() {
                 let priority = if zone.version.is_some() {
@@ -394,6 +407,28 @@ mod tests {
         let after = verify_meshes(&history.map, &history.now);
         assert_ne!(after, start);
         assert!(start > 100_000 && after > 100_000);
+    }
+
+    #[test]
+    fn pause_corrects_bucketed_geometry_and_events_invalidate_immediately() {
+        let a = Stamp {
+            generation: 0,
+            detail: Detail::Middle,
+            step: 3,
+            failures: 1,
+        };
+        let b = Stamp { step: 6, ..a };
+        assert!(a.represents(b, false));
+        assert!(!a.represents(b, true));
+        assert!(!a.represents(Stamp { generation: 1, ..b }, false));
+        assert!(!a.represents(Stamp { failures: 2, ..b }, false));
+        assert!(!a.represents(
+            Stamp {
+                step: YEAR / STEP,
+                ..b
+            },
+            false
+        ));
     }
 
     #[test]

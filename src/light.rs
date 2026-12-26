@@ -169,14 +169,18 @@ fn daylight(
     mut skies: ResMut<Assets<Sky>>,
     palette: Res<Palette>,
     mut materials: ResMut<Assets<StandardMaterial>>,
-    mut last: Local<Option<(u64, u64, Quality)>>,
+    observer: Res<crate::camera::Observer>,
+    mut last: Local<Option<(u64, u64, Quality, u8)>>,
 ) {
     let t = session.shown;
     let seed = session.map.seed;
-    if *last == Some((t, seed, settings.quality)) {
+    // The marine layer sits low in the street. Thin it gradually when
+    // looking down from the rooftops so a block remains legible in plan.
+    let altitude = observer.pose.xyz[1].clamp(0., 99.) as u8;
+    if *last == Some((t, seed, settings.quality, altitude)) {
         return;
     }
-    *last = Some((t, seed, settings.quality));
+    *last = Some((t, seed, settings.quality, altitude));
     let w = district::weather(seed, t);
     let day = w.daylight;
     let night = 1. - day;
@@ -210,11 +214,12 @@ fn daylight(
     fog.color = paint(horizon * 0.88);
     fog.directional_light_color = Color::linear_rgba(1., 0.86, 0.57, 0.18 * day);
     fog.directional_light_exponent = 10.;
+    let high = ((altitude as f32 - 7.) / 60.).clamp(0., 1.);
     let visibility = match settings.quality {
-        Quality::Low => 184.,
-        Quality::Medium => 298.,
-        Quality::High => 320.,
-    } * (1. - rain * 0.43 - cloud * 0.14);
+        Quality::Low => 184. + high * 82.,
+        Quality::Medium => 298. + high * 220.,
+        Quality::High => 328. + high * 274.,
+    } * (1. - rain * 0.38 - cloud * 0.14);
     fog.falloff = FogFalloff::from_visibility_squared(visibility);
     if let Some(mut s) = skies.get_mut(&sky.0) {
         s.data = Skies {
