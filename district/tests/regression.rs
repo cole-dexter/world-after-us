@@ -354,16 +354,22 @@ fn outdoor_metal_weathers_even_above_unbroken_soil() {
 
 #[test]
 fn version_one_history_migrates_without_refreshing_the_street() {
-    let mut history = Timeline::new(0);
+    let mut initial = Timeline::new(0).now;
+    initial.version = 2;
+    let mut history = Timeline::load(initial).unwrap();
     history.seek(YEAR + DAY + 64);
     let mut json = serde_json::to_value(&history.now).unwrap();
     for entry in json["cells"].as_array_mut().unwrap() {
         entry.as_object_mut().unwrap().remove("metal");
+        entry.as_object_mut().unwrap().remove("snow");
     }
     let no_fabricated_defaults = serde_json::from_value(json.clone()).unwrap();
     assert!(Timeline::load(no_fabricated_defaults).is_err());
     json["version"] = 1.into();
-    let restored = Timeline::load(serde_json::from_value(json.clone()).unwrap()).unwrap();
+    let mut restored = Timeline::load(serde_json::from_value(json.clone()).unwrap()).unwrap();
+    assert!(restored.now == history.now);
+    restored.seek(0);
+    restored.seek(history.now.seconds);
     assert!(restored.now == history.now);
     json["cells"][42]["wet"] = 0.999.into();
     assert!(Timeline::load(serde_json::from_value(json).unwrap()).is_err());

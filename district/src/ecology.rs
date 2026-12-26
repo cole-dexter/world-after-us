@@ -1,7 +1,7 @@
-use crate::{Forcing, POOL_MM, SOIL_MM, Site, Surface, hash, sample, unit};
+use crate::{Forcing, POOL_MM, SNOW_MM, SOIL_MM, Site, Surface, hash, sample, unit};
 use serde::{Deserialize, Serialize};
 
-/// Soil and pooling in mm, age in years. All other quantities in [0,1].
+/// Soil, pool and snow water equivalent in mm, age in years. All other quantities in [0,1].
 /// The three cover layers can overlap vertically.
 #[derive(Clone, Copy, Default, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Cell {
@@ -9,11 +9,14 @@ pub struct Cell {
     pub exposed: bool,
     pub soil: f32,
     pub pool: f32,
+    /// Snow water equivalent in mm. Only legacy saves may omit this field.
+    #[serde(default = "missing_field")]
+    pub snow: f32,
     pub wet: f32,
     pub clog: f32,
     pub damage: f32,
     /// Integrated exposure of unmaintained outdoor metal at this site.
-    #[serde(default = "missing_metal")]
+    #[serde(default = "missing_field")]
     pub metal: f32,
     pub grass: f32,
     pub scrub: f32,
@@ -24,9 +27,8 @@ pub struct Cell {
     pub litter: f32,
 }
 
-// Version-one archives had no metal field. A missing value must fail
-// validation on a current file instead of silently refreshing a fixture.
-fn missing_metal() -> f32 {
+// Only the matching historical migration accepts a missing field.
+fn missing_field() -> f32 {
     -1.
 }
 
@@ -66,6 +68,7 @@ impl Cell {
     pub fn valid(&self) -> bool {
         (0. ..=SOIL_MM).contains(&self.soil)
             && (0. ..=POOL_MM).contains(&self.pool)
+            && (0. ..=SNOW_MM).contains(&self.snow)
             && (0. ..=600.).contains(&self.age)
             && [
                 self.wet,

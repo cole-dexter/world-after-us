@@ -1,12 +1,18 @@
-use crate::{Cell, District, Forcing, Surface, unit};
+use crate::{Cell, District, Forcing, Site, Surface, unit};
 use serde::{Deserialize, Serialize};
 
 pub const SOIL_MM: f32 = 85.;
 pub const POOL_MM: f32 = 64.;
+/// Defensive store ceiling far above this district's modeled winter accumulations.
+pub const SNOW_MM: f32 = 4096.;
 
 #[derive(Default, Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Budget {
+    /// External inputs in mm summed across sites.
     pub rain: f64,
+    pub snowfall: f64,
+    /// Internal transfer from the snow store to liquid water.
+    pub melt: f64,
     pub evaporated: f64,
     pub exported: f64,
 }
@@ -14,7 +20,7 @@ pub struct Budget {
 pub fn storage(cells: &[Cell]) -> f64 {
     cells
         .iter()
-        .map(|c| f64::from(c.soil) + f64::from(c.pool))
+        .map(|c| f64::from(c.soil) + f64::from(c.pool) + f64::from(c.snow))
         .sum()
 }
 
@@ -26,12 +32,22 @@ pub fn water_step(
     met: Forcing,
     incoming: &mut [f32],
 ) -> Budget {
+    route(&district.sites, cells, met, incoming)
+}
+
+pub(crate) fn route(
+    sites: &[Site],
+    cells: &mut [Cell],
+    met: Forcing,
+    incoming: &mut [f32],
+) -> Budget {
     let mut b = Budget {
         rain: f64::from(met.rain) * cells.len() as f64,
+        snowfall: f64::from(met.snow.snowfall) * cells.len() as f64,
         ..Budget::default()
     };
     incoming.fill(0.);
-    for (i, (s, c)) in district.sites.iter().zip(cells.iter_mut()).enumerate() {
+    for (i, (s, c)) in sites.iter().zip(cells.iter_mut()).enumerate() {
         let dirt = s.surface.soil();
         let roof = s.surface == Surface::Roof && !c.exposed;
         let porosity = if dirt {
@@ -42,6 +58,16 @@ pub fn water_step(
             0.12 + c.damage * 0.62 + c.roots * 0.19
         };
         let mut water = c.pool + met.rain;
+        if c.snow > 0. || met.snow.snowfall > 0. {
+            let light = s.light * (1. - 0.35 * c.tree);
+            let melt = met.snow.melt(&mut c.snow, light);
+            water += melt;
+            b.melt += f64::from(melt);
+            if c.snow > SNOW_MM {
+                b.exported += f64::from(c.snow - SNOW_MM);
+                c.snow = SNOW_MM;
+            }
+        }
         let infiltrated = water.min(porosity * 27.).min(SOIL_MM - c.soil);
         c.soil += infiltrated;
         water -= infiltrated;

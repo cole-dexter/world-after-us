@@ -13,6 +13,8 @@ import time
 import zipfile
 
 YEAR = 360 * 86400
+# First bakery loss in the "century" example at seed 1979, snapshot version 3.
+BAKERY_LOSS = 20040 * 86400
 
 
 def xdo(*args):
@@ -30,9 +32,8 @@ def test(archive, results, full, collapse=False):
         env = dict(os.environ, WORLD_AFTER_US_HOME=str(home), WGPU_BACKEND="vulkan")
         args = [app, "--low", "--size", "800x450", "--windowed", "--paused", "--trace"]
         if collapse:
-            # The default seed's first bakery corner loses its upper floor
-            # on model day 18,660. Approach that boundary in real time.
-            args += ["--view", "6", "--seconds", str(18660 * 86400 - 5)]
+            # Approach the measured transition in real time.
+            args += ["--view", "6", "--seconds", str(BAKERY_LOSS - 5)]
         events = Queue()
         start = time.monotonic()
         with (
@@ -127,7 +128,7 @@ def test(archive, results, full, collapse=False):
                     key("space", "resume in real time", lambda e: not e["paused"])
                     flight = wait("localized failure", lambda e: e["airborne"] > 0, timeout=45)
                     assert flight["failures"] > initial["failures"]
-                    assert flight["age"] >= 18660 * 86400
+                    assert flight["age"] >= BAKERY_LOSS
                     photo("fall")
                     wait("fragments at rest", lambda e: e["airborne"] == 0, timeout=45)
                     key("space", "pause at rest", lambda e: e["paused"])

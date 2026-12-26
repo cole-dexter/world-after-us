@@ -15,7 +15,7 @@ The six guided stops use the same navigation commands and simulator. Their dates
 
 | Quantity | Value |
 | --- | --- |
-| Origin and axes | Metres, Y up, X east, north along negative Z |
+| Origin and axes | Metres, Y up, local north along negative Z, local east along positive X |
 | District | 4 by 5 blocks at 60 m pitch, 240 × 300 m inside the seawall |
 | Sampling | 61 × 76 sites at 4 m intervals, including boundary samples |
 | Built form | Four linked corner bays per lot, 3.45 m per level, 0.16 m curb |
@@ -26,24 +26,48 @@ The six guided stops use the same navigation commands and simulator. Their dates
 
 The model stores whole elapsed seconds. Weather and light can change between the discrete updates. A five-day tick always covers the same interval, even when divided across frames, saves or pauses. The [calendar and forcing](../district/src/climate.rs) integrate the partial civil days at the two ends of a tick. Within an interval the weather display may say it is raining before the next water balance is committed.
 
-The [map](../district/src/map.rs) fixes the initial buildings, local rooting depth, approximate light access, catch basins and downhill neighbors. Roof cells initially route runoff to a corner downspout. Each ground cell has four neighbors. An outward neighbor at the edge refers back to the edge cell. The island beyond this model, including the viaduct and lighthouse, is scenery.
+The [sun path](../district/src/solar.rs) assumes a circular orbit at latitude 44° N, with an axial tilt of 23.44°. Grid north points 76° west of geographic north. The clock uses local apparent solar time, so solar noon falls at 12:00 throughout the year. The daylight factor fades across the horizon. The model omits atmospheric refraction, time zones and the equation of time. The same sun directions determine long-term light access for plants and water.
+
+The [map](../district/src/map.rs) fixes the initial buildings, local rooting depth, catch basins and downhill neighbors. Roof cells initially route runoff to a corner downspout. Each ground cell has four neighbors. An outward neighbor at the edge refers back to the edge cell. The island beyond this model, including the viaduct and lighthouse, is scenery.
+
+## Light between buildings
+
+[Sunlight access](../district/src/access.rs) uses the current height of each structural bay. The ground under a standing bay receives its sample at the roof, 3.45 m per remaining floor above the curb. When the last floor falls, the receiver returns to ground level. The model traces rays from the centre of each four-metre cell up to 56 m horizontally. At each grid crossing it tests the height of the next cell against the height of the ray.
+
+The annual estimate samples the solstices and equinoxes every two hours from 06:00 through 18:00 solar time. It ignores sun positions at or below about 0.6° above the horizon. Each visible direction contributes in proportion to the vertical component of the sun vector. The two equinoxes share the same path and count twice. An assumed diffuse component supplies 30% of full exposure even when every direct ray is blocked.
+
+Falling floors can open a nearby courtyard to sunlight. The resulting exposure changes evaporation, snowmelt and monthly plant growth. The simulation caches ray paths and recomputes the affected sites together after each month with failures. Loading or rewinding updates the cache from the restored heights. The cache stays outside the save file.
+
+This estimate averages the year and omits obstacles beyond the sampling range, rooftop equipment, trees and cloud along the rays. Tree cover and cloud affect the model separately. A moving shadow on screen can cross a site between samples.
 
 ## One five-day update
 
-**Weather.** A seeded four-day front and a daily variation determine cloud, wind, rain onset, duration and depth. Smooth annual and daily curves give a daylight fraction, solar elevation proxy and temperature in °C. The model accumulates precipitation and potential evaporation in millimetres. A mean temperature within 3.5 °C of freezing adds freeze–thaw exposure. Cold precipitation has a snow appearance. The water model treats it as liquid equivalent with no snowpack, tides, groundwater or sea-level rise.
+**Weather.** A seeded four-day front and daily variations set cloud, wind and the timing and depth of precipitation. The temperature curve combines seasonal and daily variation with the mean and cloud cover of consecutive days. Morning blending keeps the transition smooth across midnight. The model samples that same air temperature in intervals of at most one hour, splitting at storm boundaries and the start and end of each five-day step. Midpoint samples drive potential evaporation, growing conditions and precipitation phase.
 
-**Water.** [Each site](../district/src/water.rs) has a pore store capped at 85 mm and surface storage capped at 64 mm. Rain enters the surface store. Porosity limits infiltration to at most 27 mm times local porosity per update. Cracks and roots make hard surfaces more permeable. Shade modifies evaporation, and living cover draws water from the pore store. Deep drainage leaves the model. An open catch basin can remove up to 80 mm per tick, scaled by its remaining unclogged fraction.
+**Freeze and thaw.** A thaw counts when air temperature crosses from at or below 0 °C to above 0 °C between consecutive sample boundaries. A cold spell crossing several updates contributes once when it ends. The wear model multiplies local moisture by the number of thaws per five days divided by five, capped at one. This air-temperature index can miss brief crossings within an interval. It approximates exposure without solving the temperature or ice content inside soil, concrete or brick.
 
-After these withdrawals a depression retains a small amount of water. A donor sends 93% of the excess to its outlet, unless it is a local minimum or an exposed former roof. All transfers arrive together after all donors finish. Overflow above 64 mm counts as export. The water test checks the following balance using equal statistical weight for each sample, including edge samples.
+**Snow.** Below −1 °C all precipitation falls as snow. Above 1 °C it falls as rain. Between them the snow fraction decreases linearly, with equal parts at 0 °C. Each cell stores snow as millimetres of water equivalent, the liquid depth it would yield on melting. One millimetre of water equivalent represents one kilogram of water per square metre. The thickness of fresh snow depends on its density.
+
+The [temperature-index calculation](../district/src/climate.rs) applies 1.75, 2.25, 2.75 or 3.25 mm of possible melt per degree-day above freezing. Sites fall into four equal bands of light exposure, after tree cover reduces the local light factor by up to 35%. Sunlit sites melt faster. During each interval, first add that interval’s snowfall, then remove at most the snow available. The implementation summarizes each class once per tick by tracking surviving new snow and how much older snow could have melted. A warm Monday cannot melt snow that first falls on Wednesday.
+
+Snow and runoff reach the saved state together every five days. The air can change before the ground does. For a reproducible example, on seed 1979, compare elapsed days 235, 240 and 255 in the first winter. Look for the winter pack on day 235, longer retention in the shade after warming, and the thaw by day 255.
+
+**Water.** [Each site](../district/src/water.rs) has a pore store capped at 85 mm and surface storage capped at 64 mm. Liquid rain and melt enter the surface store. Porosity limits infiltration to at most 27 mm times local porosity per update. Cracks and roots make hard surfaces more permeable. Shade modifies evaporation, and living cover draws water from the pore store. Deep drainage leaves the model. An open catch basin can remove up to 80 mm per tick, scaled by its remaining unclogged fraction.
+
+After these withdrawals a depression retains a small amount of water. A donor sends 93% of the excess to its outlet, unless it is a local minimum or an exposed former roof. All transfers arrive together after all donors finish. Overflow above 64 mm counts as export. A defensive snow limit of 4,096 mm of water equivalent also sends excess to export. The [water tests](../district/tests/snow.rs) check the balance with equal weight for each sample, including edge samples. Melt transfers water between stores and contributes no new mass.
 
 ```text
-previous pore + previous pool + rain
-    = next pore + next pool + evaporation and transpiration + export
+previous pore + previous pool + previous snow + rain + snowfall
+    = next pore + next pool + next snow + evaporation and transpiration + export
 ```
 
-A millimetre across an interior 4 × 4 m square corresponds to 16 litres. The simulation's budget sums depths over the samples. It does not compute real island discharge. The retained wetness index blends 74% of the previous value with 26% of current saturation and pooling.
+A millimetre across an interior 4 × 4 m square corresponds to 16 litres. The simulation's budget sums depths over the samples. It does not compute real island discharge. The retained wetness index blends 74% of the previous value with 26% of current saturation and pooling. The model applies infiltration, drainage and evaporation once per tick, so it cannot resolve storm peaks. It omits sublimation, drifting, refreezing of pooled water, snow loads on buildings, groundwater, tides and sea-level rise.
 
 **Wear.** [Ground damage](../district/src/ecology.rs) accumulates from baseline fatigue, wetness, wet freeze–thaw exposure, root pressure, ponding and small local depressions. Asphalt, paving and the track bed resist damage differently. Organic debris and roots increase blockage. The next water tick uses that new porosity and clog state. The lines, moss and broken patches are fine-scale visual interpretations of a cell value.
+
+### What happens between water updates
+
+The [street sheen](../src/exposure.rs) estimates a thin film from the last eight simulated hours in five-minute segments. Liquid precipitation adds to a film capped at 0.45 mm. Wind, temperature and sunlight dry it. Snowfall alone does not wet the asphalt. This district-wide estimate only changes reflectivity and color, so returning to a time gives the same sheen without adding water twice to the balance. Local pools and snow deposits come from the last committed five-day state. Their outlines and the thickness of snow on roofs and parked vehicles are visual approximations. Walking height stays the same.
 
 ## One monthly update
 
@@ -61,12 +85,16 @@ The snapshot stores the event and final positions. During continuous playback th
 
 ## What the inspector can tell you
 
+The light access reading uses the same rays as the model, evaluated against the displayed heights before local tree shade. The percentage describes average annual access at the selected site. For older saves it reports the original fixed site estimate.
+
 The reticle samples model columns and surfaces along a ray. Fine fixtures, panes, foliage and individual chunks of rubble are outside that query. If no volume is hit, the fallback samples the nearby ground. Numbers correspond to the current simulation tick. Explanatory text highlights one active influence and does not establish a unique cause. The map shows site values. Actual cracks, stems and small puddle shapes are procedural geometry inside those sites.
 
 Every site accumulates a separate metal wear index over five-day intervals. Salt exposure increases toward the harbor. Rain, retained moisture, standing water and litter accelerate oxidation. This also weathers fixtures at planted sites where there is no pavement to crack. Point the inspector at the road or track bed to read the local index. Vehicles use this value to weather paint and window frames. Growth on them also depends on nearby grass, scrub and litter. Details such as the bakery's paper bags use the decay of their parent bay. The clock on the exchange is stopped. The live clock in the corner of the display belongs to the simulation.
 
 ## Reproducibility
 
-A seed and a site's or bay's identity determine the variation. Event samples also use the month or event time. No mutable random stream depends on camera direction, mesh build order, graphics preset or frame rate. The [timeline](../district/src/timeline.rs) restores an earlier state and integrates forward on rewind. A save contains the current state, not its entire history. A first rewind after a load may have to start at year zero. Snapshot version 2 includes the metal index. The program reconstructs that field for a version 1 review save by replaying the original seed and checks the remaining fields for exact agreement. Incompatible histories are rejected.
+A seed and a site's or bay's identity determine the variation. Event samples also use the month or event time. No mutable random stream depends on camera direction, mesh build order, graphics preset or frame rate. The [timeline](../district/src/timeline.rs) restores an earlier state and integrates forward on rewind. A save contains the current state. A first rewind after a load may have to start at year zero.
+
+New runs use snapshot version 3 with snow water equivalent in every cell. Version 2 saves keep the original fixed site lighting, daily-mean thermal forcing, liquid-only hydrology and freeze proxy through future advances, rewinds and saves. For version 1 review saves the loader replays that older model, reconstructs the missing metal index and checks the remaining state for exact agreement before continuing as version 2. Starting a fresh world uses version 3. Its winter conditions can change the later vegetation and failure sequence even with the same seed.
 
 The regression tests compare exact snapshots on the same build, including after serialization, reloading and different advance schedules, and check every trajectory endpoint in the default 500-year run. Cross-platform bit equality, compatibility with future file versions and identical rendered pixels across GPU drivers are outside these guarantees.

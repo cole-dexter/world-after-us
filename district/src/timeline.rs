@@ -2,7 +2,8 @@ use crate::*;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
-pub const SNAPSHOT_VERSION: u32 = 2;
+pub const SNAPSHOT_VERSION: u32 = 3;
+const LEGACY_VERSION: u32 = 2;
 pub const CHECKPOINT: u64 = 10 * YEAR;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -32,7 +33,7 @@ impl Snapshot {
     }
 
     pub fn validate(&self, map: &District) -> Result<(), &'static str> {
-        if self.version != SNAPSHOT_VERSION {
+        if !matches!(self.version, LEGACY_VERSION | SNAPSHOT_VERSION) {
             return Err("Unsupported snapshot version");
         }
         if self.seed != map.seed
@@ -43,7 +44,9 @@ impl Snapshot {
         {
             return Err("Invalid snapshot dimensions");
         }
-        if !self.cells.iter().all(Cell::valid) {
+        if !self.cells.iter().all(Cell::valid)
+            || (self.version == LEGACY_VERSION && self.cells.iter().any(|c| c.snow != 0.))
+        {
             return Err("Invalid ground state");
         }
         for (i, cell) in self.cells.iter().enumerate() {
@@ -145,11 +148,18 @@ pub struct Timeline {
     history: Vec<Option<Snapshot>>,
     transfers: Vec<f32>,
     previous: Vec<Cell>,
+    access: Option<access::Access>,
 }
 impl Timeline {
     pub fn new(seed: u64) -> Self {
+        Self::origin(seed, SNAPSHOT_VERSION)
+    }
+    fn origin(seed: u64, version: u32) -> Self {
         let map = Arc::new(District::new(seed));
-        let now = Snapshot::fresh(&map);
+        let mut now = Snapshot::fresh(&map);
+        now.version = version;
+        let access =
+            (version == SNAPSHOT_VERSION).then(|| access::Access::new(&map, &now.buildings));
         let mut history = vec![None; 1 + (LIMIT / CHECKPOINT) as usize];
         history[0] = Some(now.clone());
         Self {
@@ -158,10 +168,24 @@ impl Timeline {
             history,
             transfers: vec![0.; CELLS],
             previous: Vec::with_capacity(CELLS),
+            access,
         }
     }
     pub fn load(mut snapshot: Snapshot) -> Result<Self, &'static str> {
-        let mut t = Self::new(snapshot.seed);
+        let version = match snapshot.version {
+            1 | LEGACY_VERSION => LEGACY_VERSION,
+            SNAPSHOT_VERSION => SNAPSHOT_VERSION,
+            _ => return Err("Unsupported snapshot version"),
+        };
+        // A cold rewind must use the same hydrology as the loaded state.
+        let mut t = Self::origin(snapshot.seed, version);
+        if version == LEGACY_VERSION {
+            for cell in &mut snapshot.cells {
+                if cell.snow == -1. {
+                    cell.snow = 0.;
+                }
+            }
+        }
         if snapshot.version == 1 {
             // Only the metal field was absent in the first review builds.
             // It is one-way, so the historical values can be replayed from
@@ -172,7 +196,7 @@ impl Timeline {
             for cell in &mut snapshot.cells {
                 cell.metal = 0.;
             }
-            snapshot.version = SNAPSHOT_VERSION;
+            snapshot.version = LEGACY_VERSION;
             snapshot.validate(&t.map)?;
             t.seek(snapshot.seconds);
             for (cell, actual) in snapshot.cells.iter_mut().zip(&t.now.cells) {
@@ -185,8 +209,14 @@ impl Timeline {
         }
         snapshot.validate(&t.map)?;
         t.now = snapshot;
+        t.refresh_access();
         t.remember();
         Ok(t)
+    }
+    fn refresh_access(&mut self) {
+        if let Some(access) = &mut self.access {
+            access.refresh(&self.map, &self.now.buildings, false);
+        }
     }
     fn remember(&mut self) {
         if self.now.seconds.is_multiple_of(CHECKPOINT) {
@@ -213,15 +243,22 @@ impl Timeline {
                 .unwrap();
             if self.now.seconds > target || base.seconds > self.now.seconds {
                 self.now = base.clone();
+                self.refresh_access();
             }
         }
         let start = self.now.seconds / STEP;
         let count = (target / STEP - start).min(budget as u64);
+        let forcing = if self.now.version == LEGACY_VERSION {
+            climate::legacy_forcing
+        } else {
+            climate::forcing
+        };
         for tick in start..start + count {
             let met = forcing(self.map.seed, tick * STEP);
             let now = &mut self.now;
-            water_step(&self.map, &mut now.cells, met, &mut self.transfers);
-            for (site, cell) in self.map.sites.iter().zip(&mut now.cells) {
+            let sites = self.access.as_ref().map_or(&self.map.sites, |a| &a.sites);
+            water::route(sites, &mut now.cells, met, &mut self.transfers);
+            for (site, cell) in sites.iter().zip(&mut now.cells) {
                 weathering(site, cell, met);
             }
             now.seconds = (tick + 1) * STEP;
@@ -237,12 +274,13 @@ impl Timeline {
                     climate.wind = climate.wind.max(part.wind);
                 }
                 succession(
-                    &self.map.sites,
+                    sites,
                     &mut now.cells,
                     &mut self.previous,
                     climate,
                     now.seconds / MONTH,
                 );
+                let before = now.failures.len();
                 buildings_step(
                     &self.map,
                     &mut now.cells,
@@ -251,6 +289,9 @@ impl Timeline {
                     climate,
                     now.seconds,
                 );
+                if now.failures.len() != before {
+                    self.refresh_access();
+                }
                 self.remember();
             }
         }

@@ -32,6 +32,17 @@ fn main() {
         );
         t.now.validate(&t.map).unwrap();
     }
+    // Record the bakery event used by the native debris regression.
+    if let Some(event) = t.now.failures.iter().find(|event| {
+        let lot = &t.map.lots[event.lot];
+        (lot.block, lot.corner) == (9, 3)
+    }) {
+        println!(
+            "first bakery loss at day {} in bay {}",
+            event.time / DAY,
+            event.bay
+        );
+    }
     let before = t.now.clone();
     let start = Instant::now();
     t.seek(53 * YEAR + MONTH + 1337);

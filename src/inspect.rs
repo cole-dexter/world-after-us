@@ -82,7 +82,10 @@ pub fn read(eye: &Observer, s: &Session) -> Readout {
             let c = s.snapshot.cells[i];
             let site = s.map.sites[i];
             let [x, z] = center(i);
-            let why = if c.exposed {
+            let access = district::site_light(&s.map, &s.snapshot, i) * 100.;
+            let why = if c.snow > 0.1 {
+                "Snow stores water here until thaw releases it."
+            } else if c.exposed {
                 "The roof has gone. Water now soaks into rubble."
             } else if site.drain && c.clog > 0.41 {
                 "Debris at this grate slows the escape of water."
@@ -105,7 +108,7 @@ pub fn read(eye: &Observer, s: &Session) -> Readout {
                 } else {
                     site.surface.label().into()
                 },
-                coordinate: format!("CELL {i:04}    {x:+.0} / {z:+.0} M"),
+                coordinate: format!("CELL {i:04}  {x:+.0}/{z:+.0} M   LIGHT {access:.0}%"),
                 rows: [
                     ("Moisture", c.wet),
                     ("Damage", c.damage),
@@ -118,7 +121,11 @@ pub fn read(eye: &Observer, s: &Session) -> Readout {
                     ("Roots", c.roots),
                 ],
                 reason: why,
-                detail: format!("Pool {:.1} mm   /   Soil {:.2} m", c.pool, site.depth),
+                detail: if c.snow > 0.1 {
+                    format!("Snow water {:.1} mm  Pool {:.1} mm", c.snow, c.pool)
+                } else {
+                    format!("Pool {:.1} mm   /   Soil {:.2} m", c.pool, site.depth)
+                },
             }
         }
     }

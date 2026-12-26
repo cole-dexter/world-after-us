@@ -24,10 +24,11 @@ pub struct Weather {
     pub wind_ms: f32,
     pub daylight: f32,
     pub sun_height: f32,
+    pub declination: f32,
 }
 
-// Parabolic approximation for annual and diurnal forcing. Only presentation
-// code uses trigonometry, so the discrete simulation avoids platform libm drift.
+// Parabolic annual and diurnal temperature forcing. The solar path is
+// computed separately for the sky and the district's light access cache.
 fn peak(t: f32) -> f32 {
     let x = (t + 0.5).rem_euclid(1.) - 0.5;
     if x.abs() < 0.25 {
@@ -75,6 +76,20 @@ fn daily(seed: u64, day: u64) -> Day {
     }
 }
 
+// Blend the daily mean and cloud together through the morning. This keeps
+// the temperature continuous at midnight, including under a changing front.
+fn temperature(previous: Day, d: Day, hour: f32) -> f32 {
+    let blend = (hour / 8.).min(1.);
+    let cloud = previous.cloud + (d.cloud - previous.cloud) * blend;
+    previous.mean + (d.mean - previous.mean) * blend + (5. - 3. * cloud) * peak((hour - 15.) / 24.)
+}
+
+/// Fraction of precipitation falling as snow, from all snow at -1°C to
+/// all rain at +1°C. Applies to both precipitation particles and the pack.
+pub fn snow_fraction(temp_c: f32) -> f32 {
+    unit(0.5 - 0.5 * temp_c)
+}
+
 pub fn weather(seed: u64, seconds: u64) -> Weather {
     let t = START + seconds;
     let hour = (t % DAY) as f32 / 3600.;
@@ -83,15 +98,14 @@ pub fn weather(seed: u64, seconds: u64) -> Weather {
     let fraction = hour / 24.;
     let previous = daily(seed, day - 1);
     let blend = (fraction * 3.).min(1.);
-    let temp = previous.mean
-        + (d.mean - previous.mean) * blend
-        + (5. - 3. * d.cloud) * peak((hour - 15.) / 24.);
+    let temp = temperature(previous, d, hour);
     let rain = if hour >= d.onset && hour < d.onset + d.duration {
         d.rain / d.duration
     } else {
         0.
     };
-    let height = peak((hour - 12.) / 24.) * 0.66 + (d.summer - 0.5) * 0.46;
+    let declination = crate::declination((day % 360) as f32 + fraction);
+    let height = crate::solar_direction(hour, declination)[1];
     let cloud = previous.cloud + (d.cloud - previous.cloud) * blend;
     Weather {
         hour,
@@ -104,21 +118,25 @@ pub fn weather(seed: u64, seconds: u64) -> Weather {
         wind_ms: previous.wind + (d.wind - previous.wind) * blend,
         daylight: unit(height * 4. + 0.2),
         sun_height: height,
+        declination,
     }
 }
 
 #[derive(Default, Clone, Copy, Debug)]
 pub struct Forcing {
-    /// Five-day totals, in mm, and fraction of days with a freeze/thaw.
+    /// Liquid precipitation, water-equivalent snowfall and potential ET, mm.
     pub rain: f32,
+    pub snow: Snow,
     pub et: f32,
+    /// Thaw crossings per day, capped at one.
     pub frost: f32,
     pub growing: f32,
     pub warmth: f32,
     pub wind: f32,
 }
 
-pub fn forcing(seed: u64, start_seconds: u64) -> Forcing {
+// Keep the original arithmetic and operation order for old timelines.
+pub(crate) fn legacy_forcing(seed: u64, start_seconds: u64) -> Forcing {
     let start = start_seconds + START;
     let mut acc = Forcing::default();
     // Split storms between the two partial civil days at either end.
@@ -135,4 +153,151 @@ pub fn forcing(seed: u64, start_seconds: u64) -> Forcing {
         acc.wind = acc.wind.max(d.wind);
     }
     acc
+}
+
+// Temperature-index melt rates in mm of water per positive degree-day.
+// Four exposure classes keep the subdaily integration independent of cell count.
+const MELT_RATES: [f32; 4] = [1.75, 2.25, 2.75, 3.25];
+
+#[derive(Default, Clone, Copy, Debug)]
+struct Pack {
+    /// Snow deposited during this step that has survived subsequent melt.
+    remaining: f32,
+    /// Unused heat can remove snow present at the start but never later snow.
+    old_melt: f32,
+}
+
+#[derive(Default, Clone, Copy, Debug)]
+pub struct Snow {
+    pub snowfall: f32,
+    classes: [Pack; MELT_RATES.len()],
+}
+
+impl Snow {
+    // Each interval maps starting storage s to max(0, s + fall - melt).
+    // Composing those functions yields max(0, s - old_melt) + remaining.
+    // This is equivalent to an hourly sweep for every possible starting pack.
+    fn advance(&mut self, fall: f32, degree_days: f32) {
+        self.snowfall += fall;
+        for (pack, rate) in self.classes.iter_mut().zip(MELT_RATES) {
+            let next = pack.remaining + fall - rate * degree_days;
+            pack.remaining = next.max(0.);
+            pack.old_melt += (-next).max(0.);
+        }
+    }
+
+    pub(crate) fn melt(&self, initial: &mut f32, light: f32) -> f32 {
+        let i = ((unit(light) * MELT_RATES.len() as f32) as usize).min(MELT_RATES.len() - 1);
+        let pack = self.classes[i];
+        let old = pack.old_melt.min(*initial);
+        *initial = (*initial - old) + pack.remaining;
+        old + (self.snowfall - pack.remaining)
+    }
+}
+
+pub fn forcing(seed: u64, start_seconds: u64) -> Forcing {
+    let start = start_seconds + START;
+    let end = start + STEP;
+    let mut acc = Forcing::default();
+    let mut crossings = 0;
+    let mut previous = daily(seed, start / DAY - 1);
+    for day in start / DAY..=(end - 1) / DAY {
+        let d = daily(seed, day);
+        let mut a = start.saturating_sub(day * DAY) as f32 / 3600.;
+        let last = (end - day * DAY).min(DAY) as f32 / 3600.;
+        acc.wind = acc.wind.max(d.wind);
+        let mut temp = temperature(previous, d, a);
+        while a < last {
+            // At most one hour. Split exactly at the storm edges so that
+            // a partial hour contributes only the precipitation it receives.
+            let mut b = (a.floor() + 1.).min(last);
+            for edge in [d.onset, d.onset + d.duration] {
+                if edge > a {
+                    b = b.min(edge);
+                }
+            }
+            let next = temperature(previous, d, b);
+            crossings += u32::from(temp <= 0. && next > 0.);
+            let mid = (a + b) * 0.5;
+            let t = temperature(previous, d, mid);
+            let dt = (b - a) / 24.;
+            let precipitation = if a >= d.onset && a < d.onset + d.duration {
+                d.rain * ((b - a) / d.duration)
+            } else {
+                0.
+            };
+            let snow = snow_fraction(t) * precipitation;
+            acc.rain += precipitation - snow;
+            acc.snow.advance(snow, dt * t.max(0.));
+            let cloud = previous.cloud + (d.cloud - previous.cloud) * (mid / 8.).min(1.);
+            acc.et += dt * (0.45 + (0.16 * t).max(0.) * (1.25 - 0.58 * cloud));
+            acc.growing += dt * unit((t - 4.) / 15.) / 5.;
+            acc.warmth += dt * unit((t + 6.) / 25.) / 5.;
+            temp = next;
+            a = b;
+        }
+        previous = d;
+    }
+    acc.frost = unit(crossings as f32 / 5.);
+    acc
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unused_melt_cannot_remove_later_snowfall() {
+        let mut early_thaw = Snow::default();
+        early_thaw.advance(0., 5.);
+        early_thaw.advance(6., 0.);
+        let mut late_thaw = Snow::default();
+        late_thaw.advance(6., 0.);
+        late_thaw.advance(0., 5.);
+        let (mut first, mut second) = (2., 2.);
+        assert_eq!(early_thaw.melt(&mut first, 0.5), 2.);
+        assert_eq!(late_thaw.melt(&mut second, 0.5), 8.);
+        assert_eq!(first, 6.);
+        assert_eq!(second, 0.);
+    }
+
+    #[test]
+    fn compact_thaw_matches_explicit_interval_replay() {
+        let series = [
+            (1., 0.2),
+            (0., 1.3),
+            (8., 0.),
+            (2., 0.25),
+            (0., 3.),
+            (5., 0.1),
+        ];
+        let mut summary = Snow::default();
+        for (fall, heat) in series {
+            summary.advance(fall, heat);
+        }
+        for (i, rate) in MELT_RATES.iter().enumerate() {
+            for initial in [0., 1., 8., 10., 100.] {
+                let mut expected = initial;
+                for (fall, heat) in series {
+                    expected = (expected + fall - rate * heat).max(0.);
+                }
+                let mut actual = initial;
+                let melted = summary.melt(&mut actual, (i as f32 + 0.5) / MELT_RATES.len() as f32);
+                assert!((actual - expected).abs() < 1e-5);
+                assert!((initial + summary.snowfall - actual - melted).abs() < 1e-5);
+            }
+        }
+    }
+
+    #[test]
+    fn splitting_storm_phases_preserves_total_input() {
+        for seed in [0, crate::DEFAULT_SEED, u64::MAX] {
+            for start in (0..YEAR).step_by(STEP as usize) {
+                let current = forcing(seed, start);
+                let original = legacy_forcing(seed, start);
+                let error = current.rain + current.snow.snowfall - original.rain;
+                assert!(error.abs() < 0.0001);
+            }
+        }
+    }
 }
