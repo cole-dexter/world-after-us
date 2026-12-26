@@ -144,7 +144,7 @@ def package(args):
             )
             print("Extracted executable passed --verify")
             if args.display_test:
-                path = out / "bellwater.png"
+                path = out / f"{target}.png"
                 subprocess.run(
                     [restored, "--low", "--size", "800x450", "--capture", path],
                     cwd=restored.parent,

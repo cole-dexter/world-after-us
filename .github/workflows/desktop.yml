@@ -23,10 +23,13 @@ jobs:
         include:
           - runner: windows-2025
             target: x86_64-pc-windows-msvc
+            backend: dx12
           - runner: ubuntu-24.04
             target: x86_64-unknown-linux-gnu
+            backend: vulkan
           - runner: macos-15
             target: aarch64-apple-darwin
+            backend: metal
     runs-on: ${{ matrix.runner }}
     name: ${{ matrix.target }}
     timeout-minutes: 75
@@ -68,20 +71,24 @@ jobs:
       - name: Check lints
         if: runner.os == 'Linux'
         run: cargo clippy --workspace --all-targets --release --locked -- -D warnings
-      - name: Package and run the extracted binary
+      - name: Package and render from a clean extraction on Windows and macOS
         if: runner.os != 'Linux'
-        run: python scripts/package.py
+        env:
+          WGPU_BACKEND: ${{ matrix.backend }}
+          # Use the Windows software adapter so the test does not need a physical GPU.
+          WGPU_FORCE_FALLBACK_ADAPTER: ${{ runner.os == 'Windows' && '1' || '0' }}
+        run: python scripts/package.py --display-test
       - name: Package and render from a clean extraction
         if: runner.os == 'Linux'
         env:
-          WGPU_BACKEND: vulkan
+          WGPU_BACKEND: ${{ matrix.backend }}
         run: |
           export XDG_RUNTIME_DIR="$(mktemp -d)"
           xvfb-run -a -s "-screen 0 1280x720x24 -nolisten tcp" python3 scripts/package.py --display-test
       - name: Test the default Linux desktop launch with no flags
         if: runner.os == 'Linux'
         env:
-          WGPU_BACKEND: vulkan
+          WGPU_BACKEND: ${{ matrix.backend }}
         run: |
           export XDG_RUNTIME_DIR="$(mktemp -d)"
           xvfb-run -a -s "-screen 0 1920x1080x24 -nolisten tcp" python3 scripts/first_launch.py dist/*.zip dist/launch
@@ -96,6 +103,13 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           path: dist/*.sha256
+          archive: false
+          if-no-files-found: error
+          retention-days: 30
+      - name: Keep a native window capture for inspection
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: dist/${{ matrix.target }}.png
           archive: false
           if-no-files-found: error
           retention-days: 30
