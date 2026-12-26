@@ -114,4 +114,11 @@ python3 scripts/walkthrough.py "$app" dist/film --encode
 
 The commands require a display. In headless Linux prefix each command with `xvfb-run -a -s "$screen"` using the setup above. Choose a fresh output directory for each recording. A still exits once the settled window is written. The rehearsal records 13 frames across the route. The full pass records 768 native PNGs and encodes 32 seconds at 24 fps without audio. This is an offline capture. Playback rate says nothing about interactive performance. Allow several gigabytes of temporary space and substantial time on a software renderer.
 
+To keep the PNGs and encode later, omit `--encode` on the full pass. The following commands use the saved track and all 768 frames without opening another window. Move any previous MP4 out of the way first. The script refuses to overwrite it. FFmpeg needs the libx264 encoder. The resulting movie has one H.264 video stream with BT.709 color tags. Use the optional probe to check the stream, length and frame count.
+
+```sh
+python3 scripts/walkthrough.py --encode-only dist/film
+ffprobe -v error -show_entries stream=codec_name,nb_frames,duration,color_space,color_primaries,color_transfer dist/film/The-World-After-Us.mp4
+```
+
 The script sends a camera track to `--sequence`. The JSON contains `fps` and a `frames` list. Each entry specifies elapsed `seconds`, a one-based landmark `view`, and three-component `eye` and `focus` positions in metres. All entries use the live simulation. Lighting is eased between poses within a shot. Output is placed beside the JSON in a new folder with the extension `.frames`. The recorder refuses an existing output folder. Escape or Ctrl+Q cancels a pass.

@@ -4,7 +4,6 @@ import argparse
 import json
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import tempfile
 
@@ -69,19 +68,10 @@ def route():
     return frames
 
 
-def record(args):
-    if args.encode and not args.sample and shutil.which("ffmpeg") is None:
-        raise SystemExit(
-            "FFmpeg with libx264 is needed to encode the film. Omit --encode for PNGs."
-        )
-    frames = route()
-    if args.sample:
-        frames = [frames[n] for n in [0, 95, 96, 191, 192, 287, 351, 410, 527, 528, 647, 648, 767]]
-    folder = args.folder.resolve()
-    folder.mkdir(parents=True, exist_ok=True)
-    plan = folder / "bellwater.json"
+def capture(args, plan, track):
+    plan.parent.mkdir(parents=True, exist_ok=True)
     with plan.open("x") as f:
-        json.dump({"fps": FPS, "frames": frames}, f, separators=(",", ":"))
+        json.dump(track, f, separators=(",", ":"))
     with tempfile.TemporaryDirectory() as home:
         subprocess.run(
             [
@@ -98,32 +88,62 @@ def record(args):
             env=dict(os.environ, WORLD_AFTER_US_HOME=home),
             check=True,
         )
+
+
+def record(args):
+    folder = args.folder.resolve()
+    movie = folder / "The-World-After-Us.mp4"
+    if args.encode or args.encode_only:
+        if movie.exists():
+            raise SystemExit(f"{movie} already exists. Move it before encoding again.")
+        try:
+            encoders = subprocess.check_output(["ffmpeg", "-hide_banner", "-encoders"])
+        except (OSError, subprocess.CalledProcessError):
+            encoders = b""
+        if b"libx264" not in encoders.split():
+            raise SystemExit(
+                "FFmpeg with libx264 is needed to encode the film. Omit --encode for PNGs."
+            )
+    frames = route()
+    if args.sample:
+        frames = [frames[n] for n in [0, 95, 96, 191, 192, 287, 351, 410, 527, 528, 647, 648, 767]]
+    plan = folder / "bellwater.json"
+    track = {"fps": FPS, "frames": frames}
+    if args.encode_only:
+        try:
+            recorded = json.loads(plan.read_bytes())
+        except (OSError, ValueError):
+            recorded = None
+        if recorded != track:
+            raise SystemExit("This folder does not contain the full Bellwater camera track.")
+    else:
+        capture(args, plan, track)
     output = plan.with_suffix(".frames")
     for i in range(len(frames)):
         image = output / f"{i:06}.png"
         if not image.is_file() or image.stat().st_size < 30_000:
-            raise RuntimeError(f"Incomplete frame {image.name}")
+            raise SystemExit(f"Incomplete frame {image.name}")
     print(f"Verified {len(frames)} PNGs in {output}", flush=True)
-    if not args.sample and args.encode:
+    if args.encode or args.encode_only:
         subprocess.run(
             [
                 "ffmpeg",
                 "-v",
                 "error",
+                "-xerror",
                 "-n",
                 "-framerate",
                 str(FPS),
                 "-i",
                 output / "%06d.png",
+                "-frames:v",
+                str(len(frames)),
                 "-an",
                 "-vf",
-                "scale=in_range=full:out_range=limited:out_color_matrix=bt709",
-                "-color_primaries",
-                "bt709",
-                "-color_trc",
-                "bt709",
-                "-colorspace",
-                "bt709",
+                # FFmpeg 7 can discard output color options while negotiating
+                # the PNG conversion. Mark the converted frames themselves.
+                "scale=in_range=full:out_range=limited:out_color_matrix=bt709,"
+                "setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709",
                 "-metadata",
                 "title=The World After Us / Bellwater",
                 "-c:v",
@@ -136,7 +156,7 @@ def record(args):
                 "16",
                 "-movflags",
                 "+faststart",
-                folder / "The-World-After-Us.mp4",
+                movie,
             ],
             check=True,
         )
@@ -144,10 +164,17 @@ def record(args):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("executable", type=Path)
-    parser.add_argument("folder", type=Path, help="New folder for the camera track and PNGs")
+    parser.add_argument("executable", type=Path, nargs="?", help="Desktop app for recording")
+    parser.add_argument("folder", type=Path, help="Folder for the camera track and PNGs")
     parser.add_argument("--preset", choices=["low", "medium", "high"], default="medium")
     parser.add_argument("--size", default="1280x720")
-    parser.add_argument("--sample", action="store_true", help="Check the framing with 13 stills")
-    parser.add_argument("--encode", action="store_true", help="Also encode MP4 with FFmpeg")
-    record(parser.parse_args())
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--sample", action="store_true", help="Check the framing with 13 stills")
+    mode.add_argument("--encode", action="store_true", help="Also encode MP4 with FFmpeg")
+    mode.add_argument("--encode-only", action="store_true", help="Use a complete existing capture")
+    options = parser.parse_args()
+    if options.encode_only and options.executable:
+        parser.error("Use --encode-only with just the recording folder.")
+    if not options.encode_only and not options.executable:
+        parser.error("Recording needs both the executable and a new folder.")
+    record(options)

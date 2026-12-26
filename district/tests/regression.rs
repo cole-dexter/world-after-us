@@ -192,6 +192,20 @@ fn five_centuries_remain_bounded() {
         }
     }
     assert!(bounced);
+
+    // Start one second before the last decade. A fresh load has no cached
+    // future, so the end state must be reconstructed across both boundaries.
+    let final_bytes = serde_json::to_vec(&t.now).unwrap();
+    t.seek(LIMIT - CHECKPOINT - 1);
+    let bytes = serde_json::to_vec(&t.now).unwrap();
+    let mut cold = Timeline::load(serde_json::from_slice(&bytes).unwrap()).unwrap();
+    assert_eq!(cold.checkpoints(), 1);
+    assert!(!cold.seek_part(u64::MAX, 1));
+    assert_eq!(cold.now.seconds, LIMIT - CHECKPOINT);
+    assert_eq!(cold.checkpoints(), 2);
+    while !cold.seek_part(u64::MAX, 13) {}
+    assert_eq!(cold.checkpoints(), 3);
+    assert!(serde_json::to_vec(&cold.now).unwrap() == final_bytes);
 }
 
 #[test]

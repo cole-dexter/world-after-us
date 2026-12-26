@@ -92,6 +92,12 @@ profile_bellwater --high   --size 1280x720 --profile 24
 
 To repeat the route and transition timings, use the [three extracted-archive tests](BUILD.md#linux-desktop-regression). The interactive session and failure test write one JSON line per frame. Subtract the trace’s `wall` values at the requested and settled states. Use `age` and `target` in model seconds, `pending` for block work still needed, and `resident` for the three levels of detail.
 
+## Recording the walkthrough
+
+On the same VM, a full [camera pass](BUILD.md#still-images-and-film) with the [f1f8b36 desktop executable](https://github.com/cole-dexter/world-after-us/commit/f1f8b3607f0927a8a10c10696cb5692ef5950f44) took 1 hour 9 minutes 14 seconds including the first encode. Several CPU tests ran during this recording. The window ran at 1280 × 720 on Balanced. Recording waits for blocks to finish at each new date. Each spring afternoon from year 0 through 100 appears on the same stretch of track, followed by a roof view in year 148 and a walk in year 216.
+
+The 768 PNGs occupied 846.5 MiB. FFmpeg 7.1.5 encoded the same frames again with explicit BT.709 frame tags. The resulting silent H.264 file was 23.1 MiB. All frames decoded, the raw decoded pixels matched the first encode and each annual transition showed a distinct image. The 32-second duration describes video playback at 24 frames per second.
+
 ## Limits of this test
 
 The figures describe a virtual machine under variable CPU scheduling and a CPU implementation of Vulkan. Software-rendered interactions were visibly slow even on Low. A screenshot, an offline film and a test on a hosted runner do not measure playability on a midrange graphics card. Physical gamepad input, multiple monitors and actual desktop graphics cards remain outside this measurement. The gamepad tests simulate button and axis changes.
