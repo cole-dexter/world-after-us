@@ -1,5 +1,6 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 #![allow(clippy::too_many_arguments)]
+mod air;
 mod archive;
 mod args;
 mod camera;
@@ -9,6 +10,7 @@ mod diagnostics;
 mod hud;
 mod inspect;
 mod light;
+mod reflections;
 mod world;
 use archive::Archive;
 use args::Options;
@@ -68,7 +70,7 @@ fn main() -> AppExit {
             }),
             ..default()
         }))
-        .add_plugins(light::Atmospherics)
+        .add_plugins((light::Atmospherics, air::Air))
         .add_systems(Startup, (world::init, hud::init))
         .add_systems(
             Update,

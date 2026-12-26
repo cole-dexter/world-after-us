@@ -23,10 +23,13 @@ pub enum Finish {
     Shade,
     Leaf,
     Herb,
+    Moss,
+    Pond,
+    Evergreen,
     Sign,
 }
-pub const FINISHES: [Finish; 11] = [
-    Stone, Brick, Road, Metal, Glass, Water, Pane, Shade, Leaf, Herb, Sign,
+pub const FINISHES: [Finish; 14] = [
+    Stone, Brick, Road, Metal, Glass, Water, Pane, Shade, Leaf, Herb, Moss, Pond, Evergreen, Sign,
 ];
 use Finish::*;
 

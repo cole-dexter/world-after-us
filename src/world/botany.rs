@@ -174,7 +174,7 @@ pub fn prototype(variety: usize, detail: Detail) -> Vec<(Finish, Mesh)> {
                 v[0] += d * 0.24;
                 v[2] -= d * 0.33;
                 m.square(
-                    Leaf,
+                    if variety == 2 { Evergreen } else { Leaf },
                     v,
                     [normal; 4],
                     stamp(0, 1),
@@ -194,10 +194,16 @@ pub fn tuft(m: &mut Canvas, p: Vec3, h: f32, rng: &mut Rng, kind: usize) {
         2 => ink(0x688d4b),
         _ => ink(0x5a8346),
     } * rng.range(0.71, 1.46);
-    let y = Vec3::Y * h;
+    let lean = rng.dir() * h * rng.range(0.07, 0.43);
+    let y = Vec3::Y * h + lean;
     for across in [d, d.cross(Vec3::Y)] {
         let normal = (Vec3::Y + across * 0.27).normalize();
-        let v = points(p + y * 0.464, across * h * rng.range(0.96, 1.32), y);
+        let width = if kind == 0 {
+            rng.range(1.35, 2.25)
+        } else {
+            rng.range(0.96, 1.54)
+        };
+        let v = points(p + y * 0.487, across * h * width, y);
         m.square(
             Herb,
             v,
@@ -225,29 +231,36 @@ pub fn understory(m: &mut Canvas, s: Scene) {
         let pit = site.surface == Surface::Planter;
         let strength = (cell.grass * 1.14 + cell.scrub * 0.99 + cell.litter * 0.45).min(1.);
         let cover = if pit { 0.63 + cell.damage * 1.2 } else { 1.82 };
-        let tint = ink(0x6f813e).lerp(ink(0x544936), cell.litter.min(0.8));
+        let tint = ink(0x789542).lerp(ink(0x685533), (cell.litter * 0.84).min(0.82));
         if strength > 0.1 && (!garden || !s.far()) {
             for _ in 0..(if s.near() { 5 } else { 2 }) {
                 let p = center
                     + rng.dir() * rng.range(0., cover * 0.85)
                     + Vec3::Y * rng.range(0.02, 0.033);
                 let size = vec2(rng.range(0.54, 1.18), rng.range(0.47, 1.25)) * cover * strength;
-                m.patch(
-                    Stone,
-                    p,
-                    size,
-                    if s.near() { 10 } else { 6 },
-                    rng.0,
-                    tint * rng.range(0.52, 1.05),
+                let across = rng.dir();
+                m.square(
+                    Moss,
+                    points(
+                        p,
+                        across * size.x * 2.61,
+                        Vec3::Y.cross(across) * size.y * 2.61,
+                    ),
+                    [Vec3::Y; 4],
+                    stamp(0, 1),
+                    [tint * rng.range(0.66, 1.29); 4],
                 );
             }
         }
         if s.far() {
             continue;
         }
-        let count = if s.near() { 30. } else { 7. };
-        for _ in 0..(count * strength) as usize {
-            let p = center + vec3(rng.range(-cover, cover), 0.024, rng.range(-cover, cover));
+        let count = if s.near() { 44. } else { 10. };
+        for n in 0..(count * strength) as usize {
+            // Give each tuft its own random stream, so new flowers never
+            // move the other plants when a threshold or a LOD changes.
+            let mut rng = Rng(hash(site.key ^ 8_121 ^ (n as u64 * 451)));
+            let p = center + vec3(rng.range(-cover, cover), 0.021, rng.range(-cover, cover));
             let shrub = rng.f() < cell.scrub * 0.28;
             let kind = if shrub {
                 1
@@ -262,23 +275,66 @@ pub fn understory(m: &mut Canvas, s: Scene) {
                 rng.range(0.18, 0.69) * (0.48 + cell.grass) * (0.58 + site.depth.min(1.) * 0.49)
             };
             tuft(m, p, h, &mut rng, kind);
-            if s.near() && rng.f() < 0.23 && !shrub {
-                let petals = rgb(
-                    &[0xffc33c, 0xffe668, 0xfef5dd, 0xd3b6df, 0xf4a459],
-                    site.key,
-                );
+            if s.near() && h > 0.22 {
+                m.shade(p + Vec3::Y * 0.022, h * 1.69, h * 1.56, 0.54);
+            }
+            if s.near() && rng.f() < 0.112 && !shrub {
+                let petals = 1.31
+                    * rgb(
+                        &[0xffc33c, 0xffe668, 0xfef5dd, 0xd3b6df, 0xf4a459],
+                        site.key,
+                    );
                 for _ in 0..3 {
-                    let bottom = p + rng.dir() * rng.range(0., 0.22);
-                    let head = bottom + rng.dir() * 0.1 + Vec3::Y * h * rng.range(0.82, 1.3);
+                    let bottom = p + rng.dir() * rng.range(0., 0.24);
+                    let head = bottom + rng.dir() * 0.1 + Vec3::Y * h * rng.range(0.84, 1.42);
+                    let stem = head - bottom;
                     m.rect(
                         Stone,
-                        (bottom + head) * 0.5,
-                        Vec3::X * 0.011,
-                        head - bottom,
-                        ink(0x849133),
+                        bottom + stem * 0.5,
+                        Vec3::X * 0.009,
+                        stem,
+                        ink(0x7e932f),
                     );
-                    m.tube(Sign, head, head + Vec3::Y * 0.058, 0.03, 0.07, 5, petals);
-                    m.ground(Sign, head + Vec3::Y * 0.058, 0.086, 0.083, petals * 1.26);
+                    m.rect(
+                        Stone,
+                        bottom + stem * 0.5,
+                        Vec3::NEG_Z * 0.009,
+                        stem,
+                        ink(0x81963b),
+                    );
+                    let r = rng.range(0.039, 0.067);
+                    let axis = (Vec3::Y + rng.dir() * rng.range(0.15, 1.14)).normalize();
+                    let u = axis.any_orthonormal_vector();
+                    let v = axis.cross(u);
+                    for k in 0..5 {
+                        let (sn, cs) = (TAU * k as f32 / 5.).sin_cos();
+                        let out = (u * cs + v * sn) * r;
+                        let edge = axis.cross(out) * 0.36;
+                        let up = axis * rng.range(0.011, 0.032);
+                        let mid = head + out * 0.59 + up * 0.3;
+                        let points = [head, mid - edge, head + out + up, mid + edge];
+                        m.square(
+                            Sign,
+                            points,
+                            [axis; 4],
+                            stamp(0, 1),
+                            [petals, petals, petals * 1.36, petals],
+                        );
+                        m.square(
+                            Sign,
+                            [points[0], points[3], points[2], points[1]],
+                            [axis; 4],
+                            stamp(0, 1),
+                            [petals * 0.82; 4],
+                        );
+                    }
+                    m.ground(
+                        Sign,
+                        head + Vec3::Y * 0.009,
+                        r * 0.62,
+                        r * 0.62,
+                        ink(0xffb533),
+                    );
                 }
             }
         }

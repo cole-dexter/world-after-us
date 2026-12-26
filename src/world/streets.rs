@@ -386,13 +386,16 @@ pub fn wet(m: &mut Canvas, s: Scene) {
         let [x, z] = center(i);
         let size = (c.pool * 0.069).min(1.72);
         let p = vec3(x, site.surface.height() + 0.036 + c.pool * 0.00032, z);
-        m.patch(
-            Water,
-            p,
-            vec2(1.41, 0.92) * size,
-            16,
-            site.key,
-            ink(0x789390),
+        let mut rng = Rng(site.key ^ 70_666);
+        let axis = rng.dir();
+        let rim = size * 2.52;
+        let color = ink(0x516772).lerp(ink(0x49402f), c.litter * 0.44);
+        m.square(
+            Pond,
+            points(p, axis * rim * 1.35, Vec3::Y.cross(axis) * rim),
+            [Vec3::Y; 4],
+            stamp(0, 1),
+            [color * 0.6, color * 0.88, color, color * 1.13],
         );
     }
 }

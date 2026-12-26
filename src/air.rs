@@ -1,0 +1,195 @@
+//! One static, camera-relative particle mesh. The shader advances drops and
+//! flakes in world space and checks the live roof elevation below each one.
+use crate::{
+    archive::{Quality, Settings},
+    clock::Session,
+    controls::{Interface, Page},
+};
+use bevy::{
+    asset::{AssetPath, RenderAssetUsages, embedded_asset, embedded_path},
+    camera::visibility::NoFrustumCulling,
+    light::NotShadowCaster,
+    mesh::Indices,
+    prelude::*,
+    reflect::TypePath,
+    render::render_resource::{
+        AsBindGroup, Extent3d, PrimitiveTopology, ShaderType, TextureDimension, TextureFormat,
+    },
+    shader::ShaderRef,
+};
+use district::{CELL_M, CURB_M, FLOOR_M, H, HALF_X, HALF_Z, W, center, sample, weather};
+
+const DROPS: usize = 4800;
+
+#[derive(Debug, Clone, ShaderType, Default)]
+struct Conditions {
+    // Seconds of visual motion, m/s wind, fraction of drops, snow fraction.
+    fall: Vec4,
+    // Offset of first sample, cell spacing, roof encoding range.
+    map: Vec4,
+    // Radiance and opacity.
+    light: Vec4,
+}
+
+#[derive(Debug, Clone, TypePath, Asset, AsBindGroup)]
+struct Drizzle {
+    #[uniform(0)]
+    data: Conditions,
+    #[texture(1)]
+    roof: Handle<Image>,
+}
+
+impl Material for Drizzle {
+    fn vertex_shader() -> ShaderRef {
+        ShaderRef::Path(
+            AssetPath::from_path_buf(embedded_path!("air.wesl")).with_source("embedded"),
+        )
+    }
+    fn fragment_shader() -> ShaderRef {
+        Self::vertex_shader()
+    }
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Blend
+    }
+    fn enable_prepass() -> bool {
+        false
+    }
+    fn enable_shadows() -> bool {
+        false
+    }
+}
+
+pub struct Air;
+impl Plugin for Air {
+    fn build(&self, app: &mut App) {
+        embedded_asset!(app, "air.wesl");
+        app.add_plugins(MaterialPlugin::<Drizzle>::default())
+            .add_systems(Startup, start)
+            .add_systems(Update, update.after(crate::controls::input));
+    }
+}
+
+fn particles() -> Mesh {
+    let mut coords = Vec::with_capacity(DROPS * 4);
+    let mut uv = Vec::with_capacity(DROPS * 4);
+    let mut indices = Vec::with_capacity(DROPS * 6);
+    for d in 0..DROPS {
+        let k = d as u64 * 5;
+        let v = d as u32 * 4;
+        let p = [sample(k), sample(k + 1), sample(k + 2)];
+        coords.extend([p; 4]);
+        uv.extend([[-1f32, -1.], [1., -1.], [1., 1.], [-1., 1.]]);
+        indices.extend([v, v + 1, v + 2, v, v + 2, v + 3]);
+    }
+    Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::RENDER_WORLD,
+    )
+    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, coords)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
+    .with_inserted_indices(Indices::U32(indices))
+}
+
+fn heights(session: &Session) -> Vec<u8> {
+    session
+        .map
+        .sites
+        .iter()
+        .enumerate()
+        .map(|(i, site)| {
+            let [x, z] = center(i);
+            let height = site
+                .lot
+                .map(|id| {
+                    let k = session.map.lots[id].bay(x, z);
+                    CURB_M + session.snapshot.buildings[id][k].levels as f32 * FLOOR_M
+                })
+                .unwrap_or_else(|| site.surface.height());
+            (height * 8.).round() as u8
+        })
+        .collect()
+}
+
+fn start(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<Drizzle>>,
+    mut images: ResMut<Assets<Image>>,
+    session: Res<Session>,
+) {
+    let roof = images.add(Image::new(
+        Extent3d {
+            width: W as u32,
+            height: H as u32,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        heights(&session),
+        TextureFormat::R8Unorm,
+        RenderAssetUsages::default(),
+    ));
+    commands.spawn((
+        Mesh3d(meshes.add(particles())),
+        MeshMaterial3d(materials.add(Drizzle {
+            data: default(),
+            roof,
+        })),
+        Visibility::Hidden,
+        NoFrustumCulling,
+        NotShadowCaster,
+    ));
+}
+
+#[derive(Default)]
+struct AirState {
+    roof: Option<(u64, usize)>,
+    phase: f32,
+}
+fn update(
+    particles: Single<(&MeshMaterial3d<Drizzle>, &mut Visibility)>,
+    mut state: Local<AirState>,
+    mut materials: ResMut<Assets<Drizzle>>,
+    mut images: ResMut<Assets<Image>>,
+    session: Res<Session>,
+    settings: Res<Settings>,
+    ui: Res<Interface>,
+    clock: Res<Time<Real>>,
+) {
+    let w = weather(session.map.seed, session.shown);
+    let (handle, mut visible) = particles.into_inner();
+    if w.rain_mm_h == 0. {
+        if *visible != Visibility::Hidden {
+            *visible = Visibility::Hidden;
+        }
+        return;
+    }
+    if *visible != Visibility::Visible {
+        *visible = Visibility::Visible;
+    }
+    let Some(mut drops) = materials.get_mut(&handle.0) else {
+        return;
+    };
+    let key = (session.generation, session.snapshot.failures.len());
+    if state.roof != Some(key) {
+        if let Some(mut roof) = images.get_mut(&drops.roof) {
+            roof.data = Some(heights(&session));
+        }
+        state.roof = Some(key);
+    }
+    if settings.motion && !session.dial.paused && ui.page == Page::World {
+        state.phase = (state.phase + clock.delta_secs().min(0.25)) % 4096.;
+    }
+    let amount = match settings.quality {
+        Quality::Low => 0.57,
+        Quality::Medium => 0.85,
+        Quality::High => 1.,
+    };
+    let density = (0.21 + 0.41 * w.rain_mm_h).min(1.) * amount;
+    let snow = (0.5 - w.temp_c * 0.5).clamp(0., 1.);
+    let light = Vec3::new(0.63, 0.76, 0.88).lerp(Vec3::ONE, snow) * (0.15 + 0.87 * w.daylight);
+    drops.data = Conditions {
+        fall: Vec4::new(state.phase, w.wind_ms, density, snow),
+        map: Vec4::new(HALF_X, HALF_Z, CELL_M, 255. / 8.),
+        light: light.extend(0.29 + 0.38 * snow),
+    };
+}

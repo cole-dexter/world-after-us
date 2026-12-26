@@ -7,6 +7,7 @@ pub const HELP: &str = "The World After Us
   --seed N                Choose a deterministic district
   --year 0..500           Start at an anniversary
   --days N                Advance by additional days
+  --hours N               Advance by additional hours
   --view 1..6             Start at a particular viewpoint
   --size WIDTHxHEIGHT     Window dimensions
   --low | --medium | --high
@@ -65,6 +66,7 @@ impl Options {
                 "--high" => out.quality = Some(Quality::High),
                 "--year" => out.t = out.t.saturating_add(number(next()?)?.saturating_mul(YEAR)),
                 "--days" => out.t = out.t.saturating_add(number(next()?)?.saturating_mul(DAY)),
+                "--hours" => out.t = out.t.saturating_add(number(next()?)?.saturating_mul(3600)),
                 "--seed" => out.seed = number(next()?)?,
                 "--view" => {
                     let n = number(next()?)?;

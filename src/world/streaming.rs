@@ -147,6 +147,7 @@ pub fn verify_meshes(map: &District, state: &Snapshot) -> usize {
     }
     let mut m = Canvas::default();
     horizon::coastline(&mut m);
+    harbour::build(&mut m);
     n + check(&m.bake())
 }
 
@@ -176,6 +177,12 @@ pub fn init(
             NotShadowCaster,
         ));
     }
+    // The breakwater has its own bounds and is culled from street views.
+    let mut wharf = Canvas::default();
+    harbour::build(&mut wharf);
+    for (f, mesh) in wharf.bake() {
+        commands.spawn((Mesh3d(meshes.add(mesh)), MeshMaterial3d(palette.handle(f))));
+    }
     commands.insert_resource(palette);
     commands.insert_resource(Forest(forest));
     commands.init_resource::<Stream>();
@@ -201,7 +208,7 @@ fn lod(distance: f32, preset: Quality, previous: Option<Detail>) -> Option<Detai
 fn distance(pos: Vec3, block: usize) -> f32 {
     let [x, z] = block_center(block);
     let d = (pos - Vec3::new(x, 0., z)).abs() - Vec3::new(30., 20., 30.);
-    d.max(Vec3::ZERO).length()
+    (d.max(Vec3::ZERO) * Vec3::new(1., 0.59, 1.)).length()
 }
 fn retire(zone: &mut Resident, commands: &mut Commands) {
     for entity in zone.geometry.drain(..) {
@@ -266,8 +273,10 @@ pub fn stream(
                     zone.vertices += mesh.count_vertices();
                     let mut e = commands
                         .spawn((Mesh3d(meshes.add(mesh)), MeshMaterial3d(palette.handle(f))));
-                    if matches!(f, Finish::Pane | Finish::Shade | Finish::Herb)
-                        || built.version.detail == Detail::Far
+                    if matches!(
+                        f,
+                        Finish::Pane | Finish::Shade | Finish::Herb | Finish::Moss
+                    ) || built.version.detail == Detail::Far
                     {
                         e.insert(NotShadowCaster);
                     }
@@ -283,7 +292,9 @@ pub fn stream(
                         if tree.detail == Detail::Far {
                             e.insert(NotShadowCaster);
                         }
-                        if *f == Finish::Leaf && tree.detail == Detail::Near {
+                        if matches!(f, Finish::Leaf | Finish::Evergreen)
+                            && tree.detail == Detail::Near
+                        {
                             let p = tree.transform.translation;
                             e.insert(Crown {
                                 home: tree.transform.rotation,

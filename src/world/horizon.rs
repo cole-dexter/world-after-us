@@ -100,23 +100,6 @@ pub fn coastline(m: &mut Canvas) {
             rgb(&[0x918882, 0x716f68, 0x8e9590, 0x747e80], rng.0),
         );
     }
-    for z in [-52., -6., 28., 77.] {
-        let p = vec3(156., -1.12, z);
-        m.block(Stone, p, vec3(43., 1.89, 12.), ink(0x735c47));
-        for dx in [-18., 18.] {
-            for dz in [-4.8, 4.8] {
-                m.tube(
-                    Stone,
-                    p + vec3(dx, 0., dz),
-                    p + vec3(dx, 2.21, dz),
-                    0.53,
-                    0.43,
-                    7,
-                    ink(0x4c392c),
-                );
-            }
-        }
-    }
     let p = vec3(188., 0., -98.);
     m.tube(
         Stone,

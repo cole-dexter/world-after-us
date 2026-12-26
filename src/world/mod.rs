@@ -3,6 +3,7 @@
 //! while their block (and relevant level of detail) is resident.
 mod architecture;
 mod botany;
+mod harbour;
 mod horizon;
 mod letters;
 mod mesh;

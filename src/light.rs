@@ -46,12 +46,24 @@ impl Plugin for Atmospherics {
         embedded_asset!(app, "sky.wesl");
         app.add_plugins(MaterialPlugin::<Sky>::default())
             .add_systems(Startup, setup)
-            .add_systems(Update, (quality, daylight).chain());
+            .add_systems(
+                Update,
+                (quality, daylight, crate::reflections::refresh)
+                    .chain()
+                    .after(crate::controls::input),
+            );
     }
 }
-fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut skies: ResMut<Assets<Sky>>) {
+fn setup(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut skies: ResMut<Assets<Sky>>,
+    mut images: ResMut<Assets<Image>>,
+    session: Res<Session>,
+) {
     commands.spawn((
         Camera3d::default(),
+        crate::reflections::probe(&mut images, &session),
         Hdr,
         Msaa::Off,
         Fxaa::default(),
@@ -163,6 +175,7 @@ fn daylight(
     session: Res<Session>,
     settings: Res<Settings>,
     mut ambient: ResMut<GlobalAmbientLight>,
+    mut probe: Single<&mut EnvironmentMapLight>,
     mut sunlight: Single<(&mut DirectionalLight, &mut Transform)>,
     mut fog: Single<&mut DistanceFog>,
     sky: Single<&MeshMaterial3d<Sky>>,
@@ -200,7 +213,8 @@ fn daylight(
         vec3(0.39, 0.61, 1.).lerp(vec3(1., 0.763, 0.466).lerp(vec3(1., 0.45, 0.2), dusk), day),
     );
     sun.illuminance = (8020. * day + 160. * night) * (1. - 0.92 * cloud.powi(2));
-    ambient.brightness = 102. + day * (482. + 370. * cloud);
+    probe.intensity = 55. + day * (1060. - 290. * cloud);
+    ambient.brightness = 92. + day * (431. + 339. * cloud);
     ambient.color = paint(vec3(0.37, 0.54, 0.81).lerp(vec3(0.61, 0.804, 1.), day));
     let horizon = vec3(0.043, 0.067, 0.117)
         .lerp(
@@ -250,7 +264,7 @@ fn daylight(
     };
     tint(
         Finish::Leaf,
-        paint(season).with_alpha(0.39 + 0.61 * (w.summer * 2.4).min(1.)),
+        paint(season).with_alpha(0.26 + 0.74 * (w.summer * 2.4).min(1.)),
         0.85,
     );
     tint(Finish::Herb, paint(season), 0.89);

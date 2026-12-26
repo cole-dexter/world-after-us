@@ -20,18 +20,36 @@ pub struct Palette(pub [Handle<StandardMaterial>; FINISHES.len()]);
 
 impl Palette {
     pub fn new(images: &mut Assets<Image>, materials: &mut Assets<StandardMaterial>) -> Self {
+        let leaves = images.add(foliage(true));
         let mut make = |kind| {
             let mut surface = StandardMaterial {
                 perceptual_roughness: 0.86,
                 ..default()
             };
             match kind {
-                Leaf | Herb => {
-                    surface.base_color_texture = Some(images.add(foliage(kind == Leaf)));
+                Leaf | Herb | Evergreen => {
+                    surface.base_color_texture = Some(if kind == Herb {
+                        images.add(foliage(false))
+                    } else {
+                        leaves.clone()
+                    });
                     surface.alpha_mode = AlphaMode::Mask(0.38);
                     surface.cull_mode = None;
                     surface.reflectance = 0.24;
                     surface.double_sided = false;
+                }
+                Pond => {
+                    surface.base_color_texture = Some(images.add(ground_cover(true)));
+                    surface.normal_map_texture = Some(images.add(surface_maps(Water).1));
+                    surface.alpha_mode = AlphaMode::Blend;
+                    surface.perceptual_roughness = 0.14;
+                    surface.metallic = 0.12;
+                    surface.reflectance = 0.65;
+                }
+                Moss => {
+                    surface.base_color_texture = Some(images.add(ground_cover(false)));
+                    surface.alpha_mode = AlphaMode::Mask(0.46);
+                    surface.reflectance = 0.14;
                 }
                 Shade => {
                     surface.base_color_texture = Some(images.add(radial()));
@@ -216,6 +234,48 @@ fn surface_maps(kind: Finish) -> (Image, Image) {
     )
 }
 
+/// An irregular mat of soil and moss. Its alpha-tested edge avoids sorting
+/// several thousand overlapping translucent decals across block boundaries.
+fn ground_cover(water: bool) -> Image {
+    const S: usize = 256;
+    let mut data = Vec::with_capacity(S * S * 4);
+    for y in 0..S {
+        for x in 0..S {
+            let p = vec2(x as f32 + 0.5, y as f32 + 0.5) / S as f32;
+            let edge = 1. - (p * 2. - Vec2::ONE).length();
+            let wet = noise(p, 7);
+            let clump = noise(p, 23);
+            let twig = noise(p, 76);
+            let grain = sample((x + y * S) as u64);
+            let density = edge
+                + (wet - 0.5) * 0.56
+                + (clump - 0.5) * 0.38
+                + (twig - 0.5) * 0.25
+                + (grain - 0.5) * 0.29;
+            let alpha = (0.5 + 6. * (density - 0.22)).clamp(0., 1.) * (edge * 20.).clamp(0., 1.);
+            if water {
+                let meniscus = (0.5
+                    + 4.3
+                        * (edge + 0.57 * (wet - 0.5) + 0.24 * (clump - 0.5) + 0.06 * (twig - 0.5)
+                            - 0.29))
+                    .clamp(0., 1.);
+                let a = (225. * meniscus * (10. * edge).clamp(0., 1.)) as u8;
+                let c = (205. + 29. * wet + 12. * clump) as u8;
+                data.extend([c, c, c, a]);
+                continue;
+            }
+            let value = 103. + wet * 44. + clump * 49. + twig * 35. + grain * 54.;
+            data.extend([
+                (value + 19. * wet) as u8,
+                value as u8,
+                (value * 0.9) as u8,
+                (255. * alpha) as u8,
+            ]);
+        }
+    }
+    image(S, data, false, true)
+}
+
 fn radial() -> Image {
     let mut pixels = Vec::new();
     for y in 0..64 {
@@ -252,7 +312,8 @@ impl Brush {
                 if u * u + w * w < 1. {
                     let i = (y as usize * SIDE + x as usize) * 4;
                     let n = (tone * (1. - 0.11 * w - 0.06 * u.abs())) as u8;
-                    self.pixels[i..i + 4].copy_from_slice(&[n, n, n, 255]);
+                    let opacity = (117. + tone * 0.61) as u8;
+                    self.pixels[i..i + 4].copy_from_slice(&[n, n, n, opacity]);
                 }
             }
         }
@@ -281,19 +342,26 @@ fn foliage(tree: bool) -> Image {
             let (s, c) = (i as f32 * 2.39996).sin_cos();
             let q = p + vec2(c, s) * rng.range(30., 177.);
             brush.stroke(p, q, 2.4, 96.);
-            brush.spray(&mut rng, q, 61., 146);
+            brush.spray(&mut rng, q, 62., 91);
+            for _ in 0..3 {
+                let tilt = rng.range(0., TAU);
+                let (sn, cs) = tilt.sin_cos();
+                let r = (q + vec2(cs, sn) * 68.).clamp(Vec2::splat(40.), Vec2::splat(472.));
+                brush.stroke(q, r, 1.65, 89.);
+                brush.spray(&mut rng, r, 23., 23);
+            }
         }
     } else {
-        for i in 0..82 {
-            let p = vec2(rng.range(63., 192.), 251.);
+        for i in 0..56 {
+            let p = vec2(rng.range(44., 201.), 253.);
             let q = vec2(
                 (p.x + rng.range(-66., 66.)).clamp(6., 247.),
                 rng.range(22., 194.),
             );
             let m = vec2(p.x * 0.7 + q.x * 0.3, p.y * 0.4 + q.y * 0.6);
             let k = rng.range(147., 261.);
-            brush.stroke(p, m, 2.5, k * 0.82);
-            brush.stroke(m + (p - m) * 0.31, q, rng.range(1., 3.), k);
+            brush.stroke(p, m, 1.86, k * 0.82);
+            brush.stroke(m + (p - m) * 0.31, q, rng.range(0.75, 2.1), k);
             if i % 7 == 0 {
                 brush.stroke(q, q + (q - m).normalize_or_zero() * 15., 2.5, 255.);
             }
