@@ -10,7 +10,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1] / "assets" / "scans"
 CDN = "https://dl.polyhaven.org/file/ph-assets/"
 SKY = "kloofendal_48d_partly_cloudy_puresky"
-HDR_SHA = "5244534e9cf5b606f2ff513aa00ddb161b0a4826ffd88a0d3bd03ac29247d198"
+HDR_SHA = "3061c00a16ecae748e84fd6c44c04804f539c118bb66325db858bad87b11bf88"
 
 
 def download(path, expected):
@@ -23,15 +23,21 @@ def download(path, expected):
 
 
 def hemisphere():
-    # Same upper hemisphere as the source, stored with an sRGB transfer.
-    # Rebuilding byte for byte requires ImageMagick 7.1.1-43 Q16 and matching JPEG libs.
-    hdr = download(f"HDRIs/hdr/2k/{SKY}_2k.hdr", HDR_SHA)
+    # Reduce one stop in linear HDR before quantisation to retain cloud relief.
+    # Rebuilding byte for byte requires FFmpeg 7.1.5, ImageMagick 7.1.1-43 Q16 and matching JPEG libs.
+    hdr = download(f"HDRIs/hdr/4k/{SKY}_4k.hdr", HDR_SHA)
     with tempfile.TemporaryDirectory() as temp:
         src = Path(temp) / "sky.hdr"
         dst = Path(temp) / "sky.jpg"
         src.write_bytes(hdr)
+        linear = Path(temp) / "sky.ppm"
         subprocess.run(
-            ["magick", src, "-crop", "2048x512+0+0", "+repage", "-colorspace", "sRGB",
+            ["ffmpeg", "-nostdin", "-loglevel", "error", "-i", src,
+             "-vf", "crop=4096:1024:0:0,exposure=exposure=-1,format=rgb48be",
+             "-vcodec", "ppm", "-frames:v", "1", linear], check=True
+        )
+        subprocess.run(
+            ["magick", linear, "-set", "colorspace", "RGB", "-colorspace", "sRGB",
              "-quality", "96", dst], check=True
         )
         return dst.read_bytes()

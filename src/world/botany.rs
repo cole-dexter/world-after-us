@@ -1,4 +1,5 @@
 //! Reusable crown and trunk meshes, undergrowth and climbing plants.
+mod wood;
 use super::{
     Detail, Scene,
     mesh::{Finish::*, *},
@@ -84,84 +85,84 @@ pub fn trees(m: &mut Canvas, s: Scene) -> Vec<Tree> {
     trees
 }
 
-/// The same bent centreline gives us both the trunk skin and the graft
-/// positions. Align UVs with the grain and flare into ridges at the roots.
-fn trunk(m: &mut Canvas, axis: &[Vec3; 7], girth: f32, bark: Vec3, detail: Detail) {
-    if detail == Detail::Far {
-        for (a, b, r, s) in [(0, 2, 0.25, 0.17), (2, 4, 0.17, 0.11), (4, 6, 0.11, 0.02)] {
-            m.tube(Bark, axis[a], axis[b], r * girth, s * girth, 4, bark);
-        }
-        return;
-    }
-    let sides = if detail == Detail::Near { 12 } else { 5 };
-    let radius = [0.39, 0.23, 0.18, 0.154, 0.113, 0.072, 0.016];
-    let value = [0.43, 0.82, 1.0, 0.92, 0.86, 0.91, 1.0];
-    let ring = |i: usize, j: usize| {
-        let u = (j % sides) as f32 / sides as f32;
-        let (s, c) = (TAU * (u + i as f32 * 0.015)).sin_cos();
-        let radial = vec3(s, 0., c);
-        let ridges = if sides == 5 { 2. } else { 5. };
-        let ridge = (TAU * ridges * u).cos();
-        let flare = [0.39, 0.16, 0.074, 0.053, 0.04, 0.02, 0.][i];
-        let pos = axis[i] + radial * (radius[i] * girth * (1. + flare * ridge));
-        let normal = (radial + Vec3::Y * flare).normalize();
-        let uv = vec2(j as f32 / sides as f32, -pos.y);
-        (pos, normal, uv, bark * (value[i] * (1. + ridge * 0.21)))
-    };
-    for i in 0..axis.len() - 1 {
-        for j in 0..sides {
-            let corners = [
-                ring(i, j),
-                ring(i, j + 1),
-                ring(i + 1, j + 1),
-                ring(i + 1, j),
-            ];
-            m.square(
-                Bark,
-                corners.map(|v| v.0),
-                corners.map(|v| v.1),
-                corners.map(|v| v.2),
-                corners.map(|v| v.3),
-            );
-        }
-    }
-}
-
-/// Distribute small overlapping sprays *around* a twig tip. One near-horizontal
-/// spray catches skylight from above. Normals follow the tuft, not each sheet.
+/// A terminal shoot grows *out* of each fork. The atlas stem is at the
+/// bottom centre. Arch the most exposed shoot and vary the roll of its
+/// neighbours, so the leaves fan through a volume rather than one plane.
 fn spray(
     m: &mut Canvas,
     tip: Vec3,
     out: Vec3,
     size: Vec2,
-    finish: Finish,
+    variety: usize,
     tone: Vec3,
     rng: &mut Rng,
-    count: usize,
+    detail: Detail,
 ) {
+    let near = detail == Detail::Near;
+    let (count, scale) = match detail {
+        Detail::Near => (5, 0.73),
+        Detail::Middle => (4, 0.95),
+        Detail::Far => (2, 1.46),
+    };
     let heading = rng.range(0., TAU);
     for k in 0..count {
-        let (s, c) = (heading + k as f32 * 2.4 + rng.range(-0.23, 0.23)).sin_cos();
-        let face = vec3(s, 0., c);
-        let across = vec3(c, rng.range(-0.23, 0.23), -s).normalize();
-        let pitch = if k == 2 { 1.28 } else { rng.range(-0.86, 0.86) };
-        let (sin, cos) = pitch.sin_cos();
-        let up = Vec3::Y * cos + face * sin;
-        let w = size.x * rng.range(0.83, 1.17);
-        let h = size.y * rng.range(0.83, 1.17);
-        let center = tip + face * w * 0.127 + Vec3::Y * h * rng.range(-0.08, 0.15);
-        let mut p = points(center, across * w, up * h);
-        p[2] += face * (w * 0.22);
-        p[0] += face * (w * 0.1);
-        let normal =
-            p.map(|v| (Vec3::Y * 0.92 + out * 0.46 + (v - tip) / size.max_element()).normalize());
-        let colors = p.map(|v| {
-            let light = (0.47 + (v.y - tip.y) / h).clamp(0., 1.);
-            let shade = vec3(0.34, 0.43, 0.49);
-            let sun = vec3(1.46, 1.32, 1.04);
-            tone * shade.lerp(sun, light)
-        });
-        m.square(finish, p, normal, stamp(0, 1), colors);
+        let (s, c) = (heading + k as f32 * 2.4 + rng.range(-0.25, 0.25)).sin_cos();
+        let face = (vec3(s, 0., c) + out * 0.28).normalize();
+        let angle = match variety {
+            2 => rng.range(-0.41, 0.42),
+            3 => rng.range(0.32, 1.24),
+            4 => rng.range(-1.14, 0.57),
+            _ => rng.range(-0.66, 1.01),
+        };
+        let (sin, cos) = angle.sin_cos();
+        let axis = Vec3::Y * sin + face * cos;
+        let lateral = Vec3::Y.cross(face);
+        let (sr, cr) = rng.range(-1.34, 1.34).sin_cos();
+        let across = lateral * cr + axis.cross(lateral) * sr;
+        let w = size.x * scale * rng.range(0.82, 1.13);
+        let h = size.y * scale * rng.range(0.84, 1.12);
+        let base = tip - axis * h * if near { 0.034 } else { 0.28 };
+        let bend = Vec3::Y * h * rng.range(0.055, 0.17);
+        let slot = match variety {
+            2 => 2,
+            4 => 1,
+            3 => 3,
+            _ if rng.f() < 0.28 => 3,
+            _ => 0,
+        };
+        let uv = stamp(slot, 2);
+        let color = tone * rng.range(0.9, 1.08);
+        let tip = base + axis * h + lateral * rng.range(-0.14, 0.14) * w;
+        let twist = axis.cross(across) * rng.range(-0.38, 0.38);
+        let strips = if near && k == 0 { 2 } else { 1 };
+        for j in 0..strips {
+            let a = j as f32 / strips as f32;
+            let b = (j + 1) as f32 / strips as f32;
+            let edge = |t: f32, side: f32| {
+                base.lerp(tip, t) + bend * (4. * t * (1. - t)) + (across + twist * t) * (side * w)
+            };
+            let p = [edge(a, -0.5), edge(a, 0.5), edge(b, 0.5), edge(b, -0.5)];
+            let coords = [
+                uv[0].lerp(uv[3], a),
+                uv[1].lerp(uv[2], a),
+                uv[1].lerp(uv[2], b),
+                uv[0].lerp(uv[3], b),
+            ];
+            let normal =
+                p.map(|v| (Vec3::Y * 0.93 + out * 0.36 + (v - base) * (0.62 / h)).normalize());
+            let colors = p.map(|v| {
+                let light = (0.39 + (v.y - base.y) * 0.46 / h + (v - base).dot(axis) * 0.46 / h)
+                    .clamp(0., 1.);
+                color * vec3(0.41, 0.54, 0.61).lerp(vec3(1.43, 1.34, 1.12), light)
+            });
+            m.square(
+                if variety == 2 { Evergreen } else { Leaf },
+                p,
+                normal,
+                coords,
+                colors,
+            );
+        }
     }
 }
 
@@ -179,7 +180,7 @@ pub fn prototype(variety: usize, detail: Detail) -> Vec<(Finish, Mesh)> {
         _ => (0x544534, 0x708f52, 8.6, 3.17, 1.54),
     };
     let evergreen = variety == 2;
-    let finish = if evergreen { Evergreen } else { Leaf };
+    let mut wood_mesh = wood::Wood::default();
     let bark = ink(wood);
     let tint = ink(leaf);
     let girth = if variety == 3 { 0.79 } else { 1. };
@@ -196,7 +197,22 @@ pub fn prototype(variety: usize, detail: Detail) -> Vec<(Finish, Mesh)> {
         Vec3::Y * height * 0.74 + lean * 1.56 - bend * 0.24,
         Vec3::Y * height * 0.92 + lean * 1.42,
     ];
-    trunk(&mut m, &axis, girth, bark, detail);
+    if far {
+        wood_mesh.limb(
+            &[
+                (axis[0], 0.26 * girth),
+                (axis[2], 0.18 * girth),
+                (axis[4], 0.117 * girth),
+                (axis[6], 0.014),
+            ],
+            4,
+            bark,
+        );
+    } else {
+        let radii = [0.38, 0.233, 0.194, 0.162, 0.12, 0.067, 0.013];
+        let trunk: [_; 7] = std::array::from_fn(|i| (axis[i], radii[i] * girth));
+        wood_mesh.limb(&trunk, if near { 16 } else { 7 }, bark);
+    }
 
     // Keep each limb's layout stable when detail levels drop twigs or
     // consolidate foliage. Only the detail of the shared meshes changes.
@@ -206,7 +222,7 @@ pub fn prototype(variety: usize, detail: Detail) -> Vec<(Finish, Mesh)> {
         let (s, c) = (j as f32 * 2.39996 + rng.range(-0.37, 0.37)).sin_cos();
         let out = vec3(s, 0., c);
         let side = Vec3::Y.cross(out);
-        let f = 2.3 + t * 3.23 + rng.range(-0.12, 0.12);
+        let f = 2.51 + t * 3.02 + rng.range(-0.16, 0.16);
         let i = f as usize;
         let start = axis[i].lerp(axis[i + 1], f.fract());
         let taper = if evergreen {
@@ -226,33 +242,30 @@ pub fn prototype(variety: usize, detail: Detail) -> Vec<(Finish, Mesh)> {
             + side * reach * rng.range(-0.19, 0.19);
         let tip = start + out * reach + Vec3::Y * rise;
         let r = girth * (0.12 - t * 0.073);
-        if !far {
-            m.tube(
-                Bark,
-                start,
-                elbow,
-                r,
-                r * 0.68,
-                if near { 5 } else { 4 },
-                bark * 0.85,
+        if near {
+            wood_mesh.limb(
+                &[
+                    (start, r),
+                    (elbow, r * 0.71),
+                    (wrist, r * 0.39),
+                    (tip, 0.012),
+                ],
+                6,
+                bark,
             );
-            if near {
-                m.tube(Bark, elbow, wrist, r * 0.73, r * 0.38, 4, bark);
-                m.tube(Bark, wrist, tip, r * 0.43, 0.012, 4, bark);
-            } else {
-                m.tube(Bark, elbow, tip, r * 0.73, 0.016, 3, bark);
-            }
+        } else if !far {
+            wood_mesh.limb(&[(start, r), (elbow, r * 0.71), (tip, 0.016)], 4, bark);
         }
         let scale = rng.range(0.88, 1.13) * (0.93 + taper * 0.13);
         let size = match variety {
-            2 => vec2(2.6, 1.47),
-            3 => vec2(1.44, 2.32),
-            _ => vec2(2.36, 2.13),
+            2 => vec2(2.36, 1.97),
+            3 => vec2(1.49, 2.07),
+            _ => vec2(2.24, 2.08),
         } * scale;
-        let (forks, sheets, factor) = match detail {
-            Detail::Near => (4, 3, 1.),
-            Detail::Middle => (2, 2, 1.38),
-            Detail::Far => (1, 2, 1.77),
+        let forks = match detail {
+            Detail::Near => 4,
+            Detail::Middle => 2,
+            Detail::Far => 1,
         };
         for k in 0..forks {
             let mut twig = Rng(hash(rng.0 ^ ((k + 1) * 493)));
@@ -262,7 +275,7 @@ pub fn prototype(variety: usize, detail: Detail) -> Vec<(Finish, Mesh)> {
                 let a = if k == 1 { elbow } else { wrist };
                 let sign = if k == 2 { -1. } else { 1. };
                 let dy = if variety == 4 && k > 1 {
-                    -0.48
+                    -0.32
                 } else {
                     twig.range(0.12, 0.64)
                 };
@@ -270,50 +283,55 @@ pub fn prototype(variety: usize, detail: Detail) -> Vec<(Finish, Mesh)> {
                     + side * sign * size.x * twig.range(0.27, 0.54)
                     + out * (reach * twig.range(0.04, 0.3))
                     + Vec3::Y * dy * size.y;
-                m.tube(Bark, a, b, r * 0.42, 0.01, 3, bark);
+                wood_mesh.limb(&[(a, r * 0.42), (b, 0.011)], 3, bark);
                 b
             };
-            let tone = tint * (0.81 + t * 0.45) * twig.range(0.69, 1.28);
-            spray(
-                &mut m,
-                end,
-                out,
-                size * factor,
-                finish,
-                tone,
-                &mut twig,
-                sheets,
-            );
+            let tone = tint * (0.81 + t * 0.45) * twig.range(0.79, 1.16);
+            spray(&mut m, end, out, size, variety, tone, &mut twig, detail);
         }
     }
-    m.bake()
+    let mut parts = m.bake();
+    parts.push((Bark, wood_mesh.finish()));
+    parts
 }
 
 pub fn tuft(m: &mut Canvas, p: Vec3, h: f32, rng: &mut Rng, kind: usize) {
+    fronds(m, p, h, rng, kind, Vec3::ONE)
+}
+
+fn fronds(m: &mut Canvas, p: Vec3, h: f32, rng: &mut Rng, kind: usize, shade: Vec3) {
     let d = rng.dir();
     let mut local = Rng(hash(rng.0 ^ 3143));
     let col = match kind {
-        0 => ink(0x7f9148).lerp(ink(0xc09f5d), local.f().powi(4)),
-        1 => ink(0x58753c),
-        2 => ink(0x66854b),
+        0 => ink(0x8c9c55).lerp(ink(0xc6a967), local.f().powi(6)),
+        1 => ink(0x688545),
+        2 => ink(0x74904d),
         _ => ink(0x5a8346),
-    } * rng.range(0.71, 1.46);
-    let lean = rng.dir() * h * rng.range(0.07, 0.43);
-    for across in [d, d.cross(Vec3::Y)] {
+    } * rng.range(0.81, 1.28)
+        * shade;
+    let lean = rng.dir() * h * rng.range(0.07, 0.33);
+    let bend = if kind == 2 { 0.75 } else { 0.37 };
+    // Two off-centre fans open at different pitches from a common root.
+    // The last row twists in the wind direction, with softer tips.
+    for across in [
+        d,
+        (d.cross(Vec3::Y) + d * local.range(-0.61, 0.61)).normalize(),
+    ] {
         let w = h * if kind == 0 {
-            rng.range(1.35, 2.25)
+            rng.range(1.35, 2.16)
         } else {
             rng.range(0.96, 1.54)
         };
         let face = across.cross(Vec3::Y);
-        let base = p - Vec3::Y * 0.027;
-        let top = p + lean + Vec3::Y * h * local.range(0.82, 1.16) + face * h * 0.21;
-        let twist = face * local.range(-0.25, 0.25) + Vec3::Y * local.range(-0.18, 0.18);
+        let base = p - Vec3::Y * 0.027 + face * w * local.range(-0.13, 0.08);
+        let top =
+            p + lean + Vec3::Y * h * local.range(0.86, 1.21) + face * h * local.range(0.13, bend);
+        let twist = face * local.range(-0.32, 0.32) + Vec3::Y * local.range(-0.21, 0.21);
         let v = [
-            base - across * w * 0.36,
-            base + across * w * 0.36,
-            top + (across + twist) * w * 0.58,
-            top - (across + twist) * w * 0.58,
+            base - across * w * 0.44,
+            base + across * w * 0.44,
+            top + (across + twist) * w * 0.53,
+            top - (across + twist) * w * 0.53,
         ];
         let normals = v.map(|point| (Vec3::Y * h + (point - p) + face * h * 0.35).normalize());
         m.square(
@@ -321,8 +339,34 @@ pub fn tuft(m: &mut Canvas, p: Vec3, h: f32, rng: &mut Rng, kind: usize) {
             v,
             normals,
             stamp(kind, 2),
-            [col * 0.26, col * 0.32, col * 1.31, col * 1.43],
+            [col * 0.28, col * 0.39, col * 1.39, col * 1.49],
         );
+    }
+}
+
+/// Occasional long arching blades break up the repetitive silhouettes of
+/// low vegetation. Each blade starts below grade and tapers across a fold.
+fn sedge(m: &mut Canvas, p: Vec3, h: f32, rng: &mut Rng, tint: Vec3) {
+    let heading = rng.f() * TAU;
+    for j in 0..4 {
+        let angle = heading + j as f32 * 2.4;
+        let (sn, cs) = angle.sin_cos();
+        let out = vec3(sn, 0., cs);
+        let lateral = Vec3::Y.cross(out);
+        let width = lateral * rng.range(0.018, 0.041) * h;
+        let root = p - Vec3::Y * 0.026 + out * h * 0.11;
+        let knee = p + (out * 0.32 + Vec3::Y * rng.range(0.43, 0.76)) * h;
+        let end = knee + (out * rng.range(0.33, 0.62) + Vec3::Y * rng.range(-0.19, 0.29)) * h;
+        let normal = (Vec3::Y - out).normalize();
+        let col = tint * rng.range(0.68, 1.23);
+        m.square(
+            Sign,
+            [root + width, root - width, knee - width, knee + width],
+            [normal; 4],
+            stamp(0, 1),
+            [col * 0.24, col * 0.32, col, col * 1.06],
+        );
+        m.tri(Sign, knee + width, knee - width, end, col * 1.32);
     }
 }
 
@@ -343,7 +387,11 @@ pub fn understory(m: &mut Canvas, s: Scene) {
         let pit = site.surface == Surface::Planter;
         let strength = (cell.grass * 1.14 + cell.scrub * 0.99 + cell.litter * 0.45).min(1.);
         let cover = if pit { 0.63 + cell.damage * 1.2 } else { 1.82 };
-        let tint = ink(0x789542).lerp(ink(0x685533), (cell.litter * 0.84).min(0.82));
+        let depth = site.depth + s.state.remains[i].rooting_gain();
+        let tint = ink(0x758345).lerp(ink(0x685638), (cell.litter * 0.93).min(0.88));
+        let shade = vec3(1.09, 1.02, 0.84).lerp(vec3(0.78, 0.92, 1.04), cell.wet);
+        let dry = vec3(1.16, 0.98, 0.77);
+        let grass_tint = shade.lerp(dry, cell.litter * (1. - cell.wet));
         if strength > 0.1 && (!garden || !s.far()) {
             for _ in 0..(if s.near() { 5 } else { 2 }) {
                 let p = center
@@ -367,7 +415,7 @@ pub fn understory(m: &mut Canvas, s: Scene) {
         if s.far() {
             continue;
         }
-        let count = if s.near() { 44. } else { 10. };
+        let count = if s.near() { 64. } else { 12. };
         for n in 0..(count * strength) as usize {
             // Give each tuft its own random stream, so new flowers never
             // move the other plants when a threshold or a LOD changes.
@@ -376,27 +424,38 @@ pub fn understory(m: &mut Canvas, s: Scene) {
             let shrub = rng.f() < cell.scrub * 0.28;
             let kind = if shrub {
                 1
-            } else if rng.f() < 0.27 {
+            } else if rng.f() < 0.13 + cell.wet * 0.21 {
                 2
             } else {
                 0
             };
             let h = if shrub {
-                rng.range(0.39, 1.01) * (0.43 + cell.scrub) * site.depth.min(1.2)
+                rng.range(0.39, 1.01) * (0.43 + cell.scrub) * depth.min(1.2)
             } else {
-                rng.range(0.18, 0.69) * (0.48 + cell.grass) * (0.58 + site.depth.min(1.) * 0.49)
+                rng.range(0.18, 0.69) * (0.48 + cell.grass) * (0.58 + depth.min(1.) * 0.49)
             };
-            tuft(m, p, h, &mut rng, kind);
-            if s.near() && h > 0.22 {
-                m.shade(p + Vec3::Y * 0.022, h * 1.69, h * 1.56, 0.54);
+            fronds(
+                m,
+                p,
+                h,
+                &mut rng,
+                kind,
+                if kind == 0 { grass_tint } else { shade },
+            );
+            if s.near() && h > 0.24 {
+                m.shade(p + Vec3::Y * 0.022, h * 1.43, h * 1.31, 0.44);
+                if kind == 0 && n.is_multiple_of(7) {
+                    let mut blades = Rng(hash(rng.0 ^ 9041));
+                    sedge(m, p, h, &mut blades, grass_tint * ink(0x859549));
+                }
             }
-            if s.near() && rng.f() < 0.112 && !shrub {
+            if s.near() && rng.f() < 0.059 && !shrub {
                 let petals = 1.31
                     * rgb(
                         &[0xffc33c, 0xffe668, 0xfef5dd, 0xd3b6df, 0xf4a459],
                         site.key,
                     );
-                for _ in 0..3 {
+                for _ in 0..2 {
                     let bottom = p + rng.dir() * rng.range(0., 0.24) - Vec3::Y * 0.027;
                     let head = bottom + rng.dir() * 0.1 + Vec3::Y * h * rng.range(0.84, 1.42);
                     let stem = head - bottom;
@@ -414,7 +473,7 @@ pub fn understory(m: &mut Canvas, s: Scene) {
                         stem,
                         ink(0x81963b),
                     );
-                    let r = rng.range(0.039, 0.067);
+                    let r = rng.range(0.023, 0.052);
                     let axis = (Vec3::Y + rng.dir() * rng.range(0.15, 1.14)).normalize();
                     let u = axis.any_orthonormal_vector();
                     let v = axis.cross(u);
@@ -528,7 +587,15 @@ mod tests {
                 let meshes = prototype(variety, detail);
                 assert_eq!(meshes.len(), 2);
                 let leaves = if variety == 2 { Evergreen } else { Leaf };
-                assert!(meshes.iter().any(|(finish, _)| *finish == Bark));
+                let (_, wood) = meshes.iter().find(|(finish, _)| *finish == Bark).unwrap();
+                // Interior vertices must be shared through the bends.
+                assert!(wood.indices().unwrap().len() > wood.count_vertices() * 2);
+                let Some(bevy::mesh::VertexAttributeValues::Float32x3(normals)) =
+                    wood.attribute(Mesh::ATTRIBUTE_NORMAL)
+                else {
+                    panic!("missing bark normals");
+                };
+                assert!(normals.iter().all(|n| Vec3::from_array(*n).is_normalized()));
                 assert!(meshes.iter().any(|(finish, _)| *finish == leaves));
                 assert!(
                     meshes

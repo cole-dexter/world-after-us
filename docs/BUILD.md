@@ -2,7 +2,7 @@
 
 A portable ZIP already contains everything the program reads from this project. [Quick start](QUICKSTART.txt) is also included inside the ZIP. The instructions below are for building, testing or recording from source.
 
-Surface maps and typefaces are embedded in the executable. The packager runs [offline map verification](CREDITS.md#photographic-material-sources). ImageMagick is needed only to reproduce the sky conversion from the original HDR.
+Surface maps and typefaces are embedded in the executable. The packager runs [offline map verification](CREDITS.md#photographic-material-sources). Reproducing the sky conversion from the original HDR also uses FFmpeg and ImageMagick.
 
 ## Requirements
 
@@ -10,7 +10,7 @@ Use a checkout that contains `Cargo.lock` and Git history. The packager records 
 
 * [Rust 1.101.0](https://doc.rust-lang.org/stable/releases.html) via rustup, including rustfmt and Clippy. [The toolchain file](../rust-toolchain.toml) selects the version automatically.
 * [Bevy 0.20.1](https://docs.rs/crate/bevy/0.20.1) with native rendering, keyboard, mouse, gamepad and UI. The [manifest](../Cargo.toml) selects individual features. Both workspace crates use the 2024 edition. The checked-in lockfile fixes transitive packages.
-* Git and Python 3.10 or later for packaging. The scripts use the Python standard library. Only the optional MP4 encoder needs FFmpeg with libx264.
+* Git and Python 3.10 or later for packaging. The scripts use the Python standard library. The optional MP4 encoder needs FFmpeg with libx264.
 * A native graphics driver for running the window. A display is unnecessary for the model tests, the CPU fixture or `--verify`.
 * Internet access for the initial toolchain, system packages and Cargo fetch. There is no resource download at application startup.
 
@@ -95,11 +95,13 @@ xvfb-run -a -s "$screen" python3 scripts/package.py --display-test
 archive=dist/The-World-After-Us-0.1.0-linux-x64.zip
 xvfb-run -a -s "$screen" python3 scripts/first_launch.py "$archive" dist/first
 xvfb-run -a -s "$screen" python3 scripts/desktop_test.py "$archive" dist/session --full
+xvfb-run -a -s "$screen" python3 scripts/desktop_test.py "$archive" dist/light --lighting
 xvfb-run -a -s "$screen" python3 scripts/desktop_test.py "$archive" dist/failure --collapse
 ```
 
 * `first_launch.py` opens the freshly extracted executable with no flags, a fresh data directory and a PATH without Rust. It captures the opening, saves a point and quits using Ctrl+Q.
-* `desktop_test.py --full` drives a second extraction at 800 × 450. It checks pointer capture and release, movement, flight, landmark jumps, block eviction, time travel, saved data, menus, settings, overlays, keyboard navigation, the mouse dial, all presets and exit. It writes native images, renderer logs and a per-frame trace.
+* `desktop_test.py --lighting` changes presets and camera views in one running process. It captures the harbour on Balanced, the tram on High and the bakery on Low, then quits.
+* `desktop_test.py --full` drives a second extraction at 800 × 450. It checks pointer capture and release, movement, flight, landmark jumps, block eviction, time travel, saved data, menus, settings, overlays, keyboard navigation, the mouse dial, all presets and exit. It writes native images, renderer logs and a per-frame trace. The display tests [check the renderer log](../scripts/render_log.py) for shader and validation failures even if the process produced a PNG and exited successfully.
 * `--collapse` starts five simulated seconds before a known transition for seed 1979 and lets the simulation cross the boundary at real time. It checks that the event count changes, fragments are in flight and then settle. The date is a regression fixture in the test, absent from the model.
 
 ## Still images and film

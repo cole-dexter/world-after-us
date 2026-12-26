@@ -1,6 +1,7 @@
 //! Built in each street's rotated frame, looking out from its block (+Z).
 //! Samples are in district coordinates so weathering agrees with the
 //! inspector. No global random stream or independent clock.
+pub(super) mod asphalt;
 use super::*;
 
 fn cell(m: &Canvas, scene: Scene, p: Vec3) -> district::Cell {
@@ -275,17 +276,19 @@ pub(super) fn walk(
         }
         // Two metres of continuous gutter. Shade fades toward the road,
         // and windblown fragments collect against the lip.
-        let shade = road * (0.32 - 0.16 * street.wet);
-        let deep = shade * 0.46;
+        let sediment = ink(0x70533b).lerp(ink(0x394526), street.grass);
+        let stain = (0.13 + street.litter * 0.69 + street.clog * 0.51).min(1.);
+        let shade = road.lerp(sediment, stain) * (0.41 - 0.17 * street.wet);
+        let deep = shade * 0.42;
         let a = vec3(x - 1., 0.006, front - 0.014);
         let b = a.with_x(x + 1.);
-        let c = b.with_z(24.25);
-        let d = a.with_z(24.25);
+        let c = b.with_z(24.34 + 0.12 * sample(seed ^ (119 + i)));
+        let d = a.with_z(24.34 + 0.12 * sample(seed ^ (118 + i)));
         m.gradient(Road, [d, c, b, a], [shade, shade, deep, deep]);
         m.gradient(
             Road,
             [d.with_z(24.64), c.with_z(24.64), c, d],
-            [road, road, shade, shade],
+            [road * 0.84, road * 0.84, shade, shade],
         );
         litter(m, x, front, street, key);
     }
@@ -319,7 +322,33 @@ pub(super) fn walk(
                     v.y += rng.range(-0.012, 0.125) * split;
                 }
             }
-            m.gradient(Stone, corners, [tint * 0.9, tint * 0.96, tint, tint * 0.92]);
+            // Each slab has its own cut of the stone scan. Moisture and
+            // foot traffic collect unevenly along the outer joints.
+            let damp = cell(m, scene, p).wet;
+            let stain = tint.lerp(ink(0x574c38), 0.17 + 0.46 * damp);
+            let tones = [
+                stain * rng.range(0.57, 1.16),
+                tint * rng.range(0.77, 1.01),
+                tint * rng.range(0.83, 1.12),
+                stain * rng.range(0.84, 1.19),
+            ];
+            let [a, b, _, d] = corners;
+            let normal = (b - a).cross(d - a).normalize_or_zero();
+            let uv = vec2(rng.f(), rng.f());
+            m.square(
+                Stone,
+                corners,
+                [normal; 4],
+                corners.map(|v| uv + (v - p).xz() * 0.5),
+                tones,
+            );
+            if split < 0.02 && rng.f() < 0.13 {
+                let q = p + Vec3::Y * 0.007 + rng.dir() * 0.21;
+                m.shade(q, 0.82, 0.47, rng.range(0.15, 0.36));
+                if rng.f() < 0.56 {
+                    leaf(m, q, &mut rng, damp);
+                }
+            }
             let [a, b, c, d] = corners;
             if split > 0.02 {
                 for (u, v) in [(b, c), (c, d), (d, a)] {
@@ -336,98 +365,207 @@ fn island_threshold(key: u64, cover_mm: f32) -> f32 {
     (sample(key) * 1.08 + 0.025 - cover_mm * 0.00064).max(0.)
 }
 
+/// Folded ochre leaves and the smaller chips gathered around them.
+fn leaf(m: &mut Canvas, p: Vec3, rng: &mut Rng, wet: f32) {
+    let dir = rng.dir();
+    let len = rng.range(0.046, 0.113);
+    let side = Vec3::Y.cross(dir) * len * rng.range(0.27, 0.53);
+    let a = p - dir * len;
+    let b = p + dir * len + Vec3::Y * rng.range(0.002, 0.017);
+    let color = rgb(&[0xad773f, 0x806032, 0x59412a, 0x655a39, 0xb69756], rng.0)
+        .lerp(ink(0x44351f), wet * 0.65);
+    let curl = Vec3::Y * rng.range(0.006, 0.019);
+    m.gradient(
+        Stone,
+        [a, b, p + side + curl, p + side * 0.79 - dir * len * 0.59],
+        [color * 0.48, color * 1.23, color, color * 0.81],
+    );
+    m.tri(Stone, b, a, p - side + curl * 0.67, color * 0.65);
+}
+
 fn litter(m: &mut Canvas, x: f32, front: f32, c: district::Cell, seed: u64) {
     let mut rng = Rng(hash(seed ^ 5124));
     let density = (c.litter * 0.84 + c.clog * 0.61 + c.damage * 0.25).min(1.);
-    let count = (rng.range(0., 4.) + density * 8.) as usize;
+    let count = (rng.range(0., 6.) + density * 8.) as usize;
     let center = x + rng.range(-0.51, 0.51);
-    for _ in 0..count {
+    for j in 0..count {
         let p = vec3(
             center + rng.range(-0.44, 0.44),
             rng.range(0.012, 0.02),
-            front + 0.063 + 0.58 * rng.f().powi(2),
+            front + 0.063 + 0.69 * rng.f().powi(2),
         );
-        let dir = rng.dir();
-        let len = rng.range(0.038, 0.107);
-        let side = Vec3::Y.cross(dir) * len * 0.41;
-        let a = p - dir * len;
-        let b = p + dir * len + Vec3::Y * rng.range(0.002, 0.018);
-        let color = rgb(&[0xad773f, 0x806032, 0x59412a, 0x655a39, 0xb69756], rng.0)
-            .lerp(ink(0x44351f), c.wet * 0.65);
-        m.tri(Stone, a, b, p + side + Vec3::Y * 0.012, color);
-        m.tri(Stone, b, a, p - side + Vec3::Y * 0.009, color * 0.65);
+        if j % 3 == 1 {
+            let dir = rng.dir();
+            let tip = p + dir * rng.range(0.083, 0.274);
+            let width = Vec3::Y.cross(dir) * 0.008;
+            m.quad(
+                Stone,
+                [p - width, tip - width * 0.48, tip + width * 0.48, p + width],
+                ink(0x51432f),
+            );
+            m.tri(
+                Stone,
+                p + width,
+                p,
+                tip - dir * 0.047 + width * 7.,
+                ink(0x67452d),
+            );
+        } else {
+            leaf(m, p, &mut rng, c.wet);
+        }
+        if j == 0 {
+            m.shade(p.with_y(0.008), 0.94, 0.49, 0.34);
+        }
+    }
+    // Short-lived sun-bleached scraps, caught at the lip before the
+    // gutter fills. The folds are small enough for a full snowpack to hide.
+    if sample(seed ^ 469) < 0.21 && c.metal < 0.28 {
+        let p = vec3(center, 0.012, front + 0.159);
+        let a = rng.dir() * rng.range(0.082, 0.153);
+        let b = Vec3::Y.cross(a) * 0.52;
+        let cream = ink(0xc9b896).lerp(ink(0x645841), (c.wet + c.metal).min(1.));
+        let ridge = p + Vec3::Y * 0.019;
+        m.shade(p - Vec3::Y * 0.004, 0.41, 0.28, 0.54);
+        m.quad(Stone, [p - a - b, ridge - b, ridge + b, p - a + b], cream);
+        m.quad(
+            Stone,
+            [ridge - b, p + a - b, p + a + b * 0.59, ridge + b],
+            cream * 0.73,
+        );
     }
 }
 
-/// Recessed flangeway on the inside of the rail, fasteners on the outside.
-/// Corrosion darkens the hardware and eventually leaves missing clips.
+/// Extrude the asymmetric running surface from the field side to the
+/// flangeway. The rolled edge is bright where the tread polished it. As
+/// steel is lost the crown settles into the tar and the slot fills in.
+fn rail_head(m: &mut Canvas, p: Vec3, sign: f32, span: f32, age: f32, gap: f32) {
+    let steel = ink(0x655f56).lerp(ink(0x783c21), age);
+    let crown = ink(0xb0aa9f).lerp(steel, age);
+    let slot = ink(0x141517).lerp(ink(0x443426), gap);
+    let profile = [
+        (0.148, 0.009, slot),
+        (0.079, 0.018, steel * 0.45),
+        (0.061, 0.031, steel),
+        (0.042, 0.037, crown * 0.71),
+        (-0.002, 0.038, crown),
+        (-0.016, 0.033, crown * 1.12),
+        (-0.023, 0.013, slot),
+        (-0.069, 0.013, slot),
+        (-0.075, 0.026, steel * 0.57),
+        (-0.103, 0.026, steel),
+        (-0.136, 0.009, slot),
+    ];
+    let run = Vec3::X * sign * span;
+    let start = |(d, h, _): (f32, f32, Tone)| p - run * 0.5 + vec3(0., h - gap * 0.029, d * sign);
+    for edges in profile.windows(2) {
+        let a = start(edges[0]);
+        let b = start(edges[1]);
+        let u = edges[0].2;
+        let v = edges[1].2;
+        m.gradient(Metal, [a, a + run, b + run, b], [u, u, v, v]);
+    }
+}
+
+/// Only the near mesh needs the grooves and individual joint plates.
+/// At distance adjacent lengths still share one extrusion.
 pub(super) fn track(m: &mut Canvas, scene: Scene, z: f32, sign: f32, key: u64, rust: Tone) {
     let count = if scene.far() { 10 } else { 30 };
     let step = 60. / count as f32;
-    // Keep contiguous lengths in a single extrusion, including both
-    // full-length rails on the intact street.
     let mut start = -30.;
     for i in 0_u64..count {
         let x = -30. + (i as f32 + 0.5) * step;
-        let p = vec3(x, 0.017, z + 0.13 * sign);
-        let age = cell(m, scene, p).metal;
+        let p = vec3(x, 0.022, z + 0.133 * sign);
+        let c = cell(m, scene, p);
+        let age = c.metal;
         let gap = rail_gap(remains(m, scene, p), sample(key ^ (i + 62)));
-        let mut rail = |x: f32, span: f32, cut: f32| {
-            if span <= 0.04 {
-                return;
-            }
-            let y = 0.019 - cut * 0.026;
-            m.ground(Stone, vec3(x, 0.015, z), span, 0.29, ink(0x282624));
-            if !scene.far() {
-                m.block(Metal, vec3(x, y, z), vec3(span, 0.035, 0.132), rust);
-            }
-            m.ground(
-                Metal,
-                vec3(x, y + 0.019, z + sign * 0.021),
-                span,
-                0.052,
-                ink(0xb4afa2).lerp(rust, age),
-            );
-            if scene.near() {
-                m.ground(
-                    Stone,
-                    vec3(x, 0.022, z - 0.092 * sign),
-                    span,
-                    0.044,
-                    ink(0x141516),
-                );
-            }
-        };
-        if gap > 0. || i + 1 == count {
-            let end = if gap > 0. { x - step * 0.5 } else { 30. };
-            rail((end + start) * 0.5, end - start, 0.);
-            if gap > 0. {
-                rail(x, step * (1. - gap), gap);
-            }
-            start = x + step * 0.5;
-        }
         if !scene.near() {
+            let mut rail = |x: f32, span: f32, cut: f32| {
+                if span <= 0.04 {
+                    return;
+                }
+                let y = 0.019 - cut * 0.026;
+                m.ground(Stone, vec3(x, 0.015, z), span, 0.29, ink(0x282624));
+                if !scene.far() {
+                    m.block(Metal, vec3(x, y, z), vec3(span, 0.035, 0.132), rust);
+                }
+                m.ground(
+                    Metal,
+                    vec3(x, y + 0.019, z + sign * 0.021),
+                    span,
+                    0.052,
+                    ink(0xb4afa2).lerp(rust, age),
+                );
+            };
+            if gap > 0. || i + 1 == count {
+                let end = if gap > 0. { x - step * 0.5 } else { 30. };
+                rail((end + start) * 0.5, end - start, 0.);
+                if gap > 0. {
+                    rail(x, step * (1. - gap), gap);
+                }
+                start = x + step * 0.5;
+            }
             continue;
         }
+        let span = step * (1. - gap);
+        if span < 0.04 {
+            continue;
+        }
+        rail_head(m, vec3(x, 0., z), sign, span, age, gap);
         if gap > 0.18 {
             continue;
         }
+        let mut rng = Rng(hash(key ^ (497 + i)));
         let steel = ink(0x625851).lerp(ink(0x73371f), age);
-        m.ground(Metal, p, 0.21, 0.121, steel * 0.58);
+        let stain = ink(0x3c3026).lerp(ink(0x75401e), age * 0.47);
+        let p = p.with_x(x + rng.range(-0.11, 0.11));
+        m.patch(
+            Road,
+            p.with_y(0.005),
+            vec2(rng.range(0.11, 0.34), rng.range(0.073, 0.17)),
+            8,
+            rng.0,
+            stain,
+        );
+        m.ground(Metal, p, 0.187, 0.121, steel * 0.58);
         if sample(key ^ i) > age * 0.63 {
             let a = p.with_y(0.031);
-            let b = a - Vec3::Z * sign * 0.072 + Vec3::Y * 0.013;
+            let b = a - Vec3::Z * sign * 0.072 + Vec3::Y * 0.009;
             m.rect(Metal, (a + b) * 0.5, Vec3::X * sign * 0.091, b - a, steel);
-            m.ground(Metal, a + Vec3::Y * 0.005, 0.051, 0.05, steel * 1.54);
+            for dx in [-0.061, 0.061] {
+                m.ground(
+                    Metal,
+                    p + vec3(dx, 0.003, 0.024 * sign),
+                    0.038,
+                    0.038,
+                    steel * 1.51,
+                );
+            }
         }
         if i.is_multiple_of(5) {
-            m.ground(
-                Stone,
-                p.with_z(z).with_y(0.042),
-                0.022,
-                0.136,
-                ink(0x28231e),
+            m.ground(Stone, vec3(x, 0.039, z), 0.019, 0.211, ink(0x28231e));
+        }
+        // Broken asphalt crumbs and blown grit lodged against the rail.
+        for _ in 0..(rng.range(0., 4.) + c.damage * 2.) as usize {
+            let a = vec3(
+                x + rng.range(-0.89, 0.89),
+                0.003,
+                z + rng.range(0.17, 0.49) * sign,
             );
+            let u = rng.dir() * rng.range(0.015, 0.057);
+            let v = Vec3::Y.cross(u) * 0.69;
+            let top = a + Vec3::Y * rng.range(0.011, 0.034);
+            let grit = rgb(&[0x776954, 0x544b3f, 0x3d3932, 0x8f806c], rng.0);
+            m.tri(Stone, a - u, a - v, top, grit * 0.71);
+            m.tri(Stone, a - v, a + u, top, grit);
+            m.tri(Stone, a + u, a - u + v, top, grit * 1.14);
+        }
+        if rng.f() < 0.32 && c.snow < 12. {
+            let a = vec3(
+                x + rng.range(-0.78, 0.78),
+                0.012,
+                z + sign * rng.range(0.21, 0.52),
+            );
+            leaf(m, a, &mut rng, c.wet);
         }
     }
 }

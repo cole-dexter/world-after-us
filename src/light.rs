@@ -4,27 +4,31 @@ use crate::{
     world::{Finish, Palette},
 };
 use bevy::{
-    anti_alias::fxaa::Fxaa,
+    anti_alias::{
+        contrast_adaptive_sharpening::ContrastAdaptiveSharpening, fxaa::Fxaa,
+        taa::TemporalAntiAliasing,
+    },
     asset::{AssetPath, embedded_asset, embedded_path},
     camera::Hdr,
     core_pipeline::{
-        prepass::{DeferredPrepass, DepthPrepass, NormalPrepass},
+        prepass::{DeferredPrepass, DepthPrepass, MotionVectorPrepass, NormalPrepass},
         tonemapping::Tonemapping,
     },
     image::{ImageAddressMode, ImageSampler, ImageSamplerDescriptor},
     light::{
         CascadeShadowConfigBuilder, DirectionalLightShadowMap, FogVolume, NotShadowCaster,
-        VolumetricFog, VolumetricLight,
+        ShadowFilteringMethod, VolumetricFog, VolumetricLight,
     },
     material::OpaqueRendererMethod,
     math::vec3,
     pbr::{
-        ScreenSpaceAmbientOcclusion, ScreenSpaceAmbientOcclusionQualityLevel,
+        ContactShadows, ScreenSpaceAmbientOcclusion, ScreenSpaceAmbientOcclusionQualityLevel,
         ScreenSpaceReflections,
     },
     post_process::bloom::Bloom,
     prelude::*,
     reflect::TypePath,
+    render::camera::{MipBias, TemporalJitter},
     render::render_resource::{AsBindGroup, ShaderType},
     render::view::{ColorGrading, ColorGradingGlobal, ColorGradingSection},
     shader::ShaderRef,
@@ -60,7 +64,12 @@ impl Plugin for Atmospherics {
             .add_systems(Startup, setup)
             .add_systems(
                 Update,
-                (quality, daylight, crate::reflections::refresh)
+                (
+                    quality,
+                    daylight,
+                    invalidate_history,
+                    crate::reflections::refresh,
+                )
                     .chain()
                     .after(crate::exposure::adapt),
             );
@@ -68,9 +77,9 @@ impl Plugin for Atmospherics {
 }
 fn sky_texture() -> Image {
     let pixels =
-        crate::world::surfaces::jpeg(include_bytes!("../assets/scans/kloofendal.jpg"), 2048, 512);
+        crate::world::surfaces::jpeg(include_bytes!("../assets/scans/kloofendal.jpg"), 4096, 1024);
     let mut sky = Image::from_dynamic(
-        image::DynamicImage::ImageRgb8(image::RgbImage::from_raw(2048, 512, pixels).unwrap()),
+        image::DynamicImage::ImageRgb8(image::RgbImage::from_raw(4096, 1024, pixels).unwrap()),
         true,
         bevy::asset::RenderAssetUsages::RENDER_WORLD,
     );
@@ -103,12 +112,12 @@ fn setup(
         Tonemapping::AcesFitted,
         ColorGrading {
             global: ColorGradingGlobal {
-                post_saturation: 1.025,
-                exposure: 0.53,
+                post_saturation: 0.967,
+                exposure: 0.51,
                 ..default()
             },
             midtones: ColorGradingSection {
-                contrast: 1.03,
+                contrast: 1.052,
                 ..default()
             },
             ..default()
@@ -154,7 +163,7 @@ fn quality(
     sun: Single<(Entity, &mut DirectionalLight)>,
     mut resolution: ResMut<DirectionalLightShadowMap>,
     palette: Res<Palette>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut materials: ResMut<Assets<crate::irradiance::Surface>>,
     mut previous: Local<Option<Quality>>,
 ) {
     let q = settings.quality;
@@ -169,7 +178,9 @@ fn quality(
         Quality::High => (4096, 4, 180.),
     };
     light.shadow_maps_enabled = true;
-    light.shadow_normal_bias = 0.85;
+    light.shadow_normal_bias = if q == Quality::Low { 0.85 } else { 0.54 };
+    light.contact_shadows_enabled = q == Quality::High;
+    light.soft_shadow_size = (q == Quality::High).then_some(13.0);
     resolution.size = size;
     commands.entity(light_id).insert(
         CascadeShadowConfigBuilder {
@@ -185,7 +196,7 @@ fn quality(
     // Only reflective opaque surfaces write the G-buffer on High.
     for kind in [Finish::Water, Finish::Glass, Finish::Road, Finish::Metal] {
         if let Some(mut mat) = materials.get_mut(&palette.handle(kind)) {
-            mat.opaque_render_method = if q == Quality::High {
+            mat.base.opaque_render_method = if q == Quality::High {
                 OpaqueRendererMethod::Deferred
             } else {
                 OpaqueRendererMethod::Forward
@@ -193,6 +204,11 @@ fn quality(
         }
     }
     if q == Quality::High {
+        camera.insert(ContactShadows {
+            linear_steps: 14,
+            length: 0.32,
+            thickness: 0.072,
+        });
         camera.insert(ScreenSpaceReflections {
             linear_steps: 18,
             max_perceptual_roughness: 0.25..0.38,
@@ -204,9 +220,24 @@ fn quality(
             ..default()
         });
     } else {
-        camera.remove::<(VolumetricFog, ScreenSpaceReflections, DeferredPrepass)>();
+        camera.remove::<(
+            VolumetricFog,
+            ScreenSpaceReflections,
+            DeferredPrepass,
+            ContactShadows,
+        )>();
     }
     if q != Quality::Low {
+        camera.remove::<Fxaa>();
+        camera.insert((
+            TemporalAntiAliasing::default(),
+            MipBias(-0.83),
+            ShadowFilteringMethod::Temporal,
+            ContrastAdaptiveSharpening {
+                sharpening_strength: 0.66,
+                ..default()
+            },
+        ));
         camera.insert(ScreenSpaceAmbientOcclusion {
             quality_level: if q == Quality::High {
                 ScreenSpaceAmbientOcclusionQualityLevel::High
@@ -217,11 +248,17 @@ fn quality(
             constant_object_thickness: 0.38,
         });
         camera.insert(Bloom {
-            intensity: 0.092,
+            intensity: 0.064,
             ..Bloom::NATURAL
         });
     } else {
+        camera.insert((Fxaa::default(), ShadowFilteringMethod::Gaussian));
         camera.remove::<(
+            TemporalAntiAliasing,
+            MipBias,
+            TemporalJitter,
+            MotionVectorPrepass,
+            ContrastAdaptiveSharpening,
             Bloom,
             ScreenSpaceAmbientOcclusion,
             DepthPrepass,
@@ -244,7 +281,7 @@ fn daylight(
     sky: Single<&MeshMaterial3d<Sky>>,
     mut skies: ResMut<Assets<Sky>>,
     palette: Res<Palette>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut materials: ResMut<Assets<crate::irradiance::Surface>>,
     observer: Res<crate::camera::Observer>,
     mut last: Local<Option<(u64, u64, Quality, u8)>>,
 ) {
@@ -270,29 +307,29 @@ fn daylight(
     let (sun, transform) = &mut *sunlight;
     transform.look_to(-dir, Vec3::Y);
     sun.color = paint(
-        vec3(0.39, 0.61, 1.).lerp(vec3(1., 0.807, 0.548).lerp(vec3(1., 0.45, 0.2), dusk), day),
+        vec3(0.39, 0.61, 1.).lerp(vec3(1., 0.852, 0.658).lerp(vec3(1., 0.45, 0.2), dusk), day),
     );
-    sun.illuminance = (9330. * day + 160. * night) * (1. - 0.99 * cloud.powi(2));
-    probe.intensity = 55. + day * (940. - 265. * cloud);
-    ambient.brightness = 92. + day * (630. + 317. * cloud);
-    ambient.color = paint(vec3(0.37, 0.54, 0.81).lerp(vec3(0.73, 0.84, 1.), day));
+    sun.illuminance = (10380. * day + 160. * night) * (1. - 0.99 * cloud.powi(2));
+    probe.intensity = 55. + day * (1100. - 247. * cloud);
+    ambient.brightness = 115. + day * (817. + 520. * cloud);
+    ambient.color = paint(vec3(0.37, 0.54, 0.81).lerp(vec3(0.75, 0.875, 1.), day));
     let horizon = vec3(0.043, 0.067, 0.117)
         .lerp(
-            vec3(1.41, 1.25, 1.067).lerp(vec3(1.33, 0.72, 0.398), dusk),
+            vec3(1.15, 1.18, 1.20).lerp(vec3(1.33, 0.72, 0.398), dusk),
             day,
         )
         .lerp(vec3(0.57, 0.69, 0.712), cloud * day * 0.64);
     let zenith = vec3(0.003, 0.008, 0.021)
-        .lerp(vec3(0.054, 0.193, 0.483), day)
-        .lerp(vec3(0.18, 0.44, 0.62), cloud * day);
-    fog.color = paint(horizon * 0.73);
-    fog.directional_light_color = Color::linear_rgba(1., 0.87, 0.66, 0.173 * day);
+        .lerp(vec3(0.037, 0.154, 0.398), day)
+        .lerp(vec3(0.21, 0.34, 0.46), cloud * day);
+    fog.color = paint(horizon * 0.61);
+    fog.directional_light_color = Color::linear_rgba(1., 0.87, 0.66, 0.086 * day);
     fog.directional_light_exponent = 10.;
     let high = ((altitude as f32 - 7.) / 60.).clamp(0., 1.);
     let visibility = match settings.quality {
         Quality::Low => 184. + high * 82.,
-        Quality::Medium => 351. + high * 220.,
-        Quality::High => 388. + high * 274.,
+        Quality::Medium => 397. + high * 215.,
+        Quality::High => 438. + high * 265.,
     } * (1. - rain * 0.38 - cloud * 0.14);
     fog.falloff = FogFalloff::from_visibility_squared(visibility);
     if let Some(mut s) = skies.get_mut(&sky.0) {
@@ -314,8 +351,8 @@ fn daylight(
         .lerp(vec3(1.8, 0.54, 0.23), fall);
     let mut tint = |kind, color: Color, rough: f32| {
         if let Some(mut mat) = materials.get_mut(&palette.handle(kind)) {
-            mat.base_color = color;
-            mat.perceptual_roughness = rough;
+            mat.base.base_color = color;
+            mat.base.perceptual_roughness = rough;
         }
     };
     tint(
@@ -326,7 +363,44 @@ fn daylight(
     tint(Finish::Herb, paint(season), 0.89);
     tint(
         Finish::Road,
-        paint(Vec3::splat(1. - presentation.pavement * 0.47)),
-        1. - presentation.pavement * 0.67,
+        paint(Vec3::splat(
+            1. - presentation.pavement
+                * if settings.quality == Quality::Low {
+                    0.47
+                } else {
+                    0.21
+                },
+        )),
+        if settings.quality == Quality::Low {
+            1. - presentation.pavement * 0.67
+        } else {
+            1.
+        },
     );
+}
+
+// A jump changes both the camera and the visible geometry. Never carry
+// temporal history from the last viewpoint into a newly loaded scene.
+fn invalidate_history(
+    session: Res<Session>,
+    observer: Res<crate::camera::Observer>,
+    mut taa: Query<&mut TemporalAntiAliasing>,
+    mut last: Local<Option<(u64, u64, Vec3, Quat)>>,
+) {
+    let pose = observer.transform();
+    let now = (
+        session.generation,
+        session.shown,
+        pose.translation,
+        pose.rotation,
+    );
+    if let Some((generation, t, p, r)) = last.replace(now)
+        && (generation != now.0
+            || t.abs_diff(now.1) >= district::MONTH
+            || p.distance_squared(now.2) > 9.
+            || r.dot(now.3).abs() < 0.965)
+        && let Ok(mut history) = taa.single_mut()
+    {
+        history.reset = true;
+    }
 }

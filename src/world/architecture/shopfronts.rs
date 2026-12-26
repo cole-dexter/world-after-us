@@ -312,3 +312,113 @@ pub(super) fn awning(m: &mut Canvas, wall: &Wall) {
         }
     }
 }
+
+/// Raking shadows in the stepped limestone on the cinema's blank piers.
+/// The bronze strips corrode independently of the stone beneath them.
+pub(super) fn fluting(m: &mut Canvas, wall: &Wall, base: f32, top: f32) {
+    let f = wall.front;
+    for i in 0..5 {
+        let k = wall.key ^ (i + 1278);
+        let offset = i as f32 - 2.;
+        let step = offset.abs();
+        let bottom = base + 0.37 + step * 0.26;
+        let head = top - 0.49 - step * 0.18 - sample(k) * wall.b.spall * 0.83;
+        let height = head - bottom;
+        if height < 0.32 {
+            continue;
+        }
+        let relief = 0.33 - step * 0.072;
+        let p = vec3(offset * 0.269, (head + bottom) * 0.5, relief);
+        let tint = f.trim * (1.05 - step * 0.13);
+        m.ledge(
+            Stone,
+            p - Vec3::Z * relief * 0.5,
+            vec3(0.215, height, relief),
+            tint,
+        );
+        if wall.s.near() {
+            let mut finish = ink(0xb68e56).lerp(f.iron, wall.b.corrosion);
+            if wall.b.corrosion > 0.48 + sample(k ^ 74) * 0.39 {
+                finish = f.shell * 0.37;
+            }
+            m.front(Metal, p + Vec3::Z * 0.006, 0.044, height - 0.17, finish);
+            m.ledge(
+                Stone,
+                vec3(p.x, bottom, relief * 0.5),
+                vec3(0.245, 0.14, relief + 0.061),
+                tint * 0.72,
+            );
+        }
+    }
+}
+
+/// Water wicking up the plinth, two chased grooves, and the drip edge
+/// beneath the projecting stone capital.
+pub(super) fn pier(m: &mut Canvas, wall: &Wall, x: f32) {
+    let trim = wall.front.trim;
+    let wet = 0.35 + wall.b.damp * 0.45 + wall.b.spall * 0.2;
+    let dark = trim.lerp(ink(0x453d29), wet.min(1.)) * 0.37;
+    m.gradient(
+        Stone,
+        points(vec3(x, 0.24, 0.371), Vec3::X * 0.677, Vec3::Y * 0.48),
+        [dark, dark * 0.68, trim * 0.69, trim * 0.69],
+    );
+    m.ledge(
+        Stone,
+        vec3(x, 0.652, 0.332),
+        vec3(0.676, 0.064, 0.139),
+        trim * 0.74,
+    );
+    for side in [-1., 1.] {
+        let p = vec3(x + side * 0.212, 1.455, 0.325);
+        m.front(Stone, p, 0.026, 1.38, trim * 0.36);
+        m.front(Stone, p + Vec3::X * 0.021, 0.016, 1.38, trim);
+    }
+    m.gradient(
+        Stone,
+        points(vec3(x, 2.089, 0.323), Vec3::X * 0.567, Vec3::Y * 0.246),
+        [trim * 0.84, trim * 0.84, trim * 0.27, trim * 0.34],
+    );
+    m.shade(vec3(x, 0.032, 0.256), 1.49, 0.91, 0.74);
+}
+
+/// A pair of unlit enamel lamps fixed into the bakery cornice. Short
+/// goosenecks clear the canvas awning under the first-floor balcony.
+pub(super) fn lamps(m: &mut Canvas, wall: &Wall) {
+    for side in [-1., 1.] {
+        let wear = wall.b.corrosion;
+        if wear > 0.48 + 0.37 * sample(wall.key ^ (side + 194.) as u64) {
+            continue;
+        }
+        let iron = wall.front.iron;
+        let copper = ink(0x8b5e42).lerp(ink(0x49705d), wear);
+        let p = vec3(side * wall.w * 0.233, 3.41, 0.554);
+        m.tube(Metal, p, p + Vec3::Z * 0.043, 0.092, 0.067, 8, iron);
+        let mut last = p;
+        for (y, z) in [(0.13, 0.24), (0.13, 0.38), (0.074, 0.47), (-0.05, 0.5)] {
+            let q = p + vec3(0., y, z);
+            m.rod(Metal, last, q, 0.024, iron);
+            last = q;
+        }
+        let lip = last - Vec3::Y * 0.129;
+        m.tube(Metal, lip, last, 0.191, 0.06, 10, copper);
+        m.tube(
+            Metal,
+            lip - Vec3::Y * 0.022,
+            lip + Vec3::Y * 0.008,
+            0.2,
+            0.2,
+            10,
+            iron,
+        );
+        m.tube(
+            Glass,
+            lip - Vec3::Y * 0.081,
+            lip,
+            0.06,
+            0.105,
+            8,
+            ink(0xb7a483),
+        );
+    }
+}

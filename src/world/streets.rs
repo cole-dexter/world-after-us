@@ -141,7 +141,13 @@ pub fn build(m: &mut Canvas, s: Scene) {
     let ground = s.state.cells[index(bx + 26., bz + 4.)];
     let road = ink(0x646366).lerp(ink(0x554f40), ground.damage * 0.8);
     let concrete = ink(0xbaa993).lerp(ink(0x83715a), ground.damage * 0.8);
-    m.ground(Road, vec3(bx, 0., bz), 60., 60., road);
+    // Near streets replace the outer band with mitered lane sections.
+    let width = if s.near() {
+        paving::asphalt::INNER * 2.
+    } else {
+        60.
+    };
+    m.ground(Road, vec3(bx, 0., bz), width, width, road);
     m.block(
         Stone,
         vec3(bx, C * 0.5, bz),
@@ -157,6 +163,9 @@ pub fn build(m: &mut Canvas, s: Scene) {
             |m| {
                 let along_rail = (j == 1 && bx == -30.) || (j == 3 && bx == 30.);
                 let side_key = hash(key ^ ((j + 1) * 57));
+                if s.near() {
+                    paving::asphalt::lane(m, s, j as usize, side_key, along_rail, road);
+                }
                 let chalk = ink(0xe2dbc2);
                 let yellow = ink(0xe9b955);
                 // The outer half of each crossing belongs to the adjacent block.
@@ -301,28 +310,13 @@ pub fn build(m: &mut Canvas, s: Scene) {
             } else {
                 0.
             };
-            m.local(p, Quat::from_rotation_y(axis), |m| {
-                m.ground(Metal, Vec3::ZERO, 1.51, 0.69, ink(0x262728));
-                for j in -5..=5 {
-                    m.ground(
-                        Metal,
-                        vec3(j as f32 * 0.13, 0.003, 0.),
-                        0.057,
-                        0.68,
-                        ink(0x62605b),
-                    );
-                }
-                if c.clog > 0.16 {
-                    m.patch(
-                        Stone,
-                        Vec3::Y * 0.013,
-                        vec2(1., 0.51) * c.clog,
-                        9,
-                        site.key,
-                        ink(0x594936),
-                    );
-                }
-            });
+            m.local(
+                p.with_y(site.surface.height()),
+                Quat::from_rotation_y(axis),
+                |m| {
+                    paving::asphalt::drain(m, *c, site.key, road, s.near());
+                },
+            );
         }
         if (c.damage > 0.047 || site.key % 17 == 1)
             && !site.surface.soil()

@@ -11,6 +11,7 @@ import tempfile
 import threading
 import time
 import zipfile
+from render_log import check_renderer
 
 YEAR = 360 * 86400
 # First bakery loss in the "century" example at seed 1979, snapshot version 4.
@@ -21,7 +22,7 @@ def xdo(*args):
     return subprocess.check_output(["xdotool", *map(str, args)], text=True).strip()
 
 
-def test(archive, results, full, collapse=False):
+def test(archive, results, full, collapse=False, lighting=False):
     results.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as temp:
         home = Path(temp) / "save-test"
@@ -100,6 +101,7 @@ def test(archive, results, full, collapse=False):
                 xdo("key", "q")
                 assert process.wait(timeout=30) == 0
                 xdo("keyup", "ctrl")
+                check_renderer((results / "renderer.log").read_text(errors="replace").splitlines())
                 print("PASS  Clean exit through Ctrl+Q", flush=True)
 
             def photo(name):
@@ -122,6 +124,19 @@ def test(archive, results, full, collapse=False):
                 window = xdo("search", "--name", "^The World After Us$").splitlines()[0]
                 xdo("windowfocus", "--sync", window)
                 initial = still("opening settled")
+                if lighting:
+                    # A cut between views invalidates temporal history. A
+                    # return to Low must also remove the deferred prepass.
+                    key("F2", "photo mode", lambda e: e["hide"])
+                    for quality, view in [("Medium", 5), ("High", 1), ("Low", 6)]:
+                        key("p", quality, lambda e: e["quality"] == quality)
+                        key(str(view), f"view {view}", lambda e: e["view"] == view)
+                        still("scene settled")
+                        for _ in range(3):
+                            wait("history", lambda e: not e["pending"])
+                        photo(quality.lower())
+                    quit_cleanly()
+                    return
                 if collapse:
                     assert initial["seed"] == 1979 and initial["view"] == 6
                     photo("before")
@@ -325,7 +340,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("archive", type=Path)
     parser.add_argument("results", type=Path)
-    parser.add_argument("--full", action="store_true")
-    parser.add_argument("--collapse", action="store_true", help="Watch one simulated floor failure")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--full", action="store_true")
+    mode.add_argument("--lighting", action="store_true", help="Render all presets through live camera cuts")
+    mode.add_argument("--collapse", action="store_true", help="Watch one simulated floor failure")
     args = parser.parse_args()
-    test(args.archive.resolve(), args.results.resolve(), args.full, args.collapse)
+    test(args.archive.resolve(), args.results.resolve(), args.full, args.collapse, args.lighting)

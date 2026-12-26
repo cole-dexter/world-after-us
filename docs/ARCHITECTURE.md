@@ -51,11 +51,25 @@ The portable build test checks both display-free validation and the path from op
 
 | Setting | Near, middle, far limits in metres | Directional shadows | Atmosphere |
 | --- | --- | --- | --- |
-| Low | 14, 48, 134 | 1 cascade, 1024 px, 46 m | Distance fog |
-| Balanced | 32, 88, 204 | 3 cascades, 2048 px, 106 m | Fog, bloom and screen-space ambient occlusion |
-| High | 53, 132, 302 | 4 cascades, 4096 px, 180 m | Balanced effects plus 36-step volumetric fog and screen-space reflections |
+| Low | 14, 48, 134 | 1 cascade, 1024 px, 46 m | Distance fog, FXAA and local sky visibility |
+| Balanced | 32, 88, 204 | 3 cascades, 2048 px, 106 m | Fog, bloom, ambient occlusion, temporal antialiasing and contrast-adaptive sharpening |
+| High | 53, 132, 302 | 4 cascades, 4096 px, 180 m | Balanced effects plus contact shadows, soft shadows, 36-step volumetric fog and screen-space reflections |
 
-The [lighting system](../src/light.rs) supplies HDR rendering, FXAA, an ACES fitted display transform, skylight and a moving sun. The [sky shader](../src/sky.wesl) combines a [photographic cloud mask](CREDITS.md#photographic-material-sources) with weather-driven cloud banks. A [specular probe](../src/reflections.rs) samples 256 directions of actual roof and canopy heights near Tideway into a 64-pixel-per-face cubemap with seven roughness levels. It represents the district as a whole. High also uses a deferred pass for opaque glass, metal, water and asphalt so smooth surfaces can reflect visible geometry. Transparent panes remain forward shaded. Occluded objects and offscreen geometry are absent from screen-space reflections. The probe is approximate at the waterfront.
+The [lighting system](../src/light.rs) uses HDR rendering, an ACES fitted display transform and a moving sun. The [sky shader](../src/sky.wesl) takes the shape and internal contrast of clouds from a [4K photographic source](CREDITS.md#photographic-material-sources). Steeper sight lines pass through less marine haze. The simulation determines the sun direction, daylight and weather. High uses Bevy’s experimental percentage-closer soft shadows (PCSS) for widening penumbras, plus a short depth-buffer ray to pick up details where objects meet. The camera discards its temporal history on abrupt cuts and jumps. Fast movement or translucent objects may still leave brief trails.
+
+### What lights a street
+
+A [small field](../src/irradiance.rs) holds the local view of the sky at heights of 0.2, 4, 10 and 18 metres. For each district sample, eight directions look for the steepest nearby obstruction out to eight grid steps. The blocked fraction is the squared sine of the horizon angle for a horizontal, diffuse receiver. Roofs are opaque and crowns have an effective opacity of 52%. The shader interpolates the result across heights and positions, tinting indirect light with a warmer component near walls. This approximation cannot resolve the underside of a particular ledge. Screen-space ambient occlusion adds the smaller details on Balanced and High.
+
+The same 61 × 152 RGBA8 texture (about 36 KiB) stores roof and canopy heights, standing water and a surface tint key in its lower half. It follows the five-day state, refreshed at most twice a second during playback and brought up to date on pause. All this data is derived. The renderer never writes it into the model or saves.
+
+### Glazing, wet surfaces and the coast
+
+A [district reflection probe](../src/reflections.rs) samples 256 directions of roof and canopy heights near Tideway into a 64-pixel-per-face cubemap with seven roughness levels. Balanced and High add up to 13 samples along a reflected direction for nearby glazing, puddles and wet roads. This [material shader](../src/surface.wesl) can pick up the approximate shape of offscreen buildings or canopy, with a height-based window pattern. The grid cannot reflect a particular shop sign or passing fragment. The effect fades with distance. High reduces this contribution and uses screen-space reflections for visible geometry on opaque glass, metal, water and asphalt. Transparent panes remain forward shaded.
+
+An optical wet film, stored pool depth and the surface texture determine the response of asphalt. Rain drives damped ripples while the harbour adds moving wave normals. The puddle and harbour effects change shading only. The finite horizon and off-grid quay still rely on an approximate probe. Low retains the base materials and sky visibility, skipping fine surface effects and both additional reflection passes.
+
+The [tree builder](../src/world/botany.rs) places branching shoots at limb ends. [Indexed rings](../src/world/botany/wood.rs) carry bark around each bend. Two mipmapped 1024 × 1024 [cutout atlases](../src/world/surfaces/foliage.rs) supply four kinds of leaf sprays and four kinds of low growth. Light can pass through leaves. The tree meshes are shared between instances, with fewer forks and shoots at greater distances. Silhouettes and individual leaves remain approximations, particularly at grazing angles.
 
 The [precipitation shader](../src/air.wesl) moves up to 4,800 quads from one mesh. It consults a small roof-height texture so rain and snow can fall farther into newly opened buildings. The moving leaves, cloud position and precipitation phase are visual. Fast travel [eases changes in light](../src/exposure.rs) to reduce abrupt flashes. Pausing restores the instantaneous weather. The inspector and water model always read the underlying climate. There is no bespoke GPU compute dependency. The model's small spatial grid, checkpoint reconstruction and fixed arithmetic order favor CPU integration.
 

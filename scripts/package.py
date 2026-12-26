@@ -16,6 +16,7 @@ import zipfile
 import fonts
 import scans
 import notices
+from render_log import check_renderer
 
 ROOT = notices.ROOT
 LABELS = {
@@ -121,6 +122,7 @@ def check_display(executable, path, env):
                     print(f"Window readback / {path.name} / {path.stat().st_size} bytes")
             if proc.returncode != 0:
                 raise RuntimeError(f"Window exited with status {proc.returncode}")
+    check_renderer(lines)
     data = path.read_bytes()
     if (
         not data.startswith(b"\x89PNG")

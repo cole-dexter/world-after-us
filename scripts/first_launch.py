@@ -11,6 +11,7 @@ import time
 import zipfile
 
 from desktop_test import xdo
+from render_log import check_renderer
 
 
 def test(archive, results):
@@ -70,6 +71,7 @@ def test(archive, results):
                 xdo("keydown", "ctrl")
                 xdo("key", "q")
                 assert process.wait(timeout=60) == 0
+                check_renderer(log.read_text(errors="replace").splitlines())
                 print("PASS  No-argument launch and clean exit", flush=True)
             finally:
                 xdo("keyup", "ctrl")

@@ -10,6 +10,7 @@ mod diagnostics;
 mod exposure;
 mod hud;
 mod inspect;
+mod irradiance;
 mod light;
 mod reflections;
 mod sequence;
@@ -91,7 +92,7 @@ fn main() -> AppExit {
             }),
             ..default()
         }))
-        .add_plugins((light::Atmospherics, air::Air))
+        .add_plugins((light::Atmospherics, air::Air, irradiance::LocalLight))
         .add_systems(Startup, (world::init, hud::init, window_icon))
         .add_systems(
             Update,

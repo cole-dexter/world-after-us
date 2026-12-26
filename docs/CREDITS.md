@@ -23,9 +23,9 @@ The neighborhood, street names, signs, transit livery, cinema artwork, plan, mod
 | [Forest Leaves 02](https://polyhaven.com/a/forest_leaves_02) | Rob Tuytel | Leaf litter and moss patches, variable footprint |
 | [Kloofendal 48d Partly Cloudy (Pure Sky)](https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky) | Greg Zaal, Jarod Guest | Cloud coverage in the [sky shader](../src/sky.wesl) |
 
-Each surface uses the original 1K diffuse, OpenGL normal and roughness JPEGs. The renderer recenters the color for tinting, adjusts normal strength, packs roughness into the green channel and builds mipmaps. The upper half of the 2K HDR panorama is stored as an sRGB JPEG. The sky shader derives cloud density from its colors and combines this with moving banks, weather and solar lighting.
+Each surface uses the original 1K diffuse, OpenGL normal and roughness JPEGs. The renderer recenters the color for tinting, adjusts normal strength, packs roughness into the green channel and builds mipmaps. The upper half of the 4K HDR panorama is exposed one stop lower before conversion to a 4096 × 1024 sRGB JPEG. The sky shader derives cloud density from its colors and combines this with moving banks, weather and solar lighting.
 
-Run `python3 scripts/scans.py` for an offline check against [the SHA-256 manifest](../assets/scans/SHA256SUMS). The optional `--fetch` flag restores these files directly from Poly Haven. Reproducing the sky conversion uses ImageMagick 7.1.1-43 Q16 and matching JPEG libraries. The [script](../scripts/scans.py) verifies the original HDR digest and rejects any final file that differs from the manifest.
+Run `python3 scripts/scans.py` for an offline check against [the SHA-256 manifest](../assets/scans/SHA256SUMS). The optional `--fetch` flag restores these files directly from Poly Haven. Reproducing the sky conversion uses FFmpeg 7.1.5, ImageMagick 7.1.1-43 Q16 and matching JPEG libraries. The [script](../scripts/scans.py) verifies the original HDR digest and rejects any final file that differs from the manifest.
 
 ## Letterforms
 

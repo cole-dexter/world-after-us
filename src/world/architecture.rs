@@ -295,8 +295,36 @@ impl Wall<'_> {
                 );
             }
         }
+        if l.style == Style::Cinema && h > base {
+            shopfronts::fluting(m, self, base, h);
+        }
         if near {
             let x = w * 0.5 - 0.4;
+            // Bounce light falls off in the angle between wall and paving.
+            // Keep this narrow so the back edge dies within the building.
+            m.shade(vec3(0., 0.027, 0.13), w * 1.47, 1.68, 0.46);
+            m.shade(vec3(0., 0.029, 0.1), w * 1.57, 0.67, 0.59);
+            if h > base {
+                // Rain collects at the downpipe and leaks at the couplers.
+                // The dark trace survives the iron itself.
+                m.local(Vec3::ZERO, Quat::from_rotation_x(FRAC_PI_2), |m| {
+                    m.shade(
+                        vec3(x, 0.003, -(base + h) * 0.5),
+                        0.69,
+                        h - base,
+                        0.44 + b.damp * 0.3 + b.corrosion * 0.17,
+                    );
+                    for j in u8::from(store)..b.levels {
+                        let t = sample(key ^ (j as u64 + 704));
+                        m.shade(
+                            vec3(x - t * 0.08, 0.003, -(0.63 + j as f32 * F)),
+                            0.2 + t * 0.32,
+                            1.22,
+                            0.23 + b.damp * 0.25 + t * b.corrosion * 0.43,
+                        );
+                    }
+                });
+            }
             if b.corrosion < 0.93 {
                 m.rod(
                     Metal,
@@ -445,6 +473,7 @@ impl Wall<'_> {
             );
             if s.near() {
                 m.ledge(Stone, vec3(x, 2.32, 0.12), vec3(0.68, 0.22, 0.57), f.trim);
+                shopfronts::pier(m, self, x);
                 // A pair of adjacent windows shares a pier. Number the left
                 // post of each entrance once, in order along this frontage.
                 if d < 0. {
@@ -504,15 +533,15 @@ impl Wall<'_> {
                     );
                 }
                 if sample((d + 1.) as u64 ^ key ^ 87) > b.crack * 0.92 {
-                    let tint = ink(0x699497);
-                    m.gradient(
+                    windows::glazing(
+                        m,
                         Pane,
-                        points(
-                            vec3(x, 1.53, 0.005),
-                            Vec3::X * (window + 0.07),
-                            Vec3::Y * 2.,
-                        ),
-                        [tint * 0.55, tint * 0.67, tint, tint * 1.14],
+                        vec3(x, 1.53, 0.005),
+                        window + 0.07,
+                        2.,
+                        0.285,
+                        ink(0x638385),
+                        key ^ (d + 1.) as u64,
                     );
                     shopfronts::display(m, self, x, window);
                 } else {
@@ -646,6 +675,9 @@ impl Wall<'_> {
             }
         } else {
             if s.near() {
+                if f.store == "BAKERY" {
+                    shopfronts::lamps(m, self);
+                }
                 // Fine, faded gilding inside the moulded fascia.
                 let gilding = ink(0xedc37e).lerp(f.paint, b.rot.min(1.));
                 for side in sides {
@@ -815,42 +847,76 @@ impl Wall<'_> {
         }
     }
     fn weathering(&self, m: &mut Canvas, windows: &windows::Grid) {
-        let mut rng = Rng(self.key ^ 101);
+        // The original envelope fixes each defect in place as upper floors
+        // fall away. Seeding each defect separately also keeps crack growth
+        // from moving the areas of missing render.
+        let original = self.l.floors as f32 * F;
         let h = self.b.levels as f32 * F;
-        for _ in 0..(self.b.crack * 33.) as usize {
-            let mut p = vec3(rng.range(-0.42, 0.42) * self.w, rng.range(0.2, h), 0.008);
+        for j in 0..(self.b.crack * 33.) as u64 {
+            let mut rng = Rng(hash(self.key ^ (101 + j)));
+            let mut p = vec3(
+                rng.range(-0.42, 0.42) * self.w,
+                rng.range(0.2, original),
+                0.009,
+            );
+            if p.y > h {
+                continue;
+            }
             let main = rng.range(-0.22, 0.22);
-            for _ in 0..6 {
+            for i in 0..6 {
                 let q = p + vec3(rng.range(-0.105, 0.105) + main, -rng.range(0.11, 0.34), 0.);
                 if !windows.solid((p + q) * 0.5, (q - p).abs() * 0.5 + Vec3::splat(0.024)) {
                     break;
                 }
+                let width = (0.009 + self.b.crack * 0.029) * (1. - 0.128 * i as f32);
                 m.rect(
                     Stone,
                     (p + q) * 0.5,
                     q - p,
-                    Vec3::Z.cross(q - p).normalize() * (0.011 + self.b.crack * 0.032),
+                    Vec3::Z.cross(q - p).normalize() * width,
                     ink(0x3c352b),
                 );
                 p = q;
             }
         }
-        for _ in 0..(self.b.spall * 32.) as usize {
+        let along = m.at(Vec3::X) - m.at(Vec3::ZERO);
+        for j in 0..(self.b.spall * 32.) as u64 {
+            let mut rng = Rng(hash(self.key ^ (312 + j)));
             let a = vec3(
                 rng.range(-0.43, 0.43) * self.w,
-                rng.range(0.46, h - 0.25),
-                0.006,
+                rng.range(0.46, original - 0.25),
+                rng.range(0.0045, 0.007),
             );
-            let r = rng.range(0.15, 0.49);
-            if a.y + r * 1.22 > h || !windows.solid(a, Vec3::splat(r * 1.22)) {
+            let radius = rng.range(0.15, 0.55);
+            if a.y + radius > h || !windows.solid(a, Vec3::splat(radius)) {
                 continue;
             }
-            let mut last = a + Vec3::X * r;
-            for i in 1..=8 {
-                let (sn, cs) = (TAU * i as f32 / 8.).sin_cos();
-                let q = a + vec3(cs, sn, 0.) * r * rng.range(0.54, 1.22);
-                m.tri(Brick, a, last, q, ink(0x774637));
-                last = q;
+            // Grow outwards from a fixed centre, with undercut edges and a
+            // darker lip. World coordinates preserve the hidden brick courses.
+            let r = radius * (0.39 + 0.61 * self.b.spall);
+            let color = ink(0x935946) * rng.range(0.68, 1.09);
+            let mut prev = [a + vec3(-0.24, -1., 0.) * r, a + vec3(0.1, -1., 0.) * r];
+            for i in 1..=6 {
+                let y = i as f32 / 3. - 1.;
+                let w = 1. - 0.77 * y * y;
+                let next = [
+                    a + vec3(-rng.range(0.47, 1.) * w, y, 0.) * r,
+                    a + vec3(rng.range(0.41, 1.) * w, y, 0.) * r,
+                ];
+                let q = [prev[0], prev[1], next[1], next[0]];
+                let uv = q.map(|p| {
+                    let world = m.at(p);
+                    Vec2::new(along.dot(world), -world.y) / 1.44
+                });
+                let tone = if i == 6 { color * 0.42 } else { color };
+                m.square(
+                    Brick,
+                    q,
+                    [Vec3::Z; 4],
+                    uv,
+                    [color * 0.68, color, tone, tone * 0.68],
+                );
+                prev = next;
             }
         }
     }

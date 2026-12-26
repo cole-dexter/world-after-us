@@ -32,7 +32,7 @@ bevy = { version = "=0.20.1", default-features = false, features = [
     "std", "async_executor", "multi_threaded", "bevy_asset", "bevy_log",
     "keyboard", "mouse", "bevy_gilrs", "bevy_winit", "x11",
     "bevy_render", "bevy_core_pipeline", "bevy_pbr", "bevy_light",
-    "bevy_anti_alias", "bevy_post_process",
+    "bevy_anti_alias", "bevy_post_process", "experimental_pbr_pcss",
     "bevy_ui", "bevy_ui_render", "png", "default_font",
 ] }
 zune-jpeg = { version = "=0.5.19", default-features = false, features = ["std"] }

@@ -5,6 +5,52 @@ use super::*;
 pub(super) const CENTER: f32 = 1.72;
 const RECESS: f32 = 0.22;
 
+/// Old float glass is rarely coplanar across a sash. Vary the normal a
+/// little within each sheet so reflections bend across the putty joints.
+/// The glass still seals the entire opening, with no overlapping surfaces.
+pub(super) fn glazing(
+    m: &mut Canvas,
+    material: Finish,
+    p: Vec3,
+    width: f32,
+    height: f32,
+    transom: f32,
+    tint: Tone,
+    key: u64,
+) {
+    let mut rng = Rng(hash(key ^ 0xf1e7));
+    let split = p.y + height * transom;
+    let lower = p.y - height * 0.5;
+    let upper = p.y + height * 0.5;
+    for side in [-1., 1.] {
+        let x = p.x + side * width * 0.25;
+        for (base, top) in [(lower, split), (split, upper)] {
+            let bow = rng.range(0.004, 0.018);
+            let lean = vec3(rng.range(-0.021, 0.021), rng.range(-0.016, 0.016), 1.);
+            let normal = |x, y| (lean + vec3(x, y, 0.) * bow).normalize();
+            let c = tint * rng.range(0.83, 1.09);
+            let foot = c * (0.29 + (base - lower) / height);
+            let head = c * (0.37 + (top - lower) / height * 1.26);
+            m.square(
+                material,
+                points(
+                    vec3(x, (base + top) * 0.5, p.z),
+                    Vec3::X * (width * 0.5),
+                    Vec3::Y * (top - base),
+                ),
+                [
+                    normal(-1., -1.),
+                    normal(1., -1.),
+                    normal(1., 1.),
+                    normal(-1., 1.),
+                ],
+                stamp(0, 1),
+                [foot, foot * 1.26, head * 0.83, head],
+            );
+        }
+    }
+}
+
 pub(super) struct Grid {
     pub count: u64,
     pub width: f32,
@@ -67,26 +113,62 @@ impl Grid {
         let edge = self.span * 0.5;
         // Cast contact under the string course and accumulate water stains
         // beneath each sill. A single pier joins each pair of neighbours.
-        band(m, -edge, edge, head, floor + F, [0.94, 0.94, 0.58, 0.58]);
+        let grime = (0.16 + b.damp * 0.34 + b.spall * 0.25 + b.corrosion * 0.12).min(0.8);
+        let foot = if floor == 0. {
+            0.46 - grime * 0.28
+        } else {
+            0.94
+        };
+        band(
+            m,
+            -edge,
+            edge,
+            head,
+            floor + F,
+            [0.87, 0.91, 0.48 - grime * 0.25, 0.54],
+        );
         let mut left = -edge;
         for i in 0..self.count {
             let x = self.center(i);
             let right = x - self.width * 0.5;
-            let wet = (b.damp * 0.28 + b.spall * 0.16) * sample(wall.key ^ (floor as u64 * 77 + i));
-            band(m, left, right, bot, head, [1., 0.93, 0.89, 0.95]);
-            band(m, left, right, floor, bot, [0.94, 0.94, 0.93, 1.]);
+            let mut rng = Rng(hash(wall.key ^ (floor as u64 * 77 + i)));
+            let wet = grime * rng.range(0.35, 0.84);
+            band(m, left, right, bot, head, [0.98, 0.85, 0.79, 0.89]);
+            band(m, left, right, floor, bot, [foot, foot, 0.85, 0.98]);
             left = x + self.width * 0.5;
+            // Rain runs down from either end of the sill. Concentrate it
+            // into two unequal streaks and feather them towards the ground.
+            let a = right + rng.range(0.045, 0.16);
+            let z = left - rng.range(0.05, 0.23);
+            let dark = (0.46 - 0.48 * wet).max(0.12);
+            let light = 0.68 - 0.18 * wet;
             band(
                 m,
                 right,
+                a,
+                floor,
+                bot,
+                [foot, foot - 0.29 * wet, dark, 0.5],
+            );
+            band(
+                m,
+                a,
+                z,
+                floor,
+                bot,
+                [foot - 0.14 * wet, foot, light, light * 0.9],
+            );
+            band(
+                m,
+                z,
                 left,
                 floor,
                 bot,
-                [0.94, 0.94, 0.6 - wet, 0.64 - wet],
+                [foot, foot - 0.23 * wet, dark, light * 0.54],
             );
         }
-        band(m, left, edge, bot, head, [1., 0.93, 0.89, 0.95]);
-        band(m, left, edge, floor, bot, [0.94, 0.94, 0.93, 1.]);
+        band(m, left, edge, bot, head, [0.98, 0.73, 0.65, 0.84]);
+        band(m, left, edge, floor, bot, [foot, foot * 0.72, 0.73, 0.98]);
     }
 
     pub fn draw(&self, m: &mut Canvas, wall: &Wall, p: Vec3, key: u64) {
@@ -200,56 +282,73 @@ impl Grid {
         if broken {
             self.shards(m, pivot, key);
         } else {
-            self.panes(m, pivot, glass, wall, key);
+            self.panes(m, pivot, glass, wall, key, sash);
+        }
+    }
+
+    fn recess(&self, m: &mut Canvas, p: Vec3, depth: f32, color: Tone) {
+        let dims = points(p, Vec3::X * self.width, Vec3::Y * self.height);
+        let rear = dims.map(|q| q - Vec3::Z * depth);
+        m.gradient(
+            Stone,
+            rear,
+            [color * 0.51, color * 0.71, color, color * 1.24],
+        );
+        for i in 0..4 {
+            let j = (i + 1) % 4;
+            m.gradient(
+                Stone,
+                [dims[i], dims[j], rear[j], rear[i]],
+                [color * 1.82, color * 1.51, color * 0.4, color * 0.57],
+            );
         }
     }
 
     fn shards(&self, m: &mut Canvas, p: Vec3, key: u64) {
+        self.recess(m, p, 0.68, ink(0x312d29));
         let w = self.width;
         let h = self.height;
-        let cavity = p - Vec3::Z * 0.012;
-        m.front(Stone, cavity, w, h, ink(0x211e1d));
-        let mut rng = Rng(key ^ 5021);
+        let mut rng = Rng(hash(key ^ 5021));
         for edge in [-1., 1.] {
             let base = p + Vec3::Y * (edge * h * 0.5);
-            for i in 0..4 {
-                let a = base + Vec3::X * ((0.5 - 0.25 * i as f32) * w * edge);
-                m.tri(
-                    Glass,
-                    a,
-                    a - Vec3::X * (0.25 * w * edge),
-                    a - vec3(
-                        w * rng.range(0.02, 0.23) * edge,
-                        rng.range(0.04, 0.48) * edge,
-                        0.,
-                    ),
-                    ink(0x657d80) * rng.range(0.54, 1.25),
-                );
+            let mut x = -0.5;
+            for j in 0..4 {
+                let right = if j == 3 {
+                    0.5
+                } else {
+                    (j as f32 - 1.) * 0.25 + rng.range(-0.088, 0.088)
+                };
+                let point = rng.range(x, right) * w;
+                let drop = rng.range(0.03, 0.41) * h;
+                let tint = ink(0x657d80) * rng.range(0.48, 1.14);
+                if rng.f() > 0.27 {
+                    m.tri(
+                        Glass,
+                        base + Vec3::X * (right * w * edge),
+                        base + Vec3::X * (x * w * edge),
+                        base + vec3(point * edge, -drop * edge, 0.017),
+                        tint,
+                    );
+                }
+                x = right;
             }
         }
     }
 
-    fn panes(&self, m: &mut Canvas, p: Vec3, glass: Tone, wall: &Wall, key: u64) {
+    fn panes(&self, m: &mut Canvas, p: Vec3, glass: Tone, wall: &Wall, key: u64, sash: f32) {
         let w = self.width;
         let h = self.height;
         let room = sample(key ^ 893);
         let furnished =
-            room < 0.63 && wall.l.style != Style::Foundry && sample(key ^ 413) > wall.b.rot;
-        let dims = points(p, Vec3::X * w, Vec3::Y * h);
-        let light = [glass * 0.32, glass * 0.54, glass * 1.21, glass * 1.78];
+            room < 0.84 && wall.l.style != Style::Foundry && sample(key ^ 413) > wall.b.rot;
         if !furnished {
-            m.gradient(Glass, dims, light);
+            glazing(m, Glass, p, w, h, sash, glass, key);
             return;
         }
-        // An actual gap between the reflection, fabric and dark interior
-        // gives the curtains parallax as a visitor walks past.
-        let back = p - Vec3::Z * 0.17;
-        let rear = points(back, Vec3::X * w, Vec3::Y * h);
-        m.gradient(Stone, rear, light.map(|c| c * 0.44));
-        for i in 0..4 {
-            let j = (i + 1) % 4;
-            m.quad(Stone, [dims[i], dims[j], rear[j], rear[i]], glass * 0.25);
-        }
+        // A deep reveal gives the curtains and contents parallax as the
+        // viewer moves. Aged plaster is darkest at the back of the room.
+        let plaster = rgb(&[0x766451, 0x655856, 0x586866, 0x856856], hash(key ^ 411));
+        self.recess(m, p, 0.68, plaster * 0.29);
         let linen = rgb(
             &[0xbda47f, 0x978a77, 0xd6caaf, 0x877469, 0x82a3a4],
             hash(key ^ 706),
@@ -263,15 +362,20 @@ impl Grid {
                 [linen, linen * 0.74, linen * 0.31, linen * 0.48],
             );
             m.front(Stone, top - vec3(0., drop, -0.01), w, 0.041, linen * 0.54);
-        } else {
+            for i in 1..=4 {
+                let y = drop * i as f32 / 5.;
+                m.front(Stone, top + vec3(0., -y, 0.007), w, 0.019, linen * 0.38);
+            }
+        } else if room < 0.63 {
             for side in [-1., 1.] {
                 let width = w * (0.14 + sample(key ^ if side < 0. { 323 } else { 156 }) * 0.29);
                 let edge = top + Vec3::X * ((w - width) * side - width) * 0.5;
-                let step = Vec3::X * (width / 4.);
-                for i in 0..4 {
-                    let a = edge + step * i as f32;
-                    let b = a + step;
-                    let down = Vec3::Y * h;
+                let step = Vec3::X * (width / 3.);
+                let pleat = |i| edge + step * i as f32 + Vec3::Z * (i % 2) as f32 * 0.046;
+                for i in 0..3 {
+                    let a = pleat(i);
+                    let b = pleat(i + 1);
+                    let down = vec3(0.034 * side, h, 0.018);
                     let c = if i % 2 == 0 { linen * 0.49 } else { linen };
                     let d = if i % 2 == 0 { linen } else { linen * 0.51 };
                     m.gradient(
@@ -281,8 +385,29 @@ impl Grid {
                     );
                 }
             }
+        } else {
+            // Half-open inner doors and a picture on the back wall.
+            let side = if sample(key ^ 326) < 0.5 { -1. } else { 1. };
+            let door = p + vec3(w * 0.23 * side, -h * 0.09, -0.66);
+            m.front(Stone, door, w * 0.43, h * 0.82, ink(0x251e19));
+            m.front(
+                Stone,
+                door + vec3(-w * 0.1 * side, 0., 0.031),
+                w * 0.23,
+                h * 0.82,
+                plaster * 0.56,
+            );
+            let picture = p + vec3(-w * 0.23 * side, 0.09, -0.62);
+            m.front(Stone, picture, w * 0.24, 0.49, linen * 0.53);
+            m.front(
+                Stone,
+                picture + Vec3::Z * 0.018,
+                w * 0.19,
+                0.41,
+                glass * 0.53,
+            );
         }
-        m.gradient(Pane, dims, light);
+        glazing(m, Pane, p, w, h, sash, glass, key);
     }
 }
 

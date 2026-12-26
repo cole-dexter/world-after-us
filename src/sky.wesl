@@ -44,7 +44,9 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let y = clamp(d.y,0.0,1.0);
     let overcast = sky.weather.x;
     let az = d.xz / (y + 0.11);
-    var c = mix(sky.horizon.rgb,sky.zenith.rgb,1.0 - exp(-y*4.4));
+    // A shallow marine layer with a much shorter optical path overhead.
+    let haze = exp(-y*(6.8-2.7*overcast));
+    var c = mix(sky.zenith.rgb,sky.horizon.rgb * 0.78,haze);
     let peach = vec3<f32>(1.0,0.63,0.32);
     let dawn = sky.weather.w;
     let halo = mix(vec3<f32>(1.0,0.91,0.71), peach, dawn);
@@ -53,18 +55,25 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let bearing = atan2(d.x, -d.z) * 0.15915494;
     let uv = vec2<f32>(bearing + 0.27 + sky.weather.y / 138.0, 1.0 - asin(y)*0.63661977);
     let photo = textureSampleLevel(clouds, cloud_sampler, uv, 0.0).rgb;
-    let vapor = smoothstep(0.32, 0.88, photo.r / max(photo.b,0.01));
-    let broken = vapor * smoothstep(0.01,0.23,overcast) * (1.0 - smoothstep(0.62,0.94,overcast));
-    let bank = banks(az * vec2<f32>(1.13,2.7) + sky.weather.yz);
-    let lid = smoothstep(0.39,0.94,overcast) * smoothstep(0.59-overcast*0.45,0.73-overcast*0.37,bank);
-    let coverage = max(broken,lid) * smoothstep(0.0,0.099,y);
-    let light = mix(vec3<f32>(1.0,0.97,0.93),peach,dawn*0.83);
-    let edge = 0.45+0.77*photo.g+0.14*bank;
-    let body = mix(edge, 0.68-0.53*bank, smoothstep(0.4,0.96,overcast));
-    c = mix(c, light * body * (1.48*day+0.017),coverage);
-    let transmittance = (1.0-0.87*overcast*overcast)*(1.0-coverage*0.56);
-    let aureole = 0.32*pow(cos_sun,5.0) + 1.25*pow(cos_sun,105.0) + 4.5*pow(cos_sun,1670.0);
-    c += halo * (aureole + smoothstep(0.999975,0.999996,cos_sun)*17.0) * day * transmittance;
+    let vapor = smoothstep(0.26,0.91,photo.r/max(photo.b,0.001));
+    let broken = vapor * smoothstep(0.01,0.23,overcast) * (1.0 - smoothstep(0.62,0.99,overcast));
+    let bank = banks(az * vec2<f32>(1.46,2.4) + sky.weather.yz);
+    let deck = smoothstep(0.38,0.96,overcast);
+    let thickness = smoothstep(0.60-overcast*0.46,0.82-overcast*0.42,bank + vapor*0.14);
+    let coverage = max(broken,deck*thickness) * smoothstep(0.0,0.095,y);
+    // Retain internal contrast from the HDR cloud scan. Heavy weather
+    // obscures the sunlit banks with a darker, lower moving layer.
+    let backlight = pow(cos_sun,6.0);
+    let silver = pow(1.0-vapor,2.0)*backlight;
+    let scatter = mix(vec3<f32>(0.85,0.92,1.0),vec3<f32>(1.0,0.976,0.937),smoothstep(0.09,0.44,photo.g));
+    let light = mix(scatter,peach,dawn*(0.16+0.79*backlight));
+    let strata = 0.47 - bank*0.47 + 0.22*photo.g + 0.067*haze;
+    let edge = 0.11 + 1.94*photo.g + 0.34*silver;
+    let body = mix(edge,strata,deck*thickness);
+    c = mix(c, light * body * (1.47*day+0.017),coverage);
+    let transmittance = (1.0-0.92*overcast*overcast)*(1.0-coverage*0.69);
+    let aureole = 0.24*backlight + 0.86*pow(cos_sun,83.0) + 5.3*pow(cos_sun,1160.0);
+    c += halo * (aureole + smoothstep(0.99998,0.999996,cos_sun)*22.0) * day * transmittance;
     let star_uv = 310.0*d.xz/(y+0.26);
     let sparks = smoothstep(0.995,1.0,jitter(floor(star_uv))) *
         (1.0-smoothstep(0.05,0.36,length(fract(star_uv)-0.5)));

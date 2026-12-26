@@ -3,8 +3,8 @@
 use super::mesh::{
     FINISHES,
     Finish::{self, *},
-    Rng,
 };
+use crate::irradiance::{SiteLight, Surface};
 use bevy::{
     asset::RenderAssetUsages,
     image::{ImageAddressMode, ImageSampler, ImageSamplerDescriptor},
@@ -13,13 +13,17 @@ use bevy::{
     render::render_resource::{Extent3d, TextureDimension, TextureFormat},
 };
 use district::sample;
-use std::f32::consts::TAU;
 
 #[derive(Resource)]
-pub struct Palette(pub [Handle<StandardMaterial>; FINISHES.len()]);
+pub struct Palette(pub [Handle<Surface>; FINISHES.len()]);
 
 impl Palette {
-    pub fn new(images: &mut Assets<Image>, materials: &mut Assets<StandardMaterial>) -> Self {
+    pub fn new(
+        images: &mut Assets<Image>,
+        materials: &mut Assets<Surface>,
+        session: &crate::clock::Session,
+    ) -> Self {
+        let sky = images.add(crate::irradiance::field(session));
         let leaves = images.add(foliage(true));
         let mut make = |kind| {
             let mut surface = StandardMaterial {
@@ -36,6 +40,8 @@ impl Palette {
                     surface.alpha_mode = AlphaMode::Mask(if kind == Herb { 0.38 } else { 0.47 });
                     surface.cull_mode = None;
                     surface.reflectance = 0.24;
+                    surface.diffuse_transmission = if kind == Herb { 0.16 } else { 0.26 };
+                    surface.thickness = 0.001;
                     surface.double_sided = false;
                 }
                 Pond => {
@@ -95,11 +101,14 @@ impl Palette {
                     }
                 }
             }
-            materials.add(surface)
+            materials.add(Surface {
+                base: surface,
+                extension: SiteLight::new(kind, sky.clone()),
+            })
         };
         Self(FINISHES.map(&mut make))
     }
-    pub fn handle(&self, f: Finish) -> Handle<StandardMaterial> {
+    pub fn handle(&self, f: Finish) -> Handle<Surface> {
         self.0[f as usize].clone()
     }
 }
@@ -256,150 +265,8 @@ fn radial() -> Image {
     image(64, pixels, false, true)
 }
 
-const SIDE: usize = 512;
-struct Brush {
-    pixels: Vec<u8>,
-    offset: Vec2,
-}
-impl Brush {
-    /// Elliptical strokes in local pixel coordinates.
-    fn stroke(&mut self, a: Vec2, b: Vec2, r: f32, tone: f32) {
-        let p = (a + b) * 0.5 + self.offset;
-        let v = b - a;
-        let t = v.normalize_or_zero();
-        let j = vec2(t.y, -t.x);
-        let h = (0.5 * v.length()).max(0.5);
-        let size = v.abs() * 0.5 + Vec2::splat(r + 1.);
-        let lo = (p - size).max(Vec2::ZERO).as_uvec2();
-        let hi = (p + size).min(Vec2::splat(SIDE as f32)).as_uvec2();
-        for y in lo.y..hi.y {
-            for x in lo.x..hi.x {
-                let d = vec2(x as f32, y as f32) - p;
-                let u = d.dot(t) / h;
-                let w = d.dot(j) / r;
-                let leaf = r > 2.2 && tone > 100.;
-                // Pointed lamina, serrated silhouette, and a pale midrib.
-                let edge = if leaf {
-                    0.92 - 0.16 * u.abs() + 0.08 * (u * 22.).sin()
-                } else {
-                    1.
-                };
-                if u * u + w * w < edge {
-                    let i = (y as usize * SIDE + x as usize) * 4;
-                    let vein = if leaf && w.abs() < 0.11 { 0.19 } else { 0. };
-                    let n = (tone * (1. + vein - 0.21 * w - 0.09 * u.abs())) as u8;
-                    let opacity = (117. + tone * 0.61) as u8;
-                    self.pixels[i..i + 4].copy_from_slice(&[
-                        n,
-                        n,
-                        if leaf { n.saturating_sub(18) } else { n },
-                        opacity,
-                    ]);
-                }
-            }
-        }
-    }
-    fn spray(&mut self, rng: &mut Rng, p: Vec2, r: f32, count: usize) {
-        for _ in 0..count {
-            let theta = rng.range(0., TAU);
-            let (s, c) = theta.sin_cos();
-            let a = p + vec2(c, s) * (rng.f().sqrt() * r);
-            let (s, c) = (theta + rng.range(-1., 1.)).sin_cos();
-            let b = a + vec2(c, s) * rng.range(8., 20.);
-            self.stroke(a, b, rng.range(2.5, 6.6), rng.range(138., 260.));
-        }
-    }
-}
-fn foliage(tree: bool) -> Image {
-    let mut brush = Brush {
-        pixels: [200u8, 200, 200, 0].repeat(SIDE * SIDE),
-        offset: Vec2::ZERO,
-    };
-    let mut rng = Rng(948);
-    if tree {
-        // Terminal twigs with alternating petioles. Gaps between sprays
-        // let sun through the canopy and break up distant silhouettes.
-        for i in 0..14 {
-            let p = vec2(256., 256.);
-            let (s, c) = (i as f32 * 2.39996).sin_cos();
-            let dir = vec2(c, s);
-            let perp = vec2(s, -c);
-            let reach = rng.range(122., 229.);
-            let q = p + dir * reach;
-            brush.stroke(p, q, 2.2, 92.);
-            for k in 0..7 {
-                let u = 0.23 + 0.117 * k as f32;
-                let a = p.lerp(q, u);
-                let sign = if k % 2 == 0 { -1. } else { 1. };
-                let b = (a
-                    + perp * sign * (1.2 - u) * rng.range(31., 112.)
-                    + dir * rng.range(12., 48.))
-                .clamp(Vec2::splat(34.), Vec2::splat(478.));
-                brush.stroke(a, b, 1.12, 117.);
-                let twig = (b - a).normalize_or_zero();
-                let side = vec2(twig.y, -twig.x);
-                let tone = rng.range(147., 255.);
-                for j in 1..=11 {
-                    let root = a.lerp(b, j as f32 / 11.);
-                    let facing = if j % 2 == 0 { -1. } else { 1. };
-                    let end =
-                        root + side * (facing * rng.range(7., 20.)) + twig * rng.range(4., 18.);
-                    brush.stroke(root, end, rng.range(2.8, 6.8), tone * rng.range(0.76, 1.14));
-                }
-                brush.spray(&mut rng, b, 19., 7);
-            }
-        }
-    } else {
-        for i in 0..56 {
-            let p = vec2(rng.range(44., 201.), 253.);
-            let q = vec2(
-                (p.x + rng.range(-66., 66.)).clamp(6., 247.),
-                rng.range(22., 194.),
-            );
-            let m = vec2(p.x * 0.7 + q.x * 0.3, p.y * 0.4 + q.y * 0.6);
-            let k = rng.range(147., 261.);
-            brush.stroke(p, m, 1.86, k * 0.82);
-            brush.stroke(m + (p - m) * 0.31, q, rng.range(0.75, 2.1), k);
-            if i % 7 == 0 {
-                brush.stroke(q, q + (q - m).normalize_or_zero() * 15., 2.5, 255.);
-            }
-        }
-        brush.offset = vec2(256., 0.);
-        for i in 0..13 {
-            let p = vec2(128., 247.);
-            let q = vec2(49. + (i % 5) as f32 * 39., rng.range(51., 184.));
-            brush.stroke(p, q, 2., 142.);
-            brush.spray(&mut rng, q, 27., 43);
-        }
-        brush.offset = vec2(0., 256.);
-        for i in 0..7 {
-            let a = vec2(128., 246.);
-            let b = vec2(28. + i as f32 * 33., rng.range(30., 124.));
-            brush.stroke(a, b, 1.7, 152.);
-            for k in 1..=8 {
-                let p = a.lerp(b, k as f32 / 9.);
-                let m = (b - a).normalize();
-                let r = vec2(m.y, -m.x);
-                let len = 38. - k as f32 * 2.2;
-                for sign in [-1., 1.] {
-                    brush.stroke(
-                        p,
-                        p + (r * sign + m * 0.65) * len,
-                        4.,
-                        rng.range(151., 255.),
-                    );
-                }
-            }
-        }
-        brush.offset = vec2(256., 256.);
-        for i in 0..11 {
-            let (s, c) = (TAU * i as f32 / 11.).sin_cos();
-            let p = vec2(128., 128.) + vec2(c, s) * rng.range(26., 76.);
-            brush.spray(&mut rng, p, 32., 46);
-        }
-    }
-    image(SIDE, brush.pixels, false, true)
-}
+mod foliage;
+use foliage::foliage;
 
 // The bundled maps include both grayscale and RGB inputs.
 pub(crate) fn jpeg(input: &[u8], width: usize, height: usize) -> Vec<u8> {
@@ -436,7 +303,7 @@ fn scan(kind: Finish) -> [Image; 3] {
         Road => maps!("asphalt_01", 3.61, 1.25),
         Brick => maps!("brick_wall_005", 1.19, 0.96),
         Stone => maps!("concrete_floor_02", 1.02, 2.55),
-        Bark => maps!("bark_brown_01", 1.32, 1.05),
+        Bark => maps!("bark_brown_01", 1.64, 1.26),
         _ => unreachable!(),
     };
     let diffuse = jpeg(albedo, S, S);

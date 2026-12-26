@@ -168,9 +168,10 @@ pub fn init(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut images: ResMut<Assets<Image>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut materials: ResMut<Assets<crate::irradiance::Surface>>,
+    session: Res<Session>,
 ) {
-    let palette = Palette::new(&mut images, &mut materials);
+    let palette = Palette::new(&mut images, &mut materials, &session);
     let mut forest = Vec::new();
     for detail in [Detail::Near, Detail::Middle, Detail::Far] {
         for k in 0..SPECIES {

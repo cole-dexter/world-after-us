@@ -23,7 +23,7 @@ pub fn coastline(m: &mut Canvas, state: &district::Snapshot) {
         .sum::<f32>()
         / (state.ruins.len().max(1) * 4) as f32;
     let mut rng = Rng(4_191);
-    m.ground(Water, vec3(0., -1.76, 0.), 1250., 1250., ink(0x497b86));
+    m.ground(Water, vec3(0., -1.76, 0.), 1250., 1250., ink(0x30535a));
     m.block(
         Stone,
         vec3(0., -1.63, 0.),
