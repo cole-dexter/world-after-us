@@ -203,6 +203,8 @@ pub struct Site {
     pub grade: f32,
     pub key: u64,
     pub low_point: f32,
+    /// Available rooting depth beneath the wearing layer, metres.
+    pub depth: f32,
 }
 
 #[derive(Clone, Debug)]
@@ -276,7 +278,15 @@ impl District {
                     - sample(key) * 0.14)
                     .clamp(0.3, 1.)
             };
+            let depth = match surface {
+                Surface::Tramway => 0.08 + sample(key ^ 692) * 0.24,
+                Surface::Asphalt => 0.19 + sample(key ^ 692).powi(2) * 0.86,
+                Surface::Pavement => 0.29 + sample(key ^ 692) * 0.92,
+                Surface::Roof => 0.23 + sample(key ^ 692) * 0.78,
+                _ => 0.79 + sample(key ^ 692) * 0.69,
+            };
             sites.push(Site {
+                depth,
                 surface,
                 lot,
                 neighbors,

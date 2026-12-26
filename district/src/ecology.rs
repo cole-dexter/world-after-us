@@ -165,13 +165,13 @@ pub fn succession(
             let spacing = unit(1. - 4.2 * shade);
             let rate =
                 c.seeds * soil * (c.scrub + 0.06 * c.grass) * spring * light * spacing.powi(3);
-            if !roof && soil > 0.35 && sample(key ^ 3) < rate * 0.021 {
+            if !roof && s.depth > 0.68 && soil > 0.35 && sample(key ^ 3) < rate * 0.021 {
                 c.tree = 0.034;
                 c.age = 0.;
             }
         } else {
             c.age += 1. / 12.;
-            let ceiling = (0.54 + 0.46 * sample(s.key ^ 5)) * (0.7 + light * 0.3);
+            let ceiling = (0.54 + 0.46 * sample(s.key ^ 5)) * (0.7 + light * 0.3) * s.depth.min(1.);
             let increment = spring * (0.048 + 0.042 * light) * (1. - c.tree / ceiling);
             c.tree = unit(c.tree + (increment - 0.017 * c.tree * inundated) / 12.);
             let senescence = unit((c.age - 62. - sample(s.key ^ 12) * 68.) / 32.);

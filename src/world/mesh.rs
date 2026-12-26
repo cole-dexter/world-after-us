@@ -1,0 +1,303 @@
+//! Small mesh writer for the district's architectural vocabulary. Coordinates
+//! are local to the current frame. One indexed mesh per material per batch,
+//! including all the tiny parts (no entity or draw per window or brick).
+use bevy::{
+    asset::RenderAssetUsages,
+    math::{Affine3A, vec2, vec3},
+    mesh::Indices,
+    prelude::*,
+    render::render_resource::PrimitiveTopology,
+};
+use std::f32::consts::TAU;
+
+#[derive(Debug, Clone, Copy, Eq, PartialEq, Hash)]
+#[repr(usize)]
+pub enum Finish {
+    Stone,
+    Brick,
+    Road,
+    Metal,
+    Glass,
+    Water,
+    Pane,
+    Shade,
+    Leaf,
+    Herb,
+    Sign,
+}
+pub const FINISHES: [Finish; 11] = [
+    Stone, Brick, Road, Metal, Glass, Water, Pane, Shade, Leaf, Herb, Sign,
+];
+use Finish::*;
+
+pub type Tone = Vec3;
+/// Palette literals are sRGB. Interpolation, shading, and vertex colours are linear.
+pub fn ink(rgb: u32) -> Tone {
+    let t = vec3(
+        (rgb >> 16) as f32,
+        ((rgb >> 8) & 255) as f32,
+        (rgb & 255) as f32,
+    ) / 255.;
+    t * t * (t * 0.34 + Vec3::splat(0.66))
+}
+pub fn rgb(set: &[u32], key: u64) -> Tone {
+    ink(set[(key % set.len() as u64) as usize])
+}
+
+#[derive(Default)]
+struct Batch {
+    positions: Vec<[f32; 3]>,
+    normals: Vec<[f32; 3]>,
+    tangents: Vec<[f32; 4]>,
+    uv: Vec<[f32; 2]>,
+    colors: Vec<[f32; 4]>,
+    indices: Vec<u32>,
+}
+impl Batch {
+    fn vertex(&mut self, p: Vec3, n: Vec3, t: Vec3, uv: Vec2, c: Tone) {
+        self.positions.push(p.to_array());
+        self.normals.push(n.to_array());
+        self.tangents.push(t.extend(-1.).to_array());
+        self.uv.push(uv.to_array());
+        self.colors.push(c.extend(1.).to_array());
+    }
+    fn bake(self) -> Mesh {
+        Mesh::new(
+            PrimitiveTopology::TriangleList,
+            RenderAssetUsages::RENDER_WORLD,
+        )
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, self.positions)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, self.normals)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_TANGENT, self.tangents)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, self.uv)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, self.colors)
+        .with_inserted_indices(Indices::U32(self.indices))
+    }
+}
+
+#[derive(Default)]
+pub struct Canvas {
+    batches: [Batch; FINISHES.len()],
+    frame: Affine3A,
+}
+impl Canvas {
+    pub fn bake(self) -> Vec<(Finish, Mesh)> {
+        FINISHES
+            .into_iter()
+            .zip(self.batches)
+            .filter_map(|(finish, b)| (!b.indices.is_empty()).then(|| (finish, b.bake())))
+            .collect()
+    }
+    pub fn local(&mut self, base: Vec3, rotation: Quat, body: impl FnOnce(&mut Self)) {
+        let old = self.frame;
+        self.frame *= Affine3A::from_rotation_translation(rotation, base);
+        body(self);
+        self.frame = old;
+    }
+    pub fn facing(&mut self, base: Vec3, normal: Vec3, body: impl FnOnce(&mut Self)) {
+        self.local(base, Quat::from_rotation_y(normal.x.atan2(normal.z)), body);
+    }
+    pub fn at(&self, p: Vec3) -> Vec3 {
+        self.frame.transform_point3(p)
+    }
+
+    /// Counterclockwise, starting at lower left and looking from outside.
+    pub fn quad(&mut self, f: Finish, p: [Vec3; 4], c: Tone) {
+        self.gradient(f, p, [c; 4]);
+    }
+    pub fn gradient(&mut self, f: Finish, p: [Vec3; 4], c: [Tone; 4]) {
+        let dx = p[1] - p[0];
+        let dy = p[3] - p[0];
+        let n = dx.cross(dy).normalize_or_zero();
+        if n == Vec3::ZERO {
+            return;
+        }
+        let scale = match f {
+            Brick => 2.88,
+            Road => 5.,
+            Water => 11.,
+            Metal => 1.7,
+            _ => 3.8,
+        };
+        let size = vec2(dx.length(), dy.length()) / scale;
+        let world = self.at(p[0]);
+        let origin = vec2(world.x + world.z, -world.y) / scale;
+        let u = origin.x.fract();
+        let v = origin.y.fract();
+        let uv = [
+            vec2(u, v),
+            vec2(u + size.x, v),
+            vec2(u + size.x, v - size.y),
+            vec2(u, v - size.y),
+        ];
+        let sky = (1. + n.y.min(0.) * 0.41 - n.x.abs() * 0.038).max(0.4);
+        self.square(f, p, [n; 4], uv, c.map(|v| v * sky));
+    }
+    pub fn square(
+        &mut self,
+        f: Finish,
+        p: [Vec3; 4],
+        normals: [Vec3; 4],
+        uv: [Vec2; 4],
+        c: [Tone; 4],
+    ) {
+        let b = &mut self.batches[f as usize];
+        let i = b.positions.len() as u32;
+        let t = self
+            .frame
+            .transform_vector3(p[1] - p[0])
+            .normalize_or_zero();
+        for j in 0..4 {
+            b.vertex(
+                self.frame.transform_point3(p[j]),
+                self.frame.transform_vector3(normals[j]),
+                t,
+                uv[j],
+                c[j],
+            );
+        }
+        b.indices
+            .extend_from_slice(&[i, i + 1, i + 2, i, i + 2, i + 3]);
+    }
+    pub fn tri(&mut self, f: Finish, a: Vec3, b: Vec3, c: Vec3, color: Tone) {
+        let p = self.at(a);
+        let q = self.at(b);
+        let r = self.at(c);
+        let n = (q - p).cross(r - p).normalize_or_zero();
+        if n == Vec3::ZERO {
+            return;
+        }
+        let tangent = (q - p).normalize();
+        let batch = &mut self.batches[f as usize];
+        let i = batch.positions.len() as u32;
+        batch.vertex(p, n, tangent, Vec2::ZERO, color);
+        batch.vertex(q, n, tangent, vec2(p.distance(q) * 0.27, 0.), color);
+        batch.vertex(r, n, tangent, vec2(0., -p.distance(r) * 0.27), color);
+        batch.indices.extend_from_slice(&[i, i + 1, i + 2]);
+    }
+
+    pub fn rect(&mut self, f: Finish, p: Vec3, across: Vec3, up: Vec3, c: Tone) {
+        self.quad(f, points(p, across, up), c);
+    }
+    /// Front face, normal +Z.
+    pub fn front(&mut self, f: Finish, p: Vec3, w: f32, h: f32, c: Tone) {
+        self.rect(f, p, Vec3::X * w, Vec3::Y * h, c);
+    }
+    pub fn ground(&mut self, f: Finish, p: Vec3, w: f32, d: f32, c: Tone) {
+        self.rect(f, p, Vec3::X * w, Vec3::NEG_Z * d, c);
+    }
+    pub fn shade(&mut self, p: Vec3, w: f32, d: f32, strength: f32) {
+        let v = points(p, Vec3::X * w, Vec3::NEG_Z * d);
+        self.square(Shade, v, [Vec3::Y; 4], stamp(0, 1), [ink(0x111525); 4]);
+        let batch = &mut self.batches[Shade as usize];
+        for v in batch.colors.iter_mut().rev().take(4) {
+            v[3] = strength;
+        }
+    }
+
+    pub fn block(&mut self, f: Finish, p: Vec3, s: Vec3, c: Tone) {
+        let x = Vec3::X * s.x;
+        let y = Vec3::Y * s.y;
+        let z = Vec3::Z * s.z;
+        self.rect(f, p + x * 0.5, -z, y, c);
+        self.rect(f, p - x * 0.5, z, y, c);
+        self.rect(f, p + z * 0.5, x, y, c);
+        self.rect(f, p - z * 0.5, -x, y, c);
+        self.rect(f, p + y * 0.5, x, -z, c);
+        self.rect(f, p - y * 0.5, x, z, c);
+    }
+    /// Projecting masonry relief without its buried back face.
+    pub fn ledge(&mut self, f: Finish, p: Vec3, s: Vec3, c: Tone) {
+        let x = Vec3::X * s.x;
+        let y = Vec3::Y * s.y;
+        let z = Vec3::Z * s.z;
+        self.rect(f, p + x * 0.5, -z, y, c);
+        self.rect(f, p - x * 0.5, z, y, c);
+        self.rect(f, p + z * 0.5, x, y, c);
+        self.rect(f, p + y * 0.5, x, -z, c);
+        self.rect(f, p - y * 0.5, x, z, c * 0.76);
+    }
+    pub fn rod(&mut self, f: Finish, a: Vec3, b: Vec3, r: f32, c: Tone) {
+        self.tube(f, a, b, r, r, 6, c);
+    }
+    pub fn tube(&mut self, f: Finish, a: Vec3, b: Vec3, r: f32, s: f32, n: usize, c: Tone) {
+        let axis = (b - a).normalize_or_zero();
+        if axis == Vec3::ZERO {
+            return;
+        }
+        let x = axis.any_orthonormal_vector();
+        let z = axis.cross(x);
+        let mut last = x;
+        for i in 1..=n {
+            let (sn, cs) = (i as f32 * TAU / n as f32).sin_cos();
+            let next = x * cs + z * sn;
+            let p = a + last * r;
+            let q = a + next * r;
+            let t = b + next * s;
+            let v = b + last * s;
+            self.quad(f, [p, q, t, v], c);
+            if n >= 8 {
+                self.tri(f, a, q, p, c * 0.75);
+                self.tri(f, b, v, t, c);
+            }
+            last = next;
+        }
+    }
+    pub fn cable(&mut self, a: Vec3, b: Vec3, sag: f32, r: f32, c: Tone) {
+        let mut last = a;
+        for i in 1..=10 {
+            let f = i as f32 / 10.;
+            let p = a.lerp(b, f) - Vec3::Y * (4. * sag * f * (1. - f));
+            self.tube(Metal, last, p, r, r, 4, c);
+            last = p;
+        }
+    }
+    pub fn patch(&mut self, f: Finish, p: Vec3, size: Vec2, n: usize, key: u64, c: Tone) {
+        let mut last = p + Vec3::X * size.x;
+        for i in 1..=n {
+            let (sn, cs) = (i as f32 * TAU / n as f32).sin_cos();
+            let k = if i == n {
+                1.
+            } else {
+                0.52 + district::sample(key ^ i as u64) * 0.61
+            };
+            let next = p + vec3(size.x * cs, 0., -size.y * sn) * k;
+            self.tri(f, p, last, next, c);
+            last = next;
+        }
+    }
+}
+
+pub fn points(p: Vec3, across: Vec3, up: Vec3) -> [Vec3; 4] {
+    let r = across * 0.5;
+    let h = up * 0.5;
+    [p - r - h, p + r - h, p + r + h, p - r + h]
+}
+pub fn stamp(i: usize, grid: usize) -> [Vec2; 4] {
+    let d = 1. / grid as f32;
+    let u = (i % grid) as f32 * d;
+    let v = (i / grid) as f32 * d;
+    let e = 0.001;
+    [
+        vec2(u + e, v + d - e),
+        vec2(u + d - e, v + d - e),
+        vec2(u + d - e, v + e),
+        vec2(u + e, v + e),
+    ]
+}
+
+/// A stable local stream per object, never used for simulation evolution.
+pub struct Rng(pub u64);
+impl Rng {
+    pub fn f(&mut self) -> f32 {
+        self.0 = self.0.wrapping_add(1);
+        district::sample(self.0)
+    }
+    pub fn range(&mut self, a: f32, b: f32) -> f32 {
+        a + (b - a) * self.f()
+    }
+    pub fn dir(&mut self) -> Vec3 {
+        let (s, c) = (self.f() * TAU).sin_cos();
+        vec3(s, 0., c)
+    }
+}

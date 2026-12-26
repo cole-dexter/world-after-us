@@ -1,0 +1,668 @@
+use crate::{
+    archive::{Archive, Settings},
+    args::Options,
+    camera::{Observer, VIEWS},
+    clock::{RATES, Session},
+    world::Stream,
+};
+use bevy::{
+    ecs::system::SystemParam,
+    input::{
+        keyboard::KeyboardInput,
+        mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll},
+    },
+    math::vec3,
+    prelude::*,
+    render::view::screenshot::{Screenshot, save_to_disk},
+    window::{CursorGrabMode, CursorOptions, MonitorSelection, WindowMode},
+};
+use district::{LIMIT, Timeline, YEAR};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub enum Page {
+    #[default]
+    World,
+    Explore,
+    Time,
+    Options,
+    Seed,
+}
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub enum Lens {
+    #[default]
+    Off,
+    Moisture,
+    Roots,
+    Damage,
+}
+impl Lens {
+    fn next(self) -> Self {
+        match self {
+            Self::Off => Self::Moisture,
+            Self::Moisture => Self::Roots,
+            Self::Roots => Self::Damage,
+            Self::Damage => Self::Off,
+        }
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Off => "Off",
+            Self::Moisture => "Moisture",
+            Self::Roots => "Roots",
+            Self::Damage => "Damage",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Action {
+    Page(Page),
+    ToggleMenu,
+    Grab,
+    Fly,
+    Speed(i32),
+    View(usize),
+    NextView,
+    Pause,
+    Rate(usize),
+    ChangeRate(i32),
+    Jump(i32),
+    Compare,
+    Reset,
+    Guide,
+    Next,
+    Back,
+    Inspect,
+    Lens,
+    Hide,
+    Save,
+    Load,
+    Slot,
+    NewSeed,
+    Graphics,
+    Fullscreen,
+    LargeText,
+    Sensitivity,
+    Invert,
+    Motion,
+    Quit,
+    Capture,
+    None,
+}
+pub const TOUR: [(usize, u64, &str, &str); 6] = [
+    (
+        0,
+        0,
+        "The last service",
+        "Look down the rails toward the clock. No one is coming to move the tram.",
+    ),
+    (
+        0,
+        12,
+        "The first footholds",
+        "Watch the wet edges of the street. Seeds settle in open joints between paving stones.",
+    ),
+    (
+        0,
+        46,
+        "Under the surface",
+        "Roots lift the road. Leaves collect in the gutters, and water stays longer after rain.",
+    ),
+    (
+        2,
+        88,
+        "A missing tie",
+        "Each corner carries part of its building. When a floor gives way, nearby walls lose support.",
+    ),
+    (
+        1,
+        148,
+        "Through the roofs",
+        "Rain now reaches exposed slabs. Blocks of different ages and materials break up at different rates.",
+    ),
+    (
+        0,
+        216,
+        "The old route",
+        "The rails are still here. Press C to compare this street with the afternoon you arrived.",
+    ),
+];
+
+#[derive(Resource, Default)]
+pub struct Interface {
+    pub page: Page,
+    pub inspect: bool,
+    pub lens: Lens,
+    pub hide: bool,
+    pub tour: Option<usize>,
+    pub comparison: Option<u64>,
+    pub message: String,
+    pub remaining: f32,
+    pub opening: f32,
+    pub seed_input: String,
+    pub hits: Vec<(Rect, Action)>,
+    pub pointer: Option<Vec2>,
+    pub ready: bool,
+    pub moved: bool,
+}
+impl Interface {
+    pub fn new(opts: &Options) -> Self {
+        Self {
+            hide: opts.hide,
+            opening: if opts.capture.is_some() { 0. } else { 8. },
+            ..default()
+        }
+    }
+    pub fn toast(&mut self, message: impl Into<String>) {
+        self.message = message.into();
+        self.remaining = 3.4;
+    }
+    pub fn hit(&self) -> Option<Action> {
+        let pos = self.pointer?;
+        self.hits
+            .iter()
+            .rev()
+            .find(|(r, _)| r.contains(pos))
+            .map(|v| v.1)
+    }
+}
+
+#[derive(SystemParam)]
+pub struct Devices<'w, 's> {
+    keys: Res<'w, ButtonInput<KeyCode>>,
+    button: Res<'w, ButtonInput<MouseButton>>,
+    motion: Res<'w, AccumulatedMouseMotion>,
+    wheel: Res<'w, AccumulatedMouseScroll>,
+    typing: MessageReader<'w, 's, KeyboardInput>,
+    pads: Query<'w, 's, &'static Gamepad>,
+}
+
+fn shortcuts(k: &ButtonInput<KeyCode>, mut push: impl FnMut(Action)) {
+    use Action::*;
+    use KeyCode::*;
+    let shift = k.any_pressed([ShiftLeft, ShiftRight]);
+    let ctrl = k.any_pressed([ControlLeft, ControlRight]);
+    if ctrl && k.just_pressed(KeyQ) {
+        push(Quit);
+        return;
+    }
+    let sign = if shift { -1 } else { 1 };
+    for (key, action) in [
+        (Escape, ToggleMenu),
+        (KeyH, ToggleMenu),
+        (F1, ToggleMenu),
+        (Tab, Grab),
+        (KeyF, Fly),
+        (Comma, Speed(-1)),
+        (Period, Speed(1)),
+        (Space, Action::Pause),
+        (Minus, ChangeRate(-1)),
+        (Equal, ChangeRate(1)),
+        (BracketLeft, Jump(-10)),
+        (BracketRight, Jump(10)),
+        (KeyJ, Jump(100 * sign)),
+        (KeyY, Jump(sign)),
+        (KeyC, Compare),
+        (Home, Reset),
+        (KeyG, Guide),
+        (KeyN, Page(self::Page::Seed)),
+        (KeyI, Inspect),
+        (KeyO, Lens),
+        (F2, Hide),
+        (F5, Save),
+        (F6, Slot),
+        (F9, Load),
+        (F11, Fullscreen),
+        (F12, Capture),
+        (KeyP, Graphics),
+        (KeyT, LargeText),
+        (KeyV, NextView),
+        (Enter, Next),
+        (Backspace, Back),
+    ] {
+        if k.just_pressed(key) {
+            push(action);
+        }
+    }
+    for (n, code) in [Digit1, Digit2, Digit3, Digit4, Digit5, Digit6]
+        .iter()
+        .enumerate()
+    {
+        if k.just_pressed(*code) {
+            push(View(n));
+        }
+    }
+}
+
+fn guide(ui: &mut Interface, s: &mut Session, eye: &mut Observer, n: usize) {
+    ui.page = Page::World;
+    ui.inspect = false;
+    ui.lens = Lens::Off;
+    ui.comparison = None;
+    ui.hide = false;
+    if let Some((view, year, ..)) = TOUR.get(n) {
+        ui.tour = Some(n);
+        eye.relocate(*view);
+        s.seek((year * YEAR) as i64 - s.dial.target as i64);
+    } else {
+        ui.tour = None;
+        ui.toast("Free exploration   /   H for controls");
+    }
+}
+fn change_rate(s: &mut Session, step: i32) {
+    let next = (s.dial.rate as i32 + step).clamp(0, RATES.len() as i32 - 1);
+    s.dial.select(next as usize);
+}
+fn compare(ui: &mut Interface, s: &mut Session) {
+    let from = s.dial.target;
+    let target = ui.comparison.take().unwrap_or_else(|| {
+        ui.comparison = Some(from);
+        if from < YEAR { 100 * YEAR } else { 0 }
+    });
+    s.seek(target as i64 - from as i64);
+}
+
+pub fn input(
+    mut devices: Devices,
+    mut window: Single<(&mut Window, &mut CursorOptions)>,
+    time: Res<Time<Real>>,
+    mut ui: ResMut<Interface>,
+    mut eye: ResMut<Observer>,
+    mut settings: ResMut<Settings>,
+    archive: Res<Archive>,
+    mut session: ResMut<Session>,
+    stream: Res<Stream>,
+    mut commands: Commands,
+    mut exit: MessageWriter<AppExit>,
+) {
+    use Action as A;
+    use GamepadButton as Pad;
+    use KeyCode::*;
+    let (window, cursor) = &mut *window;
+    let dt = time.delta_secs().min(0.115);
+    let previous = *settings;
+    let key = &devices.keys;
+    let mut actions = Vec::with_capacity(2);
+    if !window.focused {
+        eye.captured = false;
+    }
+    ui.pointer = if eye.captured {
+        None
+    } else {
+        window.cursor_position()
+    };
+    if ui.ready {
+        ui.remaining = (ui.remaining - dt).max(0.);
+        ui.opening = (ui.opening - dt).max(0.);
+    } else if stream.completed > 0 && stream.pending == 0 {
+        ui.ready = true;
+    }
+    if devices.button.just_pressed(MouseButton::Left) && !eye.captured {
+        if let Some(action) = ui.hit() {
+            actions.push(action);
+        } else if ui.page == Page::World && !ui.hide {
+            actions.push(A::Grab);
+        }
+    }
+    if ui.page == Page::Seed {
+        for event in devices.typing.read() {
+            if !event.state.is_pressed() {
+                continue;
+            }
+            match event.key_code {
+                Backspace => {
+                    ui.seed_input.pop();
+                }
+                Enter | NumpadEnter => actions.push(A::NewSeed),
+                Escape => actions.push(A::Page(Page::World)),
+                _ => {
+                    if let Some(text) = &event.text {
+                        for c in text.chars().filter(char::is_ascii_digit) {
+                            if ui.seed_input.len() < 20 {
+                                ui.seed_input.push(c);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    } else {
+        devices.typing.clear();
+        shortcuts(key, |a| actions.push(a));
+    }
+    let mut walk = Vec3::ZERO;
+    let mut pan = Vec2::ZERO;
+    let mut fast = key.any_pressed([ShiftLeft, ShiftRight]);
+    if let Some(pad) = devices.pads.iter().next() {
+        let left = pad.left_stick();
+        let right = pad.right_stick();
+        if left.length() > 0.17 {
+            walk.x = left.x;
+            walk.z = -left.y;
+        }
+        if right.length() > 0.17 {
+            pan = Vec2::new(right.x, -right.y) * dt * 2.18;
+        }
+        walk.y =
+            pad.get(Pad::RightTrigger2).unwrap_or(0.) - pad.get(Pad::LeftTrigger2).unwrap_or(0.);
+        fast |= pad.pressed(Pad::LeftThumb);
+        for (button, action) in [
+            (
+                Pad::South,
+                if ui.tour.is_some() { A::Next } else { A::Pause },
+            ),
+            (Pad::North, A::Fly),
+            (Pad::West, A::Inspect),
+            (Pad::East, A::Compare),
+            (Pad::Start, A::ToggleMenu),
+            (Pad::Select, A::NextView),
+            (Pad::DPadUp, A::ChangeRate(1)),
+            (Pad::DPadDown, A::ChangeRate(-1)),
+            (Pad::DPadLeft, A::Jump(-10)),
+            (Pad::DPadRight, A::Jump(10)),
+            (Pad::LeftTrigger, A::Jump(-100)),
+            (Pad::RightTrigger, A::Jump(100)),
+        ] {
+            if pad.just_pressed(button) {
+                actions.push(action);
+            }
+        }
+    }
+    if ui.page == Page::World && devices.wheel.delta.y.abs() > 0.01 {
+        actions.push(A::Speed(if devices.wheel.delta.y > 0. { 1 } else { -1 }));
+    }
+
+    for action in actions {
+        if action == A::None {
+            continue;
+        }
+        ui.opening = 0.;
+        if matches!(
+            action,
+            A::Rate(_) | A::ChangeRate(_) | A::Jump(_) | A::Reset | A::Pause | A::Load | A::NewSeed
+        ) {
+            ui.comparison = None;
+            ui.tour = None;
+        }
+        if matches!(
+            action,
+            A::Jump(_)
+                | A::Rate(_)
+                | A::Pause
+                | A::Inspect
+                | A::Lens
+                | A::Fly
+                | A::View(_)
+                | A::NextView
+                | A::Reset
+                | A::Compare
+                | A::Load
+        ) {
+            ui.page = Page::World;
+            ui.hide = false;
+        }
+        match action {
+            A::ToggleMenu => {
+                if ui.tour.is_some() && ui.page == Page::World {
+                    ui.tour = None;
+                } else {
+                    ui.page = if ui.page == Page::World {
+                        Page::Explore
+                    } else {
+                        Page::World
+                    };
+                }
+                ui.hide = false;
+                eye.captured = false;
+            }
+            A::Page(page) => {
+                ui.page = page;
+                ui.seed_input.clear();
+                ui.hide = false;
+            }
+            A::Grab => {
+                eye.captured = !eye.captured;
+                ui.page = Page::World;
+            }
+            A::Fly => {
+                eye.toggle(&session);
+                ui.toast(if eye.pose.fly {
+                    "Flight   /   Q down   E up"
+                } else {
+                    "Walking   /   Shift to move faster"
+                });
+            }
+            A::Speed(d) => {
+                settings.speed = (settings.speed * 1.26_f32.powi(d)).clamp(0.25, 6.);
+                ui.toast(format!("Travel speed   {:.2}x", settings.speed));
+            }
+            A::View(_) | A::NextView => {
+                let n = if let A::View(i) = action {
+                    i
+                } else {
+                    (eye.view + 1) % VIEWS.len()
+                };
+                eye.relocate(n);
+                ui.tour = None;
+                ui.toast(VIEWS[n].0);
+            }
+            A::Pause => {
+                if session.seeking && session.dial.paused {
+                    let delta = session.shown as i64 - session.dial.target as i64;
+                    session.seek(delta);
+                } else {
+                    session.dial.paused = !session.dial.paused;
+                }
+            }
+            A::Rate(i) => session.dial.select(i),
+            A::ChangeRate(d) => {
+                ui.page = Page::World;
+                change_rate(&mut session, d);
+            }
+            A::Jump(y) => session.seek(i64::from(y) * YEAR as i64),
+            A::Compare => compare(&mut ui, &mut session),
+            A::Reset => {
+                let delta = -(session.dial.target as i64);
+                session.seek(delta);
+                eye.relocate(0);
+                ui.toast("Returned to the first afternoon");
+            }
+            A::Guide => {
+                if ui.tour.is_some() {
+                    ui.tour = None;
+                    ui.page = Page::World;
+                } else {
+                    guide(&mut ui, &mut session, &mut eye, 0);
+                }
+            }
+            A::Next | A::Back => {
+                if let Some(n) = ui.tour
+                    && ui.page == Page::World
+                {
+                    let page = if action == A::Next {
+                        n + 1
+                    } else {
+                        n.saturating_sub(1)
+                    };
+                    guide(&mut ui, &mut session, &mut eye, page);
+                }
+            }
+            A::Inspect => {
+                ui.inspect = !ui.inspect;
+                ui.tour = None;
+            }
+            A::Lens => {
+                ui.lens = ui.lens.next();
+                ui.tour = None;
+            }
+            A::Hide => {
+                ui.hide = !ui.hide;
+                ui.page = Page::World;
+            }
+            A::Save => match archive.save(settings.slot, eye.pose, session.snapshot_for_save()) {
+                Ok(()) => ui.toast(format!(
+                    "Saved point {}   /   Year {}",
+                    settings.slot,
+                    session.shown / YEAR
+                )),
+                Err(e) => ui.toast(format!("Could not save   /   {e}")),
+            },
+            A::Slot => {
+                settings.slot = settings.slot % 3 + 1;
+                ui.toast(format!("Selected save point {}", settings.slot));
+            }
+            A::Load => match archive.load(settings.slot) {
+                Ok((timeline, pose)) => {
+                    session.replace(timeline);
+                    eye.pose = pose;
+                    eye.velocity = Vec3::ZERO;
+                    eye.departed = true;
+                    ui.toast(format!("Restored point {}", settings.slot));
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    ui.toast(format!("Point {} is empty", settings.slot))
+                }
+                Err(e) => ui.toast(format!("Could not load   /   {e}")),
+            },
+            A::NewSeed => {
+                if let Ok(seed) = ui.seed_input.parse::<u64>() {
+                    session.replace(Timeline::new(seed));
+                    eye.relocate(0);
+                    ui.page = Page::World;
+                    ui.toast(format!("New district   /   {seed}"));
+                } else {
+                    ui.toast("Enter a whole number from 0 to 18446744073709551615");
+                }
+            }
+            A::Graphics => {
+                settings.quality = settings.quality.next();
+                ui.toast(format!("Graphics   /   {}", settings.quality.name()));
+            }
+            A::Fullscreen => settings.fullscreen = !settings.fullscreen,
+            A::LargeText => settings.large_text = !settings.large_text,
+            A::Invert => settings.invert_y = !settings.invert_y,
+            A::Motion => settings.motion = !settings.motion,
+            A::Sensitivity => {
+                settings.sensitivity = if settings.sensitivity < 1.99 {
+                    settings.sensitivity + 0.25
+                } else {
+                    0.5
+                }
+            }
+            A::Capture => {
+                let ts = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_millis();
+                let dir = archive.0.join("captures");
+                if std::fs::create_dir_all(&dir).is_ok() {
+                    commands
+                        .spawn(Screenshot::primary_window())
+                        .observe(save_to_disk(dir.join(format!("bellwater-{ts}.png"))));
+                    ui.toast("Capturing image in the saves folder");
+                } else {
+                    ui.toast("Could not create the captures folder");
+                }
+            }
+            A::Quit => {
+                exit.write(AppExit::Success);
+            }
+            A::None => {}
+        }
+    }
+    if ui.page != Page::World || !window.focused {
+        eye.captured = false;
+    }
+    let grab = if eye.captured {
+        CursorGrabMode::Locked
+    } else {
+        CursorGrabMode::None
+    };
+    if cursor.grab_mode != grab {
+        cursor.grab_mode = grab;
+        cursor.visible = !eye.captured;
+    }
+    if previous != *settings
+        && let Err(error) = archive.store_settings(&settings)
+    {
+        ui.toast(format!("Settings could not be saved   /   {error}"));
+    }
+    if previous.fullscreen != settings.fullscreen {
+        window.mode = window_mode(settings.fullscreen);
+    }
+    let active = ui.page == Page::World;
+    if active {
+        let axis = |a, b| f32::from(key.pressed(a)) - f32::from(key.pressed(b));
+        walk += vec3(axis(KeyD, KeyA), axis(KeyE, KeyQ), axis(KeyS, KeyW));
+        pan += Vec2::new(axis(ArrowRight, ArrowLeft), axis(ArrowDown, ArrowUp)) * dt * 1.56;
+        if eye.captured || devices.button.pressed(MouseButton::Right) {
+            pan += devices.motion.delta * 0.0021;
+        }
+        if settings.invert_y {
+            pan.y *= -1.;
+        }
+        eye.advance(
+            &session,
+            pan * settings.sensitivity,
+            walk,
+            settings.speed * if fast { 3.1 } else { 1. },
+            dt,
+            settings.motion,
+        );
+        if walk.length_squared() > 0. || pan.length_squared() > 0. {
+            ui.moved = true;
+        }
+    } else {
+        eye.velocity = Vec3::ZERO;
+    }
+    let elapsed = if ui.ready && active {
+        time.delta_secs_f64().min(1.)
+    } else {
+        0.
+    };
+    session.update(elapsed);
+    if session.shown == LIMIT && !session.seeking {
+        session.dial.paused = true;
+    }
+}
+
+pub fn window_mode(fullscreen: bool) -> WindowMode {
+    if fullscreen {
+        WindowMode::BorderlessFullscreen(MonitorSelection::Current)
+    } else {
+        WindowMode::Windowed
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn compare_round_trip_and_rate_limits() {
+        let mut ui = Interface::default();
+        let mut s = Session::new(Timeline::new(4));
+        s.seek((35 * YEAR + 700) as i64);
+        compare(&mut ui, &mut s);
+        assert_eq!(s.dial.target, 0);
+        compare(&mut ui, &mut s);
+        assert_eq!(s.dial.target, 35 * YEAR + 700);
+        change_rate(&mut s, -1);
+        assert_eq!(s.dial.rate, 0);
+    }
+    #[test]
+    fn keyboard_and_buttons_share_actions() {
+        let mut keys = ButtonInput::default();
+        keys.press(KeyCode::ShiftLeft);
+        keys.press(KeyCode::KeyJ);
+        let mut actions = vec![];
+        shortcuts(&keys, |a| actions.push(a));
+        assert_eq!(actions, vec![Action::Jump(-100)]);
+        let ui = Interface {
+            pointer: Some(Vec2::splat(5.)),
+            hits: vec![(Rect::new(0., 0., 10., 10.), Action::Pause)],
+            ..default()
+        };
+        assert_eq!(ui.hit(), Some(Action::Pause));
+    }
+}

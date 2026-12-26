@@ -1,0 +1,335 @@
+use super::{
+    botany::{self, SPECIES, Tree},
+    *,
+};
+use crate::{
+    archive::{Quality, Settings},
+    clock::Session,
+};
+use bevy::{
+    light::NotShadowCaster,
+    tasks::{AsyncComputeTaskPool, Task, futures::check_ready},
+};
+use district::{BLOCKS, MONTH, STEP, YEAR, block_center};
+use std::time::Instant;
+
+#[derive(Resource)]
+pub struct Forest(Vec<Vec<(Finish, Handle<Mesh>)>>);
+#[derive(Component)]
+pub struct Crown {
+    home: Quat,
+    phase: f32,
+}
+#[derive(Default, Resource)]
+pub struct Stream {
+    blocks: [Resident; BLOCKS],
+    pub pending: usize,
+    pub completed: u64,
+    pub compiled_ms: f64,
+    pub vertices: usize,
+    pub batches: usize,
+    pub trees: usize,
+    pub active: usize,
+}
+
+#[derive(Default)]
+struct Resident {
+    version: Option<Stamp>,
+    task: Option<Task<Built>>,
+    geometry: Vec<Entity>,
+    pools: Option<Entity>,
+    wet: Option<(u64, u64)>,
+    vertices: usize,
+    batches: usize,
+    trees: usize,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Stamp {
+    generation: u64,
+    detail: Detail,
+    period: u64,
+    failures: usize,
+}
+struct Built {
+    version: Stamp,
+    geometry: Vec<(Finish, Mesh)>,
+    trees: Vec<Tree>,
+    duration: f64,
+}
+fn compile(s: Scene, version: Stamp) -> Built {
+    let start = Instant::now();
+    let mut m = Canvas::default();
+    streets::build(&mut m, s);
+    architecture::build(&mut m, s);
+    botany::understory(&mut m, s);
+    let trees = botany::trees(&mut m, s);
+    Built {
+        version,
+        geometry: m.bake(),
+        trees,
+        duration: start.elapsed().as_secs_f64() * 1000.,
+    }
+}
+
+pub fn init(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut images: ResMut<Assets<Image>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    let palette = Palette::new(&mut images, &mut materials);
+    let mut forest = Vec::new();
+    for detail in [Detail::Near, Detail::Middle, Detail::Far] {
+        for k in 0..SPECIES {
+            let parts = botany::prototype(k, detail)
+                .into_iter()
+                .map(|(f, m)| (f, meshes.add(m)))
+                .collect();
+            forest.push(parts);
+        }
+    }
+    let mut m = Canvas::default();
+    horizon::coastline(&mut m);
+    for (f, mesh) in m.bake() {
+        commands.spawn((
+            Mesh3d(meshes.add(mesh)),
+            MeshMaterial3d(palette.handle(f)),
+            NotShadowCaster,
+        ));
+    }
+    commands.insert_resource(palette);
+    commands.insert_resource(Forest(forest));
+    commands.init_resource::<Stream>();
+}
+
+fn lod(distance: f32, preset: Quality, previous: Option<Detail>) -> Option<Detail> {
+    let (near, mid, far) = match preset {
+        Quality::Low => (14., 48., 134.),
+        Quality::Medium => (32., 88., 204.),
+        Quality::High => (53., 132., 302.),
+    };
+    let keep = |d| if previous == Some(d) { 5. } else { 0. };
+    if distance < near + keep(Detail::Near) {
+        Some(Detail::Near)
+    } else if distance < mid + keep(Detail::Middle) {
+        Some(Detail::Middle)
+    } else if distance < far + keep(Detail::Far) {
+        Some(Detail::Far)
+    } else {
+        None
+    }
+}
+fn distance(pos: Vec3, block: usize) -> f32 {
+    let [x, z] = block_center(block);
+    let d = (pos - Vec3::new(x, 0., z)).abs() - Vec3::new(30., 20., 30.);
+    d.max(Vec3::ZERO).length()
+}
+fn retire(zone: &mut Resident, commands: &mut Commands) {
+    for entity in zone.geometry.drain(..) {
+        commands.entity(entity).despawn();
+    }
+    if let Some(e) = zone.pools.take() {
+        commands.entity(e).despawn();
+    }
+    zone.wet = None;
+    zone.version = None;
+    zone.trees = 0;
+    zone.vertices = 0;
+    zone.batches = 0;
+}
+
+pub fn stream(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    palette: Res<Palette>,
+    forest: Res<Forest>,
+    session: Res<Session>,
+    settings: Res<Settings>,
+    camera: Single<&Transform, With<Camera3d>>,
+    mut stream: ResMut<Stream>,
+) {
+    let pos = camera.translation;
+    let mut pending = 0;
+    let mut active = 0;
+    let mut total = (0, 0, 0);
+    let mut completed = 0;
+    let mut duration = 0.;
+    let mut in_flight = 0;
+    let mut wanted = Vec::with_capacity(BLOCKS);
+    let mut wet_budget = 5;
+    let mut uploads = 0;
+    let mut failures = [0; BLOCKS];
+    for f in &session.snapshot.failures {
+        failures[session.map.lots[f.lot].block] += 1;
+    }
+    let mut order = std::array::from_fn::<_, BLOCKS, _>(|id| (id, distance(pos, id)));
+    order.sort_by(|a, b| a.1.total_cmp(&b.1));
+    for (id, dist) in order {
+        let zone = &mut stream.blocks[id];
+        let Some(detail) = lod(dist, settings.quality, zone.version.map(|v| v.detail)) else {
+            retire(zone, &mut commands);
+            zone.task = None;
+            continue;
+        };
+        active += 1;
+        // Keep at least the most recent geometry visible until a replacement
+        // is ready. Reclamation is tied to model state, never elapsed frames.
+        if uploads < 3
+            && let Some(built) = zone.task.as_mut().and_then(check_ready)
+        {
+            zone.task = None;
+            if built.version.generation == session.generation {
+                retire(zone, &mut commands);
+                zone.version = Some(built.version);
+                zone.trees = built.trees.len();
+                zone.batches = built.geometry.len();
+                for (f, mesh) in built.geometry {
+                    zone.vertices += mesh.count_vertices();
+                    let mut e = commands
+                        .spawn((Mesh3d(meshes.add(mesh)), MeshMaterial3d(palette.handle(f))));
+                    if matches!(f, Finish::Pane | Finish::Shade | Finish::Herb)
+                        || built.version.detail == Detail::Far
+                    {
+                        e.insert(NotShadowCaster);
+                    }
+                    zone.geometry.push(e.id());
+                }
+                for tree in built.trees {
+                    for (f, part) in &forest.0[tree.detail as usize * SPECIES + tree.variety] {
+                        let mut e = commands.spawn((
+                            Mesh3d(part.clone()),
+                            MeshMaterial3d(palette.handle(*f)),
+                            tree.transform,
+                        ));
+                        if tree.detail == Detail::Far {
+                            e.insert(NotShadowCaster);
+                        }
+                        if *f == Finish::Leaf && tree.detail == Detail::Near {
+                            let p = tree.transform.translation;
+                            e.insert(Crown {
+                                home: tree.transform.rotation,
+                                phase: p.x * 0.43 + p.z * 0.21,
+                            });
+                        }
+                        zone.geometry.push(e.id());
+                    }
+                }
+                uploads += 1;
+                completed += 1;
+                duration += built.duration;
+            }
+        }
+        let period = match detail {
+            Detail::Near => MONTH * 3,
+            Detail::Middle => YEAR,
+            Detail::Far => YEAR * 3,
+        };
+        let version = Stamp {
+            generation: session.generation,
+            detail,
+            period: session.shown / period,
+            failures: failures[id],
+        };
+        if zone.task.is_some() {
+            in_flight += 1;
+        }
+        if zone.version != Some(version) || zone.task.is_some() {
+            pending += 1;
+            if zone.task.is_none() {
+                let priority = if zone.version.is_some() {
+                    dist + 32.
+                } else {
+                    dist
+                };
+                wanted.push((priority, id, version));
+            }
+        }
+        let wet_stamp = (session.generation, session.shown / STEP);
+        if zone.wet != Some(wet_stamp) && detail != Detail::Far {
+            if wet_budget > 0 {
+                wet_budget -= 1;
+                if let Some(e) = zone.pools.take() {
+                    commands.entity(e).despawn();
+                }
+                let mut m = Canvas::default();
+                streets::wet(
+                    &mut m,
+                    Scene {
+                        block: id,
+                        detail,
+                        map: &session.map,
+                        state: &session.snapshot,
+                    },
+                );
+                if let Some((finish, mesh)) = m.bake().pop() {
+                    zone.pools = Some(
+                        commands
+                            .spawn((
+                                Mesh3d(meshes.add(mesh)),
+                                MeshMaterial3d(palette.handle(finish)),
+                                NotShadowCaster,
+                            ))
+                            .id(),
+                    );
+                }
+                zone.wet = Some(wet_stamp);
+            } else {
+                pending += 1;
+            }
+        }
+        total.0 += zone.vertices;
+        total.1 += zone.batches;
+        total.2 += zone.trees;
+    }
+    wanted.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let pool = AsyncComputeTaskPool::get();
+    for (_, id, version) in wanted.into_iter().take(4_usize.saturating_sub(in_flight)) {
+        let map = session.map.clone();
+        let state = session.snapshot.clone();
+        stream.blocks[id].task = Some(pool.spawn(async move {
+            compile(
+                Scene {
+                    block: id,
+                    detail: version.detail,
+                    map: &map,
+                    state: &state,
+                },
+                version,
+            )
+        }));
+    }
+    stream.pending = pending;
+    stream.completed += completed;
+    stream.active = active;
+    stream.compiled_ms += duration;
+    (stream.vertices, stream.batches, stream.trees) = total;
+}
+pub fn wind(
+    mut leaves: Query<(&Crown, &mut Transform)>,
+    time: Res<Time>,
+    session: Res<Session>,
+    settings: Res<Settings>,
+) {
+    if session.dial.paused || !settings.motion {
+        return;
+    }
+    let wind = district::weather(session.map.seed, session.shown).wind_ms;
+    for (c, mut t) in &mut leaves {
+        let sway = (time.elapsed_secs() * 1.24 + c.phase).sin() * wind * 0.0015;
+        t.rotation = Quat::from_rotation_z(sway) * c.home;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn lod_has_hysteresis_and_evicts() {
+        let q = Quality::Low;
+        assert_eq!(lod(15., q, None), Some(Detail::Middle));
+        assert_eq!(lod(15., q, Some(Detail::Near)), Some(Detail::Near));
+        assert_eq!(lod(19., q, Some(Detail::Near)), Some(Detail::Middle));
+        assert_eq!(lod(142., q, Some(Detail::Far)), None);
+        assert_eq!(distance(Vec3::ZERO, 9), 0.);
+    }
+}
