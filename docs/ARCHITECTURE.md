@@ -1,0 +1,64 @@
+# Inside the district
+
+The model has no window, camera, input loop or GPU dependency. This lets a test run five centuries, restore a point in time and compare the result without rendering a frame. The desktop front end uses Bevy for native windows, input, ECS scheduling, the render world, batching, shadows and user interface. A dedicated model worker and a small number of asynchronous geometry jobs keep expensive work out of input handling.
+
+```text
+mouse / keys / controller  ──► controls ──► observer  ──► camera
+                                   │                          │
+                                   ▼                          ▼
+                            time dial / seek           select block detail
+                                   │                          │
+                            single request slot               │
+                                   ▼                          │
+              district::Timeline on one worker                │
+                   │            │                             │
+           checkpoints     immutable snapshot ───► build block meshes
+                                │                             │
+                      inspect / maps / save           install in Bevy ECS
+                                │                             │
+                      weather / light ───────────► native render world
+```
+
+## A reproducible clock
+
+[District](../district/src/lib.rs) owns contiguous arrays of sites, cells and corner bays plus an ordered failure log. One site represents a 4 m square. All 4,636 samples evolve, including the ones behind the camera. Water transfers and ecological recruitment use a previous-state read followed by a new-state write. Samples of chance are keyed by identity, seed and, where needed, event time. See [the model notes](MODEL.md) for units and equations.
+
+[The dial](../src/clock.rs) stores its target in whole simulation seconds. A fractional accumulator converts elapsed wall time to increments. Rate choices are real time, a minute, hour, day, month, year or decade per second. Faster rates quantize requests more coarsely. The worker still crosses every five-day water interval and monthly ecology and structure boundary. It can move the displayed clock within a single interval without rebuilding its state. At year 500 the dial pauses.
+
+A mutex and condition variable protect a single pending request and a single latest result. A worker pass handles up to 12 ticks before polling requests again. It can publish intermediate results about every 42 ms during longer seeks. A newer direct seek invalidates replies from earlier seeks. A reset or load increments the world generation and shuts down the old worker. Each geometry job holds shared read-only references to its own map and snapshot. Results from the previous world are discarded.
+
+The [timeline](../district/src/timeline.rs) retains ten-year checkpoints. A rewind can restore an earlier snapshot and integrate the remainder, so it never runs wear or damage equations backwards. The number of checkpoints is bounded by the 500-year horizon. A structure can lose each original floor only once per bay. Each event stores nine pieces. There is no continuously expanding frame history.
+
+## What becomes a mesh
+
+1. [Streaming](../src/world/streaming.rs) measures the camera's distance from each block's 60 × 40 × 60 m box. Vertical distance beyond the box is scaled by 0.59 for aerial views. A 5 m retention margin reduces repeated swaps at a boundary. Leaving the outer ring drops entities, their strong mesh references and the block's pending task.
+2. Each resident block has a generation, level of detail, model tick and local failure count. During seeks and rates of one month per second or faster, geometry may be reused across a quarter year nearby, one year in the middle distance or three years far away. A changed failure count invalidates that reuse. Pausing and slower playback request the exact five-day tick. A few frames may be needed to install all replacements.
+3. Missing blocks have priority over similarly distant replacements. At most four block tasks are tracked at once. Old geometry stays visible until a replacement arrives. Each frame can install up to three completed blocks and update up to five near or middle water meshes. A teleported observer can see detail arriving in stages. The still and film recorders wait for the queue to settle.
+4. Each task writes indexed triangles to a [canvas](../src/world/mesh.rs) grouped by material. The static part of one block produces up to 14 material batches. Doors, window mullions, railings, flowers and lettering contribute vertices to those batches. Shared tree meshes use five crown forms at three detail levels, common materials and instance transforms, allowing Bevy to batch compatible entities. The renderer applies frustum culling. Distant geometry, many small surfaces and translucent effects skip shadow casting.
+5. [Animated debris](../src/world/debris.rs) is a temporary exception to static batching. One newly observed failure per resident block can have independently moving pieces. Its paths come from the same constrained collision solver that produced the saved resting positions. Other debris is baked into the block. Vegetation and water are sampled from that same snapshot.
+
+The reported batch count measures resident block meshes. It excludes shared tree instances, water, horizon, sky, user interface, shadows and extra render passes. Use a GPU frame debugger to measure actual draw submissions on a specific driver.
+
+## Light and motion
+
+| Setting | Near, middle, far limits in metres | Directional shadows | Atmosphere |
+| --- | --- | --- | --- |
+| Low | 14, 48, 134 | 1 cascade, 1024 px, 46 m | Distance fog |
+| Balanced | 32, 88, 204 | 2 cascades, 2048 px, 98 m | Fog and bloom |
+| High | 53, 132, 302 | 3 cascades, 4096 px, 161 m | Fog, bloom and 36-step volumetric fog |
+
+The [lighting system](../src/light.rs) supplies HDR rendering, FXAA, an analytical display transform, skylight and a moving sun. The [sky shader](../src/sky.wesl) draws the sky and clouds. A [specular probe](../src/reflections.rs) samples 256 directions of actual roof and canopy heights near Tideway into a 64-pixel-per-face cubemap with seven roughness levels. It represents the district as a whole. Reflections at the waterfront can differ from nearby objects.
+
+The [precipitation shader](../src/air.wesl) moves up to 4,800 quads from one mesh. It consults a small roof-height texture so rain and snow can fall farther into newly opened buildings. The moving leaves, cloud position and precipitation phase are visual. Fast travel [eases changes in light](../src/exposure.rs) to reduce abrupt flashes. Pausing restores the instantaneous weather. The inspector and water model always read the underlying climate. There is no bespoke GPU compute dependency. The model's small spatial grid, checkpoint reconstruction and fixed arithmetic order favor CPU integration.
+
+## Navigation and persistence
+
+The [observer](../src/camera.rs) walks at 2.85 m/s or flies at 8.2 m/s before speed adjustments. The first-person path subdivides travel into steps no longer than 0.17 m and tries each horizontal axis separately. A 0.24 m margin and simplified footprints provide wall sliding. Flight passes through the geometry. Landing searches nearby ground up to 23 m away. A general-purpose physics engine would add contact and persistence state without improving the small set of interactions being modeled.
+
+[The archive](../src/archive.rs) stores three numbered JSON files with a camera pose and a versioned snapshot, plus separate preferences. A save writes a temporary file, synchronizes it and renames it into place. Reads cap settings at 64 KiB and a point at 8 MiB. Loading reconstructs the seed's static map and checks the schema, dimensions, numeric bounds, failure order, remaining floors and roof exposure. An invalid save is rejected. A save excludes generated meshes, settings, checkpoint history and visual animation phases.
+
+## Extending the installation
+
+For a new landmark, start with its footprint and four structural bays in [the map](../district/src/map.rs). Build interiors, street fronts and roof details in local coordinates in [architecture](../src/world/architecture.rs). Levels, vegetation and wear must continue to read from the snapshot. Keep expensive fittings near the observer and confirm sight lines at all three detail levels.
+
+The 20-block island is deliberately finite. Enlarging the grid requires revisiting the worker budget, snapshot limits, map boundaries, skyline, rain-height encoding, visibility thresholds and movement tests. Rendering a wider ring of blocks alone will not enlarge the simulation. Changing tick semantics, plan generation or stored state requires a version decision and new save and replay fixtures.
