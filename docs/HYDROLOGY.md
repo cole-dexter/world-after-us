@@ -16,6 +16,10 @@ The [climate integrator](../district/src/climate.rs) divides each five-day inter
 
 The worker advances a fixed five days at a time. During pauses and playback up to a day per second, a separate view recalculates the current partial interval from its last committed boundary, rounded down to a half hour. Pool meshes and the inspector use the same view. Fast scrubbing uses the completed five-day results until playback slows or pauses. Neither the half-hour display nor the camera position can alter future flow. The snow mesh still updates on five-day boundaries. Saved worlds from revisions 1–4 retain their earlier routing rules.
 
+## Trees, inlets and cellars
+
+In new worlds, [water and leaf transport](COUPLING.md) links a tree to the street below and to buildings farther downstream. The inspector reports leaf mass at grates and water in cellars. The rainfall budget includes liquid and snow held in branches. Roof leaks and surcharged inlets can feed the same cellar. Water entering a cellar leaves the donor store.
+
 ## Where the water goes
 
 Each 4 × 4 m site has 64 equal-area samples on a 0.5 m grid. The bed includes road crossfall, local settlement, surface irregularities and a depression at a drain. At the downhill edge a low point and a 2 mm lip set the spill elevation. Summing the depth below this elevation gives the storage available before overflow. Damage and root lift deepen depressions and loose sediment smooths them. Computing the unscaled storage once keeps a millennium of weather tractable.
@@ -55,22 +59,22 @@ cargo test --release --locked -p district --lib water::storm
 cargo run --release --locked -p district --example storm_check -- 10
 ```
 
-The [fixture](../district/examples/storm_check.rs) finds a daylight rain view during the first 40 days of the evolving district. It samples 432 m² on Tideway, at site centres within 4 m of the track centreline and between −15 and +18 m along Z. The figures below use seed 1979 and the Bellwater climate.
+The [fixture](../district/examples/storm_check.rs) finds a daylight rain view during the first 40 days of the evolving district. It samples 432 m² on Tideway, at site centres within 4 m of the track centreline and between −15 and +18 m along Z. The figures below use seed 1979 and the Bellwater climate on snapshot revision 6.
 
 | Hours relative to the opening command | Rain (mm/h) | Area over 1 mm deep (m²) |
 | ---: | ---: | ---: |
-| −6 | 0 | 137.50 |
+| −6 | 0 | 137.25 |
 | 0 | 4.40 | 205.75 |
 | +6 | 0 | 167.50 |
 | +12 | 0 | 134.00 |
 | +24 | 0 | 94.75 |
 
-A second check holds buildings, vegetation and drainage fixed for ten simulated years to isolate the solver. For each of 720 updates it compares initial storage plus rain and snowfall with final storage plus evaporation and export. Melt is an internal transfer. The largest absolute error in mean depth over the district was below 0.00004 mm in each of the three climates listed below. The unit tests check all four, including the higher tidal boundary.
+A second check holds buildings, vegetation and drainage fixed for ten simulated years to isolate the solver. For each of 720 updates it compares initial storage plus rain and snowfall with final storage plus evaporation and export. Melt is an internal transfer. The largest absolute error in mean depth over the district was below 0.00004 mm in each of the three climates listed below. The [one-year coupling tests](COUPLING.md) also cover the higher tidal boundary and recorded Portland weather.
 
 | Climate | Rain and snow (mm/year) | Evaporation and plant use (mm/year) | Export (mm/year) |
 | --- | ---: | ---: | ---: |
-| Bellwater | 923.6 | 227.5 | 694.6 |
-| Portland normals | 1,090.0 | 216.2 | 870.0 |
-| Portland +3 °C | 1,090.0 | 229.9 | 858.0 |
+| Bellwater | 923.6 | 228.7 | 693.3 |
+| Portland normals | 1,090.0 | 216.7 | 869.3 |
+| Portland +3 °C | 1,090.0 | 230.6 | 857.1 |
 
-The difference between inputs and outputs remains in storage. Numerical closure measures bookkeeping. Drain ratings, permeability, topography, groundwater exchange and erosion coefficients are scenario assumptions. No survey, gauged storm or measured soil profile calibrates this fictional district. The model omits lateral groundwater flow, dynamic sewer pressures, basement volumes and changes to drainage routes after major earth movement.
+The difference between inputs and outputs remains in storage. Numerical closure measures bookkeeping. Drain ratings, permeability, topography, groundwater exchange and erosion coefficients are scenario assumptions. No survey, gauged storm or measured soil profile calibrates this fictional district. The model omits lateral groundwater flow, dynamic sewer pressures, individual basement geometry and changes to drainage routes after major earth movement.

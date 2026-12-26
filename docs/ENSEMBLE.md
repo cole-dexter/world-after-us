@@ -10,20 +10,22 @@ The [local ensemble](../district/examples/ensemble.rs) runs the complete distric
 
 ## Results across five seeds
 
-By year 100 the warmer scenario had less road breakup and more standing floors than Portland under **every seed tested**. Mean differences were 4.86 percentage points less breakup and 4.72 percentage points more of the original floors still standing. This is a useful test of the model's sensitivity to temperature. Multiple processes respond at once, including snow, wet freezing, evaporation and growing conditions. This comparison cannot separate their contributions.
+These 15 local runs use the [version 6 model](BENCHMARKS.md#watershed-preview), including branch storage, drain blockage and cellar wetting.
 
-The warmer run also had fewer occupied tree sites for every seed. Its total canopy fraction rose for some seeds and fell for others. A count of occupied sites alone misses differences in crown size.
+By year 100 the warmer scenario had less road breakup and more standing floors than Portland under **every seed tested**. Mean differences were 5.16 percentage points less breakup and 4.72 percentage points more of the original floors still standing. This is a useful test of the model's sensitivity to temperature. Multiple processes respond at once, including snow, wet freezing, evaporation and growing conditions. This comparison cannot separate their contributions.
+
+The warmer run had fewer occupied tree sites in four of the five pairs. At the largest seed it had eight more. Its total canopy fraction rose for some seeds and fell for others. A count of occupied sites alone misses differences in crown size.
 
 Each entry gives the arithmetic mean across seeds followed by **[minimum, maximum]**. Seeds were 1979, 1, 44, 704 and 18446744073709551615, the largest unsigned 64-bit seed. The sample includes the default and boundary cases. Five fixed seeds are too few to estimate a population distribution. These ranges describe only the runs shown here.
 
 | Measure | Bellwater | Portland | Warm |
 | --- | ---: | ---: | ---: |
-| Pooled mm | 9.110 [8.983, 9.218] | 8.646 [8.531, 8.735] | 8.581 [8.449, 8.692] |
-| Breakup % | 28.546 [28.232, 28.950] | 28.856 [28.743, 28.959] | 24.000 [23.739, 24.207] |
-| Steel mm | 0.906 [0.900, 0.910] | 0.934 [0.929, 0.937] | 0.894 [0.891, 0.898] |
-| Floors left % | 73.623 [69.409, 78.271] | 70.215 [64.058, 75.487] | 74.939 [68.211, 80.296] |
-| Tree sites | 890.0 [853.0, 953.0] | 878.2 [840.0, 931.0] | 845.8 [800.0, 887.0] |
-| Canopy % | 8.404 [7.863, 9.037] | 7.931 [7.470, 8.435] | 7.979 [7.395, 8.562] |
+| Pooled mm | 7.932 [7.773, 8.139] | 7.545 [7.409, 7.776] | 7.420 [7.270, 7.670] |
+| Breakup % | 26.723 [26.316, 27.159] | 27.455 [27.366, 27.663] | 22.291 [21.950, 22.518] |
+| Steel mm | 0.913 [0.905, 0.918] | 0.944 [0.939, 0.948] | 0.900 [0.894, 0.904] |
+| Floors left % | 68.883 [65.735, 73.287] | 65.629 [60.463, 71.104] | 70.353 [64.617, 76.090] |
+| Tree sites | 934.6 [891.0, 976.0] | 918.4 [889.0, 940.0] | 896.6 [852.0, 948.0] |
+| Canopy % | 9.060 [8.388, 9.553] | 8.557 [8.119, 8.985] | 8.654 [8.089, 9.252] |
 
 ## Paired differences
 
@@ -31,12 +33,12 @@ For each column, subtract the second scenario from the first **within each seed*
 
 | Measure | Portland minus Bellwater | Warm minus Portland | Warm minus Bellwater |
 | --- | ---: | ---: | ---: |
-| Pooled mm | -0.464 [-0.517, -0.431] | -0.065 [-0.125, -0.032] | -0.529 [-0.592, -0.473] |
-| Breakup pp | 0.311 [-0.007, 0.589] | -4.856 [-5.082, -4.717] | -4.546 [-4.743, -4.274] |
-| Steel mm | 0.028 [0.025, 0.030] | -0.039 [-0.040, -0.038] | -0.012 [-0.016, -0.009] |
-| Floors left pp | -3.407 [-5.351, -2.029] | 4.724 [4.101, 5.927] | 1.317 [-1.198, 2.192] |
-| Tree sites | -11.8 [-22.0, 4.0] | -32.4 [-44.0, -9.0] | -44.2 [-66.0, -28.0] |
-| Canopy pp | -0.473 [-0.602, -0.282] | 0.048 [-0.075, 0.127] | -0.425 [-0.580, -0.311] |
+| Pooled mm | -0.388 [-0.468, -0.352] | -0.125 [-0.177, -0.081] | -0.512 [-0.568, -0.469] |
+| Breakup pp | 0.732 [0.322, 1.050] | -5.164 [-5.417, -4.963] | -4.432 [-4.641, -4.175] |
+| Steel mm | 0.032 [0.028, 0.034] | -0.045 [-0.046, -0.042] | -0.013 [-0.017, -0.011] |
+| Floors left pp | -3.254 [-5.272, -1.867] | 4.724 [3.653, 6.620] | 1.470 [-1.118, 2.804] |
+| Tree sites | -16.2 [-36.0, 6.0] | -21.8 [-39.0, 8.0] | -38.0 [-49.0, -28.0] |
+| Canopy pp | -0.503 [-0.825, -0.181] | 0.096 [-0.099, 0.524] | -0.407 [-0.512, -0.280] |
 
 Only the middle column isolates the change in temperature input. Comparisons with Bellwater also change the distribution of storms, precipitation and temperatures. A decrease in this experiment cannot establish that warmer weather will extend the life of real structures. The local model has a fixed shoreline, a 360-day year and assumed rates of corrosion, weathering and plant growth. The scenarios use repeating seasonal statistics with daily variability and no trend through the century.
 
@@ -63,20 +65,20 @@ The executable processes 15 timelines in series. At each ten-year checkpoint it 
 
 | Seed | Climate | Pooled mm | Breakup % | Steel mm | Floors left % | Tree sites | Canopy % |
 | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1979 | Bellwater | 9.115 | 28.735 | 0.909 | 72.476 | 895.000 | 8.586 |
-| 1979 | Portland | 8.648 | 28.959 | 0.934 | 70.268 | 876.000 | 8.168 |
-| 1979 | Warm | 8.523 | 24.063 | 0.894 | 74.369 | 867.000 | 8.275 |
-| 1 | Bellwater | 9.166 | 28.511 | 0.907 | 69.409 | 890.000 | 8.560 |
-| 1 | Portland | 8.735 | 28.817 | 0.937 | 64.058 | 894.000 | 8.003 |
-| 1 | Warm | 8.692 | 23.966 | 0.897 | 68.211 | 862.000 | 8.123 |
-| 44 | Bellwater | 9.068 | 28.232 | 0.900 | 78.271 | 859.000 | 7.974 |
-| 44 | Portland | 8.615 | 28.822 | 0.929 | 75.078 | 840.000 | 7.470 |
-| 44 | Warm | 8.571 | 23.739 | 0.891 | 80.296 | 800.000 | 7.395 |
-| 704 | Bellwater | 8.983 | 28.300 | 0.904 | 70.441 | 853.000 | 7.863 |
-| 704 | Portland | 8.531 | 28.743 | 0.933 | 66.185 | 850.000 | 7.581 |
-| 704 | Warm | 8.449 | 24.026 | 0.893 | 72.112 | 813.000 | 7.543 |
-| 18446744073709551615 | Bellwater | 9.218 | 28.950 | 0.910 | 77.516 | 953.000 | 9.037 |
-| 18446744073709551615 | Portland | 8.701 | 28.943 | 0.935 | 75.487 | 931.000 | 8.435 |
-| 18446744073709551615 | Warm | 8.669 | 24.207 | 0.898 | 79.708 | 887.000 | 8.562 |
+| 1979 | Bellwater | 7.906 | 27.005 | 0.916 | 66.009 | 964.000 | 9.475 |
+| 1979 | Portland | 7.514 | 27.663 | 0.945 | 64.038 | 933.000 | 8.985 |
+| 1979 | Warm | 7.338 | 22.382 | 0.899 | 68.218 | 920.000 | 8.998 |
+| 1 | Bellwater | 8.139 | 26.628 | 0.914 | 65.735 | 941.000 | 9.283 |
+| 1 | Portland | 7.776 | 27.371 | 0.948 | 60.463 | 933.000 | 8.747 |
+| 1 | Warm | 7.670 | 22.270 | 0.903 | 64.617 | 905.000 | 8.821 |
+| 44 | Bellwater | 7.778 | 26.316 | 0.905 | 73.287 | 901.000 | 8.601 |
+| 44 | Portland | 7.426 | 27.366 | 0.939 | 69.470 | 889.000 | 8.119 |
+| 44 | Warm | 7.306 | 21.950 | 0.894 | 76.090 | 852.000 | 8.089 |
+| 704 | Bellwater | 7.773 | 26.509 | 0.910 | 66.413 | 891.000 | 8.388 |
+| 704 | Portland | 7.409 | 27.393 | 0.944 | 63.070 | 897.000 | 8.208 |
+| 704 | Warm | 7.270 | 22.334 | 0.898 | 68.085 | 858.000 | 8.109 |
+| 18446744073709551615 | Bellwater | 8.066 | 27.159 | 0.918 | 72.971 | 976.000 | 9.553 |
+| 18446744073709551615 | Portland | 7.598 | 27.481 | 0.946 | 71.104 | 940.000 | 8.728 |
+| 18446744073709551615 | Warm | 7.517 | 22.518 | 0.904 | 74.756 | 948.000 | 9.252 |
 
 </details>

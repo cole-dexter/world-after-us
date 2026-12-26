@@ -57,6 +57,15 @@ Across all five scenarios, the largest absolute residual per step was below 0.00
 
 The [paired test](../district/src/water/coupling_tests.rs) starts the same inlet with a 35 mm pulse and compares a clear site against a 1.8 kg leaf deposit. It checks that the deposit increases obstruction, cellar inflow, dampness, lowest-deck moisture and foundation damage. A stronger follow-up flow clears part of the mat.
 
+For a closer look, we logged the two return values from that comparison. The initial pulse is 560 litres at inlet 63 with four hours to drain, no new rain and no upstream input. The leaf deposit is loose mass at the start, before trapping. The cellar reading gives the equivalent depth over a single 16 m² cell in bay 0 of lot 0. Damage and dampness are unitless indices after one structural update.
+
+| Starting loose leaves | Obstruction | Cellar water | Lowest deck dampness | Foundation wear |
+| --- | ---: | ---: | ---: | ---: |
+| 0 kg | 1.08% | 0.000062 mm | 0.005071 | 0.000018626 |
+| 1.8 kg | 90.59% | 1.400062 mm | 0.010112 | 0.000037294 |
+
+That is **22.4 litres more water** under this one roof site. This isolated experiment shows the effect of the assumed drainage and backflow rules. It does not give a measured flood volume for a real basement. The inlet in this experiment is separate from the [photographed grate](WATERSHED.md#where-the-autumn-leaves-go).
+
 ## Saved worlds
 
 New worlds use snapshot revision 6. Existing revisions 1–5 retain their original wetting, vegetation and structural rules through rewind and reload. A Portland save from [the revision 5 source](https://github.com/cole-dexter/world-after-us/commit/b6e1261d70fc95df2f05c632ff52cb2e42dc60d5) matched the complete simulation state after a cold rewind and replay through 3 years, 157 days and 181 seconds. Missing revision 6 storage is invalid. At a partial step the water view replays only the elapsed part from the last committed boundary. The worker later advances the whole step once. Camera speed and frame timing cannot feed extra water or leaves back into a saved district.

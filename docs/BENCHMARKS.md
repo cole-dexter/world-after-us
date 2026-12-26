@@ -1,5 +1,37 @@
 # Measuring Bellwater
 
+## Watershed preview
+
+The [build source](https://github.com/cole-dexter/world-after-us/commit/50c80d9bbe6d61cb0aac5478eac8e145af6d3742) uses Rust 1.101.0 and the locked release profile. Both unsigned local ZIPs include their Git revision and executable digest in BUILD.txt. These previews have the same package version as the older public v0.1.0 downloads. Check the revision or ZIP digest to distinguish them.
+
+| Target | ZIP bytes | Installed bytes | SHA-256 of ZIP |
+| --- | ---: | ---: | --- |
+| Linux x64 | 58,578,182 | 120,615,723 | `d2034fb81329400ecc18263bdad6bdd5edc9ff9d5541365acba444c2f7359df1` |
+| Windows x64 GNU | 64,912,819 | 127,682,122 | `b9ca91e82fb37762d79d7cb9260a7f193e5a42e88a680a2a82dd89d549e2ad4f` |
+
+Both extracted executables passed `--verify` with seed 1979 and 7,719,775 geometry vertices in the fixture. On Linux the no-argument launch on Balanced reached the opening view at 151.26 s with 2,052,637 vertices and 250 batches. The app wrote a screenshot at 190.99 s, saved the world at 197.58 s and exited through Ctrl Q. The [gallery](WATERSHED.md) used the same application before a one-character climate-label correction. The High storm view reported 2,740,896 vertices and 274 batches.
+
+The local release suite passed all **134 tests** at the packaged revision. We ran 131 tests together and the three with `millennium` in their names in parallel test binaries. The preceding build also passed all 134 in one workspace run. Formatting, Clippy with warnings denied, Python linting and asset checks passed. The [observation import](CALIBRATION.md#reproduce-the-checks) reproduced all three embedded data files byte for byte.
+
+A second Linux extraction on Low at 800 × 450 saved a day-175 district with 1.981 kg of leaves at inlet 2377 and water in cellars. The [desktop test](BUILD.md#linux-desktop-regression) cycled all five climate choices, created a Portland 1991-2020 district, enabled the inspector, restored the first save, then saved it again. The two complete simulation states compared equal. The window closed cleanly. On Windows x64 GNU, the executable imported no separate MinGW runtime DLL. Under Wine 10 it rendered a 960 × 540 Balanced frame and exited normally.
+
+The display runs used Xvfb, Mesa 25.0.7 llvmpipe Vulkan and a Linux VM with four CPUs of quota on AMD EPYC 9V74, shared with compilation, other renders and tests. There was no sound device. These wall times include contention and software shader compilation. They cannot establish GPU speed or first-launch time on a gaming PC. We did not test physical GPUs, a controller, a native Windows installation or macOS for this preview.
+
+### A thousand years with connected drainage
+
+Run `cargo run --release --locked -p district --example century` for the model without rendering. The [simulation revision](https://github.com/cole-dexter/world-after-us/commit/11b1ef085d44c7a4dc62a22b405cf0c0532f3742) reached year 1,000 in **224.547 seconds** on this shared host. This is one run, with changing load. It kept 101 checkpoints, restored year 53 plus one model month and 1,337 seconds in **656.308 ms**, and matched the original year-1,000 state exactly on returning to the end. The final serialized snapshot was 3,992,428 bytes.
+
+| Elapsed years | Living stands | Standing bay floors | Accumulated failures |
+| ---: | ---: | ---: | ---: |
+| 0 | 232 | 1,268 | 0 |
+| 75 | 682 | 1,172 | 96 |
+| 100 | 964 | 837 | 431 |
+| 300 | 2,237 | 61 | 1,207 |
+| 500 | 2,504 | 4 | 1,264 |
+| 1,000 | 2,666 | 0 | 1,268 |
+
+Counts refer to seed 1979 in Bellwater. A lost floor can leave a footing, collapsed concrete or buried material. A stand represents the dominant tree in a site. The [water and leaf audit](COUPLING.md#reproduce-the-balances) holds the initial stand and buildings fixed for a separate one-year test. The [field comparison](CALIBRATION.md) describes where measurements are available.
+
 ## Seasonal crowns
 
 Local preview builds used [8b2ca2e](https://github.com/cole-dexter/world-after-us/commit/8b2ca2e2eaf96d49bacf7203952dba7d4deb1fe9), Rust 1.101.0 and the locked release profile. The follow-up documentation commit adds the [paired climate diagnostic](PHENOLOGY.md#thirty-paired-springs). The comparison ran twice with identical CSV output. The embedded weather table matched all 60 selected values from NOAA station USW00014764. Neither check measures the accuracy of the leaf thresholds in nature.

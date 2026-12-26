@@ -2,7 +2,7 @@
 
 Start a fresh world with seed **1979**. At the exchange (**3**), press **I** and look at a building corner. Advance decades with **]**. Watch the gap between load and support change as water reaches the structure. At a collapsed corner, inspect the ground and look for exposed pieces among the seedlings. Use **K**, **300**, **Enter** to visit a later generation. The tree growing in the same gap at year 1,000 can belong to a different species.
 
-These processes apply to version 5 snapshots. Older histories use their original growth and collapse rules during playback and rewind. The coefficients below represent a fictional coastal district. They have no site calibration and cannot establish the safety or remaining lifetime of a building.
+Version 5 introduced these processes. Version 6 also links [cellar flooding](COUPLING.md) to the lowest deck and foundation, and applies [field calibration](CALIBRATION.md) to seasonal timing and pine growth. Older histories use their original growth and collapse rules during playback and rewind. The coefficients below represent a fictional coastal district. They have no site calibration and cannot establish the safety or remaining lifetime of a building.
 
 ## From the roof to the footing
 
@@ -51,10 +51,10 @@ The [census](../district/examples/succession.rs) counts occupied canopy sites an
 
 | Year | Oak | Maple | Pine | Birch | Willow | Standing bay floors | Coarse t | Fine t |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 0 | 53 | 39 | 48 | 51 | 41 | 1,268 | 0 | 0 |
-| 100 | 186 | 252 | 169 | 137 | 151 | 919 | 9,316.8 | 1,478.5 |
-| 300 | 398 | 622 | 410 | 266 | 234 | 76 | 9,687.0 | 28,051.2 |
-| 500 | 543 | 623 | 483 | 286 | 201 | 6 | 2,046.5 | 37,834.5 |
-| 1,000 | 654 | 734 | 474 | 182 | 169 | 0 | 24.5 | 40,012.2 |
+| 0 | 53 | 39 | 48 | 51 | 41 | 1,268 | 0.0 | 0.0 |
+| 100 | 196 | 288 | 178 | 151 | 151 | 837 | 11,313.3 | 1,967.4 |
+| 300 | 464 | 753 | 415 | 361 | 244 | 61 | 8,884.9 | 29,296.8 |
+| 500 | 593 | 860 | 443 | 360 | 248 | 4 | 1,723.4 | 38,205.2 |
+| 1,000 | 907 | 919 | 448 | 215 | 177 | 0 | 16.0 | 40,020.8 |
 
-This local run used the default climate and seed 1979. The decimal places make it easier to compare simulation revisions. Neither the composition of this forest nor the year of any particular collapse has been validated against field observations.
+This local run used the [version 6 build](BENCHMARKS.md#watershed-preview), default climate and seed 1979. The decimal places make it easier to compare simulation revisions. Neither the composition of this forest nor the year of any particular collapse has been validated against field observations.

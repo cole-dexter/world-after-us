@@ -4,6 +4,10 @@ Choose **Portland 1991–2020** in the new district panel, or run `world-after-u
 
 Only a few quantities have field anchors. The simulated streets, drain layout, flood depths, failure dates and thousand-year outcomes have no corresponding observed district. Use them to explore cause and effect.
 
+![The new district panel with Portland 1991-2020 and seed 1979](images/watershed/climate.png)
+
+The Linux desktop check selected this option on Low at 800 × 450 from the [packaged build](BENCHMARKS.md). **F9** restores a previously saved district and its original climate.
+
 ## Weather at Portland Jetport, Maine
 
 The [NOAA GHCN-Daily station file for USW00014764](https://www.ncei.noaa.gov/data/global-historical-climatology-network-daily/access/USW00014764.csv) supplies 10,958 calendar days from 1991 through 2020. The import checks quality flags, converts the calendar and embeds an 86,400-byte table. The game works offline.

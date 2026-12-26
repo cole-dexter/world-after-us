@@ -10,6 +10,8 @@ The same site and the same panels appear in both pictures. In this seed, the mod
 
 ## Inside the bakery in the development build
 
+[Compare the window at opening and 75 years later](WATERSHED.md)
+
 Press **6** and follow the shopfront to the window marked **RYE** and **BUNS**. Look below the gold lettering. A cake stands on a ceramic foot and croissants rest on a tray. Compare the worn shelves behind the counter with those in the bookshop. The pavement is the viewing area. The interior is a shallow room built to give the glass depth as you walk past.
 
 The [croissant](https://polyhaven.com/a/croissant) is a scan by Dario Barresi processed by Greg Zaal. The [cake](https://polyhaven.com/a/carrot_cake) comes from Greg Zaal's photographs processed by James Ray Cock. The shelves and tea tables are CC0 models. The building, locations of the props and remaining shop fittings are procedural. [What the renderer does with each object](ARCHITECTURE.md#photographic-surfaces-and-scanned-meshes).

@@ -10,23 +10,37 @@
 
 ## Explore Bellwater
 
-The images below show the **development build**. [Follow a storm and a thousand years of growth](docs/FIELD.md) or [see the v0.1.0 gallery](docs/GALLERY.md). The downloads and walkthrough above are for v0.1.0, which stops at year 500.
+The images below show the **development build**. [See the bakery now and 75 years later](docs/WATERSHED.md), [follow a storm and a thousand years of growth](docs/FIELD.md) or [see the v0.1.0 gallery](docs/GALLERY.md). The downloads and walkthrough above are for v0.1.0, which stops at year 500.
 
-![Sun falling across the tram tracks and the bakery on Tideway](docs/images/tides/afternoon.png)
+![Maple leaves and puddles on Tideway in early October](docs/images/watershed/october.png)
 
 Walk a fictional harbor district in the first afternoon after everyone has gone. Fly above the clock tower or keep a camera fixed on one street for a thousand years. There is no protagonist, score or emergency. The only thing to do is look, leave time running, and look again.
 
-![A shower settles over Tideway. Patches of wet asphalt reflect the sky between the rails](docs/images/tides/storm.png)
+![A shower over Tideway at dawn](docs/images/watershed/storm.png)
 
-*Same camera and seed, 34 days and 13 hours apart. Both images came from the native desktop window.* [Inspect a storm](docs/HYDROLOGY.md) · [Follow the stages of decay](docs/DECAY.md) · [Compare scanned materials](docs/SCANS.md)
+*The same camera on 8 October at 12:24 and during a summer shower at 05:24. Both views came from the native desktop app, seed 1979.* [Inspect a storm](docs/HYDROLOGY.md) · [Follow the stages of decay](docs/DECAY.md) · [Compare scanned materials](docs/SCANS.md)
 
 Near the ochre car, look for pitting in the paint and wear across the tyre tread. On the cinema wall, rain darkens the cracked plaster. After the trees take root, watch for fallen branches among the ferns. [See the CC0 scans and photographs behind these surfaces](docs/CREDITS.md#photographic-material-sources).
 
 In the [development build](docs/BUILD.md), press **P** for **High**, then again for **Ultra**. Look for relief in the mortar joints, shadows through the mist and reflections of the shopfronts. [See the view in Ultra](docs/images/tides/ultra.png).
 
+## At number 62
+
+| The first afternoon | 75 years later |
+| --- | --- |
+| [![The stocked window of Bellwater bakery](docs/images/watershed/bakery.png)](docs/images/watershed/counter.png) | [![Ferns and vines covering the same window](docs/images/watershed/ruin.png)](docs/images/watershed/ruin.png) |
+
+Open the first picture to look through the glass. The [scanned cake and croissants](docs/SCANS.md#inside-the-bakery-in-the-development-build) disappear with accumulated warmth. The shelving lasts until the timber gives way. [See what happens along the rest of Tideway](docs/WATERSHED.md#back-on-the-tracks).
+
+## From the branches to the cellar
+
+In a new development world, trees hold rain and snow. Runoff carries leaves to the grates. A clogged drain can send water into a nearby cellar and accelerate damage to the lowest floor. Press **I** to inspect the stores and **O** for moisture. [Follow the water and leaves](docs/COUPLING.md).
+
+To replay recorded weather, save with **F5**, then press **N**. Cycle **C** to **Portland 1991-2020**, enter **1979** and press **Enter**. The same streets now experience thirty years of daily weather from Maine. The record repeats as the city ages. [See the observations and how well the trees match them](docs/CALIBRATION.md).
+
 ## Four seasons on Tideway
 
-In the development build, stand on the tracks and press **R** twice to visit October at noon. Watch the tree above the yellow car. Press **R** again to see the branches against the January sky. **Shift R** takes you back. Both controls pause the clock and keep your viewpoint.
+In the development build, stand on the tracks and press **R** twice to visit October at noon. Watch the tree above the yellow car. Press **R** again to see the branches against the January sky. **Shift R** takes you back. Both controls pause the clock and keep your viewpoint. These two earlier captures predate calibration. The maples and birches now lose most of their leaves earlier in October.
 
 | October 18 | January 18 |
 | --- | --- |
@@ -85,7 +99,7 @@ The default seed, **1979**, places 66 buildings in 20 blocks between the breakwa
 
 In the development build, rusted car bodies fold onto their frames, old paving breaks into islands and collapsed masonry settles beneath fine debris. Try **K** at years **100**, **300** and **1000**. Use **I** over the road or the former footprint of a building to inspect local steel loss, breakup and burial.
 
-New worlds track snow, temperature crossings, tides, tree disease and the extra infiltration and rooting depth opened by fragmented surfaces. Try the [four climate scenarios](docs/CLIMATE.md), including a higher harbour that slows drainage through the eastern gates. Earlier saves reconstruct the missing exposure history once. The first load can take a while. Use a separate slot to keep a copy for your older executable.
+New worlds track snow, temperature crossings, tides, tree disease and the extra infiltration and rooting depth opened by fragmented surfaces. Try the [five climate scenarios](docs/CLIMATE.md), including a higher harbour that slows drainage through the eastern gates. Earlier saves reconstruct the missing exposure history once. The first load can take a while. Use a separate slot to keep a copy for your older executable.
 
 This is an illustrative model. Its coefficients cannot predict real structural failures or material lifetimes. Most rooms are glimpses through shop windows and exposed sections. Walking uses simplified collision footprints. Flight can pass through geometry. The district ends at the seawall. The skyline uses the island's weathering as a proxy.
 

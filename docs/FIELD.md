@@ -1,6 +1,6 @@
 # Tideway in changing light
 
-A short walk through the [development build](BUILD.md). These are unedited 1280 × 720 captures from the Linux desktop app, using the default seed **1979**, the Bellwater climate and Mesa software Vulkan. The camera stays at the same position for each pair.
+This walk records an earlier [development build](BUILD.md). [Visit the current gallery](WATERSHED.md) to see the street after changes to the clouds, water, shopfronts and leaf fall. These are unedited 1280 × 720 captures from the Linux desktop app, using the default seed **1979**, the Bellwater climate and Mesa software Vulkan. The camera stays at the same position for each pair.
 
 | 16:24 | Three hours later |
 | --- | --- |

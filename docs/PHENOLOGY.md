@@ -14,6 +14,8 @@ In the [development build](BUILD.md), open the district with the default seed **
 
 These four pictures predate the [field calibration](CALIBRATION.md). The current simulation sheds maple and birch leaves earlier in October. The four frames come from the Linux application at [8b2ca2e](https://github.com/cole-dexter/world-after-us/commit/8b2ca2e2eaf96d49bacf7203952dba7d4deb1fe9), on Balanced at 1280 × 720 with Mesa software Vulkan. Select a picture to open the original. [Reproduce the captures](BUILD.md#still-images-and-film).
 
+For a view after calibration, [look down Tideway on 8 October](WATERSHED.md).
+
 ## A walk in late October
 
 ![The cinema, its benches and a copper canopy in afternoon light](images/seasons/cinema.png)
@@ -22,7 +24,7 @@ Stand by the Oriel and look across the pavement. The first colour change comes b
 
 ![The ochre car with a small drift of leaves in the gutter by the hydrant](images/seasons/car.png)
 
-The two afternoon studies above also predate calibration. They use the earlier [cd3c409 build](https://github.com/cole-dexter/world-after-us/commit/cd3c409a3fa745a696abc4d159964a3e03ed01b7) on the same preset and seed. Ground leaves and reflections now sample the beginning of each five-day mesh interval to make their placement repeatable after reloading. Leaf coverage on branches continues to follow the current time. [How the meshes and shadows work](ARCHITECTURE.md#leaves-twigs-and-litter).
+The two afternoon studies above also predate calibration. They use the earlier [cd3c409 build](https://github.com/cole-dexter/world-after-us/commit/cd3c409a3fa745a696abc4d159964a3e03ed01b7) on the same preset and seed. The older model samples ground leaves and reflections at the beginning of each five-day mesh interval. [Runoff now carries leaves](COUPLING.md). The water overlay places loose leaves and blocked grates using stored mass at the current storm stage. Leaf coverage on branches continues to follow the current time. [How the meshes and shadows work](ARCHITECTURE.md#leaves-twigs-and-litter).
 
 For a closer look at the timing, start on the tracks at four points between October and April. Close the window between commands.
 
