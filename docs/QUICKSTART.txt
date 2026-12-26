@@ -31,6 +31,15 @@ stops, press G. Enter advances, Backspace goes back, Esc ends the walk.
     F2 / F12       Hide controls / capture PNG.
     Ctrl Q         Quit. Save a point first if you want to return.
 
+With a controller, the left stick moves and the right stick looks. Press
+the left stick to move faster. Triggers control altitude. The bottom face
+button pauses or advances the guide. The top toggles flight, left inspects
+and right compares. The D-pad changes speed or skips decades. The shoulder
+buttons skip centuries. Start opens the menu. Select cycles viewpoints.
+Use D-pad up/down to pick a row, left/right to change pages, bottom face
+button to choose and right face button to return. For numeric fields,
+up/down change the last digit, right adds a zero and left erases a digit.
+
 Saving replaces the selected point. The app always opens at the start.
 Settings persist. Files live under world-after-us in LocalAppData on Windows,
 ~/.local/share on Linux (or XDG_DATA_HOME) and ~/Library/Application Support

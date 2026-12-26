@@ -802,6 +802,15 @@ impl Sheet {
                     true,
                 );
                 self.left(
+                    a + 228.,
+                    y + 179.,
+                    430.,
+                    Body,
+                    15.,
+                    PALE,
+                    "D-pad   Up / down change digit    Right adds    Left erases",
+                );
+                self.left(
                     a,
                     y + 227.,
                     630.,

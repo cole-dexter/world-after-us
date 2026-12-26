@@ -1,3 +1,4 @@
+mod pad;
 use crate::{
     archive::{Archive, Settings},
     args::Options,
@@ -311,7 +312,6 @@ pub fn input(
     mut exit: MessageWriter<AppExit>,
 ) {
     use Action as A;
-    use GamepadButton as Pad;
     use KeyCode::*;
     let (window, cursor) = &mut *window;
     let dt = time.delta_secs().min(0.115);
@@ -407,61 +407,14 @@ pub fn input(
             shortcuts(key, |a| actions.push(a));
         }
     }
-    let mut walk = Vec3::ZERO;
-    let mut pan = Vec2::ZERO;
-    let mut fast = key.any_pressed([ShiftLeft, ShiftRight]);
-    if let Some(pad) = devices.pads.iter().next() {
-        let left = pad.left_stick();
-        let right = pad.right_stick();
-        if left.length() > 0.17 {
-            walk.x = left.x;
-            walk.z = -left.y;
-        }
-        if right.length() > 0.17 {
-            pan = Vec2::new(right.x, -right.y) * dt * 2.18;
-        }
-        walk.y =
-            pad.get(Pad::RightTrigger2).unwrap_or(0.) - pad.get(Pad::LeftTrigger2).unwrap_or(0.);
-        fast |= pad.pressed(Pad::LeftThumb);
-        if ui.page != Page::World {
-            if pad.just_pressed(Pad::DPadUp) || pad.just_pressed(Pad::DPadDown) {
-                ui.focus_next(pad.just_pressed(Pad::DPadUp));
-            }
-            if pad.just_pressed(Pad::DPadLeft) || pad.just_pressed(Pad::DPadRight) {
-                actions.push(ui.page_in_direction(pad.just_pressed(Pad::DPadLeft)));
-            }
-            if pad.just_pressed(Pad::South)
-                && let Some((_, action)) = ui.focused()
-            {
-                actions.push(action);
-            }
-            if pad.just_pressed(Pad::East) || pad.just_pressed(Pad::Start) {
-                actions.push(A::Page(Page::World));
-            }
-        } else {
-            for (button, action) in [
-                (
-                    Pad::South,
-                    if ui.tour.is_some() { A::Next } else { A::Pause },
-                ),
-                (Pad::North, A::Fly),
-                (Pad::West, A::Inspect),
-                (Pad::East, A::Compare),
-                (Pad::Start, A::ToggleMenu),
-                (Pad::Select, A::NextView),
-                (Pad::DPadUp, A::ChangeRate(1)),
-                (Pad::DPadDown, A::ChangeRate(-1)),
-                (Pad::DPadLeft, A::Jump(-10)),
-                (Pad::DPadRight, A::Jump(10)),
-                (Pad::LeftTrigger, A::Jump(-100)),
-                (Pad::RightTrigger, A::Jump(100)),
-            ] {
-                if pad.just_pressed(button) {
-                    actions.push(action);
-                }
-            }
-        }
-    }
+    let (mut walk, mut pan, boosted) = devices
+        .pads
+        .iter()
+        .next()
+        .filter(|_| window.focused)
+        .map(|gamepad| pad::read(gamepad, dt, &mut ui, &mut actions))
+        .unwrap_or_default();
+    let fast = boosted || key.any_pressed([ShiftLeft, ShiftRight]);
     if ui.page == Page::World && devices.wheel.delta.y.abs() > 0.01 {
         actions.push(A::Speed(if devices.wheel.delta.y > 0. { 1 } else { -1 }));
     }

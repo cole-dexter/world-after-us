@@ -207,6 +207,7 @@ def test(archive, results, full, collapse=False):
                         key("BackSpace", "edit year", lambda e: e["seed_input"] == value)
                     xdo("type", "--delay", 35, "23")
                     wait("enter year", lambda e: e["seed_input"] == "23")
+                    photo("anniversary")
                     key(
                         "Return",
                         "go to anniversary",
@@ -223,6 +224,8 @@ def test(archive, results, full, collapse=False):
                 key("n", "choose seed", lambda e: e["menu"] == "Seed")
                 xdo("type", "--delay", 40, "847")
                 wait("numeric entry", lambda e: e["seed_input"] == "847")
+                if full:
+                    photo("seed")
                 key("Return", "new seed", lambda e: e["seed"] == 847 and e["age"] == 0)
                 key("F9", "restore seed", lambda e: e["seed"] == 1979 and e["age"] == 100 * YEAR)
                 key("g", "guided first stop", lambda e: e["tour"] == 0)
