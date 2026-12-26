@@ -120,7 +120,7 @@ pub const TOUR: [(usize, u64, &str, &str); 6] = [
         1,
         148,
         "Through the roofs",
-        "Rain now reaches exposed slabs. Blocks of different ages and materials break up at different rates.",
+        "Rain reaches the exposed slabs. Notice how some corners outlast their neighbors.",
     ),
     (
         0,

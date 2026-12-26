@@ -57,6 +57,7 @@ struct Sheet {
     w: f32,
     h: f32,
     scale: f32,
+    label_scale: f32,
     pointer: Option<Vec2>,
     hot: Vec<(Rect, A)>,
     items: Vec<Item>,
@@ -65,10 +66,18 @@ impl Sheet {
     fn new(width: f32, height: f32, large: bool, cursor: Option<Vec2>) -> Self {
         let base = (height / 840.).clamp(1., 1.86) * if large { 1.23 } else { 1. };
         let scale = base.min(width / 790.).min(height / 480.).max(0.53);
+        // Once the sheet fills a small window, grow the labels within their
+        // rows. Keep pointer targets in the same place on the minimum layout.
+        let label_scale = if large {
+            (base / scale).clamp(1., 1.125)
+        } else {
+            1.
+        };
         Self {
             w: width / scale,
             h: height / scale,
             scale,
+            label_scale,
             pointer: cursor,
             hot: Vec::new(),
             items: Vec::with_capacity(72),
@@ -112,10 +121,15 @@ impl Sheet {
         side: Justify,
         text: impl Into<String>,
     ) {
+        let display_size = if size <= 18. {
+            size * self.label_scale
+        } else {
+            size
+        };
         self.items.push(Item {
-            rect: self.rect(x, y, w, 0.),
+            rect: self.rect(x, y - (display_size - size) * 0.5, w, 0.),
             color: c,
-            draw: Draw::Label(face, size * self.scale, side, text.into()),
+            draw: Draw::Label(face, display_size * self.scale, side, text.into()),
         });
     }
     fn left(
@@ -576,8 +590,8 @@ impl Sheet {
                 title(self, b, "VIEWPOINTS");
                 for (j, row) in [
                     "WASD   Move     /     Shift   Faster",
-                    "Click   Look     /     Tab   Release mouse",
-                    "Arrow keys   Look     /     Q & E   Height",
+                    "Click   Look   /   Tab   Release mouse",
+                    "Arrows   Look   /   Q & E   Height",
                     "Wheel or , .   Travel speed",
                 ]
                 .iter()
@@ -651,7 +665,15 @@ impl Sheet {
                         false,
                     );
                 }
-                self.left(a,y+202.,w,Body,15.,PALE,"Y   Year     /     [ ]   Decade     /     J   Century\nHold Shift with Y or J to rewind.");
+                self.left(
+                    a,
+                    y + 202.,
+                    w,
+                    Body,
+                    15.,
+                    PALE,
+                    "Y   Year   /   [ ]   Decade   /   J   Century\nHold Shift with Y or J to rewind.",
+                );
                 self.row(
                     b,
                     y + 22.,
@@ -718,7 +740,7 @@ impl Sheet {
                     Body,
                     15.,
                     PALE,
-                    "Settings save automatically on this device.",
+                    "Settings save on this device.",
                 );
                 self.row(b, y + 22., w, "Faster travel", ".", A::Speed(1));
                 self.row(b, y + 54., w, "Slower travel", ",", A::Speed(-1));
@@ -753,10 +775,7 @@ impl Sheet {
                     Body,
                     15.,
                     PALE,
-                    format!(
-                        "Speed   {:.2}x   /   Shift for a temporary boost",
-                        settings.speed
-                    ),
+                    format!("Speed   {:.2}x   /   Hold Shift to boost", settings.speed),
                 );
             }
             Page::Seed | Page::Year => {
@@ -777,7 +796,11 @@ impl Sheet {
                     Body,
                     18.,
                     PAPER,
-                    if date { "Enter a year from 0 to 500. Stay here as time moves to that anniversary." } else { "Enter a whole number. The same seed always restores the same starting city." },
+                    if date {
+                        "Enter a year from 0 to 500. Your camera will stay here."
+                    } else {
+                        "Enter a whole number. Each seed starts the same city every time."
+                    },
                 );
                 self.fill(a, y + 92., 662., 55., 4., DEEP);
                 self.left(
@@ -808,7 +831,7 @@ impl Sheet {
                     Body,
                     15.,
                     PALE,
-                    "D-pad   Up / down change digit    Right adds    Left erases",
+                    "D-pad   Up / down edit    Right adds    Left erases",
                 );
                 self.left(
                     a,
@@ -1008,6 +1031,21 @@ pub fn draw(
 mod tests {
     use super::*;
     use district::Timeline;
+
+    #[test]
+    fn larger_text_increases_menu_labels_even_at_minimum_size() {
+        let label_size = |w, h, large| {
+            let mut sheet = Sheet::new(w, h, large, None);
+            sheet.chip(0., 0., 142., "Settings", A::Page(Page::Options), false);
+            let Draw::Label(_, size, _, _) = sheet.items.last().unwrap().draw else {
+                panic!("missing button label")
+            };
+            size
+        };
+        for (w, h) in [(800., 450.), (960., 540.), (1280., 720.), (1920., 1080.)] {
+            assert!(label_size(w, h, true) > label_size(w, h, false) * 1.1);
+        }
+    }
 
     #[test]
     fn every_button_stays_on_screen_at_minimum_size() {
