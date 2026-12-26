@@ -119,6 +119,26 @@ impl Archive {
     fn slot(&self, n: u8) -> PathBuf {
         self.0.join(format!("point-{n}.json"))
     }
+    pub fn describe(&self, n: u8) -> String {
+        #[derive(Deserialize)]
+        struct Header {
+            world: Info,
+        }
+        #[derive(Deserialize)]
+        struct Info {
+            seed: u64,
+            seconds: u64,
+        }
+        match read::<Header>(&self.slot(n), 8 * 1024 * 1024) {
+            Ok(h) => format!(
+                "Year {}   /   Seed {}",
+                h.world.seconds / district::YEAR,
+                h.world.seed
+            ),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => "Empty point".into(),
+            Err(_) => "Unreadable point".into(),
+        }
+    }
     pub fn save(&self, n: u8, camera: Pose, world: Snapshot) -> io::Result<()> {
         if !camera.valid() {
             return Err(io::Error::other("Camera outside map"));
@@ -176,7 +196,9 @@ mod tests {
         };
         a.store_settings(&config).unwrap();
         assert_eq!(a.settings(), config);
+        assert_eq!(a.describe(2), "Empty point");
         a.save(2, pose, t.now.clone()).unwrap();
+        assert_eq!(a.describe(2), "Year 0   /   Seed 4");
         t.seek(932_000);
         a.save(2, pose, t.now.clone()).unwrap();
         let (restored, p) = a.load(2).unwrap();

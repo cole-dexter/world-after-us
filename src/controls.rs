@@ -26,6 +26,7 @@ pub enum Page {
     Time,
     Options,
     Seed,
+    Year,
 }
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
 pub enum Lens {
@@ -64,7 +65,7 @@ pub enum Action {
     View(usize),
     NextView,
     Pause,
-    Rate(usize),
+    Dial(usize),
     ChangeRate(i32),
     Jump(i32),
     Compare,
@@ -78,7 +79,7 @@ pub enum Action {
     Save,
     Load,
     Slot,
-    NewSeed,
+    Confirm,
     Graphics,
     Fullscreen,
     LargeText,
@@ -144,6 +145,9 @@ pub struct Interface {
     pub pointer: Option<Vec2>,
     pub ready: bool,
     pub moved: bool,
+    pub focus: Option<usize>,
+    pub dragging: Option<usize>,
+    pub save_info: String,
 }
 impl Interface {
     pub fn new(opts: &Options) -> Self {
@@ -156,6 +160,32 @@ impl Interface {
     pub fn toast(&mut self, message: impl Into<String>) {
         self.message = message.into();
         self.remaining = 3.4;
+    }
+    fn page_in_direction(&self, reverse: bool) -> Action {
+        let pages = [Page::Explore, Page::Time, Page::Options];
+        let i = pages
+            .iter()
+            .position(|p| *p == self.page)
+            .unwrap_or_default();
+        Action::Page(pages[(i + if reverse { 2 } else { 1 }) % pages.len()])
+    }
+    fn focus_next(&mut self, back: bool) {
+        let len = self.hits.len();
+        if len == 0 {
+            return;
+        }
+        self.focus = Some(match self.focus {
+            Some(i) => (i + if back { len - 1 } else { 1 }) % len,
+            None if back => len - 1,
+            None => self
+                .hits
+                .iter()
+                .position(|(_, action)| !matches!(action, Action::Page(_)))
+                .unwrap_or(0),
+        });
+    }
+    pub fn focused(&self) -> Option<(Rect, Action)> {
+        self.focus.and_then(|index| self.hits.get(index).copied())
     }
     pub fn hit(&self) -> Option<Action> {
         let pos = self.pointer?;
@@ -206,6 +236,7 @@ fn shortcuts(k: &ButtonInput<KeyCode>, mut push: impl FnMut(Action)) {
         (Home, Reset),
         (KeyG, Guide),
         (KeyN, Page(self::Page::Seed)),
+        (KeyK, Page(self::Page::Year)),
         (KeyI, Inspect),
         (KeyO, Lens),
         (F2, Hide),
@@ -284,6 +315,7 @@ pub fn input(
     let (window, cursor) = &mut *window;
     let dt = time.delta_secs().min(0.115);
     let previous = *settings;
+    let previous_page = ui.page;
     let key = &devices.keys;
     let mut actions = Vec::with_capacity(2);
     if !window.focused {
@@ -303,14 +335,32 @@ pub fn input(
     } else if stream.completed > 0 && stream.pending == 0 {
         ui.ready = true;
     }
+    if devices.motion.delta.length_squared() > 0. || devices.button.just_pressed(MouseButton::Left)
+    {
+        ui.focus = None;
+    }
+    if !devices.button.pressed(MouseButton::Left) || !window.focused || ui.page != Page::World {
+        ui.dragging = None;
+    }
     if devices.button.just_pressed(MouseButton::Left) && !eye.captured {
         if let Some(action) = ui.hit() {
+            if let A::Dial(n) = action {
+                ui.dragging = Some(n);
+            }
             actions.push(action);
         } else if ui.page == Page::World {
             actions.push(A::Grab);
         }
     }
-    if ui.page == Page::Seed {
+    if let Some(last) = ui.dragging
+        && let Some(A::Dial(n)) = ui.hit()
+        && last != n
+    {
+        ui.dragging = Some(n);
+        actions.push(A::Dial(n));
+    }
+    let editing = matches!(ui.page, Page::Seed | Page::Year);
+    if editing {
         for event in devices.typing.read() {
             if !event.state.is_pressed() {
                 continue;
@@ -319,7 +369,7 @@ pub fn input(
                 Backspace => {
                     ui.seed_input.pop();
                 }
-                Enter | NumpadEnter => actions.push(A::NewSeed),
+                Enter | NumpadEnter => actions.push(A::Confirm),
                 Escape => actions.push(A::Page(Page::World)),
                 _ => {
                     if let Some(text) = &event.text {
@@ -335,10 +385,14 @@ pub fn input(
     } else {
         devices.typing.clear();
         if ui.page != Page::World && key.any_just_pressed([ArrowLeft, ArrowRight, Tab]) {
-            let pages = [Page::Explore, Page::Time, Page::Options];
-            let i = pages.iter().position(|p| *p == ui.page).unwrap_or_default();
             let back = key.just_pressed(ArrowLeft) || key.any_pressed([ShiftLeft, ShiftRight]);
-            actions.push(A::Page(pages[(i + if back { 2 } else { 1 }) % pages.len()]));
+            actions.push(ui.page_in_direction(back));
+        } else if ui.page != Page::World && key.any_just_pressed([ArrowDown, ArrowUp]) {
+            ui.focus_next(key.just_pressed(ArrowUp));
+        } else if ui.page != Page::World && key.any_just_pressed([Enter, NumpadEnter]) {
+            if let Some((_, a)) = ui.focused() {
+                actions.push(a);
+            }
         } else {
             shortcuts(key, |a| actions.push(a));
         }
@@ -359,25 +413,42 @@ pub fn input(
         walk.y =
             pad.get(Pad::RightTrigger2).unwrap_or(0.) - pad.get(Pad::LeftTrigger2).unwrap_or(0.);
         fast |= pad.pressed(Pad::LeftThumb);
-        for (button, action) in [
-            (
-                Pad::South,
-                if ui.tour.is_some() { A::Next } else { A::Pause },
-            ),
-            (Pad::North, A::Fly),
-            (Pad::West, A::Inspect),
-            (Pad::East, A::Compare),
-            (Pad::Start, A::ToggleMenu),
-            (Pad::Select, A::NextView),
-            (Pad::DPadUp, A::ChangeRate(1)),
-            (Pad::DPadDown, A::ChangeRate(-1)),
-            (Pad::DPadLeft, A::Jump(-10)),
-            (Pad::DPadRight, A::Jump(10)),
-            (Pad::LeftTrigger, A::Jump(-100)),
-            (Pad::RightTrigger, A::Jump(100)),
-        ] {
-            if pad.just_pressed(button) {
+        if ui.page != Page::World {
+            if pad.just_pressed(Pad::DPadUp) || pad.just_pressed(Pad::DPadDown) {
+                ui.focus_next(pad.just_pressed(Pad::DPadUp));
+            }
+            if pad.just_pressed(Pad::DPadLeft) || pad.just_pressed(Pad::DPadRight) {
+                actions.push(ui.page_in_direction(pad.just_pressed(Pad::DPadLeft)));
+            }
+            if pad.just_pressed(Pad::South)
+                && let Some((_, action)) = ui.focused()
+            {
                 actions.push(action);
+            }
+            if pad.just_pressed(Pad::East) || pad.just_pressed(Pad::Start) {
+                actions.push(A::Page(Page::World));
+            }
+        } else {
+            for (button, action) in [
+                (
+                    Pad::South,
+                    if ui.tour.is_some() { A::Next } else { A::Pause },
+                ),
+                (Pad::North, A::Fly),
+                (Pad::West, A::Inspect),
+                (Pad::East, A::Compare),
+                (Pad::Start, A::ToggleMenu),
+                (Pad::Select, A::NextView),
+                (Pad::DPadUp, A::ChangeRate(1)),
+                (Pad::DPadDown, A::ChangeRate(-1)),
+                (Pad::DPadLeft, A::Jump(-10)),
+                (Pad::DPadRight, A::Jump(10)),
+                (Pad::LeftTrigger, A::Jump(-100)),
+                (Pad::RightTrigger, A::Jump(100)),
+            ] {
+                if pad.just_pressed(button) {
+                    actions.push(action);
+                }
             }
         }
     }
@@ -385,6 +456,7 @@ pub fn input(
         actions.push(A::Speed(if devices.wheel.delta.y > 0. { 1 } else { -1 }));
     }
 
+    let saved = actions.contains(&A::Save);
     for action in actions {
         if action == A::None {
             continue;
@@ -393,7 +465,7 @@ pub fn input(
         ui.remaining = 0.;
         if matches!(
             action,
-            A::Rate(_) | A::ChangeRate(_) | A::Jump(_) | A::Reset | A::Pause | A::Load | A::NewSeed
+            A::Dial(_) | A::ChangeRate(_) | A::Jump(_) | A::Reset | A::Pause | A::Load | A::Confirm
         ) {
             ui.comparison = None;
             ui.tour = None;
@@ -401,7 +473,7 @@ pub fn input(
         if matches!(
             action,
             A::Jump(_)
-                | A::Rate(_)
+                | A::Dial(_)
                 | A::Pause
                 | A::Inspect
                 | A::Lens
@@ -468,7 +540,11 @@ pub fn input(
                     session.dial.paused = !session.dial.paused;
                 }
             }
-            A::Rate(i) => session.dial.select(i),
+            A::Dial(0) => {
+                let delta = session.shown as i64 - session.dial.target as i64;
+                session.seek(delta);
+            }
+            A::Dial(n) => session.dial.select(n - 1),
             A::ChangeRate(d) => {
                 ui.page = Page::World;
                 change_rate(&mut session, d);
@@ -538,7 +614,22 @@ pub fn input(
                 }
                 Err(e) => ui.toast(format!("Could not load   /   {e}")),
             },
-            A::NewSeed => {
+            A::Confirm if ui.page == Page::Year => {
+                if let Some(year) = ui
+                    .seed_input
+                    .parse::<u64>()
+                    .ok()
+                    .filter(|y| *y <= LIMIT / YEAR)
+                {
+                    let delta = (year * YEAR) as i64 - session.dial.target as i64;
+                    session.seek(delta);
+                    ui.page = Page::World;
+                    ui.toast(format!("Anniversary   /   Year {year}"));
+                } else {
+                    ui.toast("Enter a year between 0 and 500");
+                }
+            }
+            A::Confirm => {
                 if let Ok(seed) = ui.seed_input.parse::<u64>() {
                     session.replace(Timeline::new(seed));
                     eye.relocate(0);
@@ -580,6 +671,14 @@ pub fn input(
             }
             A::None => {}
         }
+    }
+    if previous_page != ui.page {
+        ui.focus = None;
+    }
+    if ui.page == Page::Time
+        && (previous_page != Page::Time || previous.slot != settings.slot || saved)
+    {
+        ui.save_info = archive.describe(settings.slot);
     }
     if ui.page != Page::World || !window.focused {
         eye.captured = false;
@@ -659,6 +758,29 @@ mod tests {
         assert_eq!(s.dial.target, 35 * YEAR + 700);
         change_rate(&mut s, -1);
         assert_eq!(s.dial.rate, 0);
+    }
+    #[test]
+    fn directional_navigation_can_reach_and_wrap_buttons() {
+        let mut ui = Interface {
+            page: Page::Options,
+            hits: vec![
+                (Rect::default(), Action::Page(Page::Explore)),
+                (Rect::default(), Action::Motion),
+                (Rect::default(), Action::Quit),
+            ],
+            ..default()
+        };
+        ui.focus_next(false);
+        assert_eq!(ui.focused().map(|(_, a)| a), Some(Action::Motion));
+        ui.focus_next(false);
+        assert_eq!(ui.focused().map(|(_, a)| a), Some(Action::Quit));
+        ui.focus_next(false);
+        assert_eq!(
+            ui.focused().map(|(_, a)| a),
+            Some(Action::Page(Page::Explore))
+        );
+        assert_eq!(ui.page_in_direction(false), Action::Page(Page::Explore));
+        assert_eq!(ui.page_in_direction(true), Action::Page(Page::Time));
     }
     #[test]
     fn keyboard_and_buttons_share_actions() {

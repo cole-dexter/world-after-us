@@ -16,6 +16,7 @@ stops, press G. Enter advances, Backspace goes back, Esc ends the walk.
     1 to 6 or V    Landmarks. Try 2 and 4 for a rooftop or aerial view.
     Space          Pause or resume. During a jump, stop at the current time.
     - and +        Change speed from real time up to ten years per second.
+    K              Go to an anniversary between 0 and 500.
     Y / Shift Y    Forward or back one year.
     ] / [          Forward or back ten years.
     J / Shift J    Forward or back one hundred years.

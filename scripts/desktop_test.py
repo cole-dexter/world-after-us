@@ -134,6 +134,19 @@ def test(archive, results, full):
                 if full:
                     photo("explore")
                 key("Tab", "time menu", lambda e: e["menu"] == "Time")
+                if full:
+                    photo("time")
+                    key("k", "exact anniversary", lambda e: e["menu"] == "Year")
+                    xdo("type", "--delay", 35, "501")
+                    wait("out-of-range year", lambda e: e["seed_input"] == "501")
+                    key("Return", "year refused", lambda e: e["menu"] == "Year" and "between" in e["message"])
+                    for value in ["50", "5", ""]:
+                        key("BackSpace", "edit year", lambda e: e["seed_input"] == value)
+                    xdo("type", "--delay", 35, "23")
+                    wait("enter year", lambda e: e["seed_input"] == "23")
+                    key("Return", "go to anniversary", lambda e: e["menu"] == "World" and e["age"] == 23 * YEAR)
+                    key("h", "return to controls", lambda e: e["menu"] == "Explore")
+                    key("Tab", "return to time", lambda e: e["menu"] == "Time")
                 key("Right", "settings menu", lambda e: e["menu"] == "Options")
                 key("t", "larger text", lambda e: e["large_text"])
                 key("m", "motion off", lambda e: not e["motion"])
@@ -159,6 +172,16 @@ def test(archive, results, full):
                 key("space", "pause", lambda e: e["paused"])
                 still("playback settled")
                 key("Home", "reset", lambda e: e["age"] == 0)
+                if full:
+                    xdo("mousemove", "--window", window, 664, 414)
+                    xdo("mousedown", 1)
+                    wait("click dial", lambda e: e["rate"] == 2 and not e["paused"])
+                    xdo("mousemove", "--window", window, 690, 414)
+                    wait("drag dial", lambda e: e["rate"] == 3 and not e["paused"])
+                    xdo("mousemove", "--window", window, 588, 414)
+                    wait("drag to pause", lambda e: e["paused"])
+                    xdo("mouseup", 1)
+                    key("Home", "return to opening", lambda e: e["age"] == 0)
                 key("F2", "photo mode", lambda e: e["hide"])
                 still("camera settled")
                 photo("street")
@@ -185,6 +208,7 @@ def test(archive, results, full):
                     process.terminate()
                     process.wait(timeout=15)
                 xdo("keyup", "ctrl", "w", "e")
+                xdo("mouseup", 1)
 
 
 if __name__ == "__main__":

@@ -209,8 +209,14 @@ impl Sheet {
             } else {
                 i == s.dial.rate + 1
             };
-            let action = if i == 0 { A::Pause } else { A::Rate(i - 1) };
+            let action = A::Dial(i);
             let hovered = self.hit(px - dx * 0.48, y, dx * 0.96, 36., action);
+            if hovered {
+                let label = if i == 0 { "Pause" } else { RATES[i - 1].0 };
+                let center = px.min(self.w - 82.);
+                self.fill(center - 65., y - 72., 130., 32., 5., INK.with_alpha(0.95));
+                self.center(center, y - 66., 130., Body, 15., AMBER, label);
+            }
             if active || hovered {
                 self.fill(
                     px - 7.,
@@ -634,7 +640,7 @@ impl Sheet {
                 );
                 self.row(a, y + 54., w, "Slower", "-", A::ChangeRate(-1));
                 self.row(a, y + 86., w, "Faster", "+ ", A::ChangeRate(1));
-                self.left(a, y + 132., w, Body, 16., PAPER, "Jump forward or back");
+                self.row(a, y + 118., w, "Go to year", "K", A::Page(Page::Year));
                 for (i, v) in [-100, -10, -1, 1, 10, 100].iter().enumerate() {
                     self.chip(
                         a + i as f32 * 52.,
@@ -668,12 +674,12 @@ impl Sheet {
                 self.row(b, y + 182., w, "Choose a seed", "N", A::Page(Page::Seed));
                 self.left(
                     b,
-                    y + 232.,
+                    y + 218.,
                     w,
                     Body,
                     15.,
                     PALE,
-                    "Saving replaces the selected point.",
+                    format!("{}\nSaving replaces this point.", ui.save_info),
                 );
             }
             Page::Options => {
@@ -753,8 +759,17 @@ impl Sheet {
                     ),
                 );
             }
-            Page::Seed => {
-                title(self, a, "CHOOSE A DISTRICT");
+            Page::Seed | Page::Year => {
+                let date = ui.page == Page::Year;
+                title(
+                    self,
+                    a,
+                    if date {
+                        "GO TO YEAR"
+                    } else {
+                        "CHOOSE A DISTRICT"
+                    },
+                );
                 self.left(
                     a,
                     y + 37.,
@@ -762,7 +777,7 @@ impl Sheet {
                     Body,
                     18.,
                     PAPER,
-                    "Enter a whole number. The same seed always restores the same starting city.",
+                    if date { "Enter a year from 0 to 500. Stay here as time moves to that anniversary." } else { "Enter a whole number. The same seed always restores the same starting city." },
                 );
                 self.fill(a, y + 92., 662., 55., 4., DEEP);
                 self.left(
@@ -774,7 +789,18 @@ impl Sheet {
                     AMBER,
                     format!("{}_", ui.seed_input),
                 );
-                self.chip(a, y + 173., 208., "Enter   Begin again", A::NewSeed, true);
+                self.chip(
+                    a,
+                    y + 173.,
+                    208.,
+                    if date {
+                        "Enter   Go to year"
+                    } else {
+                        "Enter   Begin again"
+                    },
+                    A::Confirm,
+                    true,
+                );
                 self.left(
                     a,
                     y + 227.,
@@ -782,30 +808,36 @@ impl Sheet {
                     Body,
                     16.,
                     PALE,
-                    "Your saved points are kept. Unsaved exploration is replaced.",
+                    if date {
+                        "Earlier years are restored from a checkpoint and simulated forward."
+                    } else {
+                        "Your saved points are kept. Unsaved exploration is replaced."
+                    },
                 );
             }
             Page::World => {}
         }
         self.fill(a, y + 268., 665., 1., 0., PAPER.with_alpha(0.24));
-        self.left(
-            a,
-            y + 288.,
-            498.,
-            Mono,
-            13.,
-            PALE,
-            format!(
-                "YEAR {}     /     {}     /     {}",
-                s.shown / YEAR,
-                if s.dial.paused {
-                    "Paused"
-                } else {
-                    RATES[s.dial.rate].0
-                },
-                if eye.pose.fly { "Flight" } else { "Walking" }
-            ),
-        );
+        if ui.remaining <= 0. {
+            self.left(
+                a,
+                y + 288.,
+                498.,
+                Mono,
+                13.,
+                PALE,
+                format!(
+                    "YEAR {}     /     {}     /     {}",
+                    s.shown / YEAR,
+                    if s.dial.paused {
+                        "Paused"
+                    } else {
+                        RATES[s.dial.rate].0
+                    },
+                    if eye.pose.fly { "Flight" } else { "Walking" }
+                ),
+            );
+        }
         self.chip(x + 560., y + 280., 140., "Ctrl Q   Quit", A::Quit, false);
     }
 }
@@ -827,7 +859,7 @@ pub fn draw(
         window.width(),
         window.height(),
         settings.large_text,
-        ui.pointer,
+        ui.focused().map(|(rect, _)| rect.center()).or(ui.pointer),
     );
     let (w, h) = (sheet.w, sheet.h);
     if !ui.ready {
@@ -958,6 +990,7 @@ mod tests {
                     Page::Time,
                     Page::Options,
                     Page::Seed,
+                    Page::Year,
                 ] {
                     let mut sheet = Sheet::new(w, h, large, None);
                     let ui = Interface {
