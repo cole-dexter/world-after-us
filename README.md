@@ -2,6 +2,14 @@
 
 *It is 16:24 in Bellwater. The bread is still in the window. The tram will stay where it is.*
 
+## Download v0.1.0
+
+**[Windows x64 ZIP](https://github.com/cole-dexter/world-after-us/releases/download/v0.1.0/The-World-After-Us-0.1.0-windows-x64.zip)** · **[macOS Apple silicon ZIP](https://github.com/cole-dexter/world-after-us/releases/download/v0.1.0/The-World-After-Us-0.1.0-macos-arm64.zip)** · **[Linux x64 ZIP](https://github.com/cole-dexter/world-after-us/releases/download/v0.1.0/The-World-After-Us-0.1.0-linux-x64.zip)**
+
+[Download the 32-second silent walkthrough (MP4)](https://github.com/cole-dexter/world-after-us/releases/download/v0.1.0/The-World-After-Us.mp4) · [SHA-256 checksums](https://github.com/cole-dexter/world-after-us/releases/download/v0.1.0/SHA256SUMS.txt) · [Release notes](https://github.com/cole-dexter/world-after-us/releases/tag/v0.1.0)
+
+## Explore Bellwater
+
 ![Sun falling across the tram tracks and the bakery on Tideway](docs/images/rails-spring.png)
 
 Walk a fictional harbor district in the first afternoon after everyone has gone. Fly above the clock tower or keep a camera fixed on one street for five centuries. There is no protagonist, score or emergency. The only thing to do is look, leave time running, and look again.
@@ -12,12 +20,12 @@ Walk a fictional harbor district in the first afternoon after everyone has gone.
 
 ## Take a first walk
 
-1. Open a successful [Native desktop build](https://github.com/cole-dexter/world-after-us/actions/workflows/desktop.yml) and download the ZIP for your system plus its matching checksum. GitHub may ask you to sign in. [Check the digest](docs/BUILD.md#make-a-portable-copy) and unpack the folder.
+1. [Download the ZIP for your platform](#download-v010), [verify its checksum](docs/BUILD.md#make-a-portable-copy) and extract the entire folder.
 2. Open **world-after-us.exe** on Windows x64, **The World After Us.app** on an Apple silicon Mac or **./world-after-us** on Linux x64. The scene, shaders and fonts travel with the executable. You can disconnect after download. First launch may take a moment while the graphics driver prepares shaders.
 3. Press **G** for a six-stop walk. **Enter** goes forward, **Backspace** goes back and **Esc** leaves the guide. Or stay on the tracks and press **J** to visit year 100. Wait for the buildings and plants to settle, then press **C** twice to compare both moments.
 4. Press **2** to see the rooftops. Use **I** to inspect a corner of a building and **O** to cycle through moisture, roots and surface damage. Press **1** to return to the tram.
 
-Review builds have no verified publisher signature or Apple notarization. The operating system may warn or block execution. Use a current native graphics driver. Linux requires Vulkan, libudev and X11 or XWayland. On a slower desktop choose **Start in Low.cmd** on Windows or run with `--low --windowed --size 960x540`. [Build from source](docs/BUILD.md) with pinned stable Rust and Bevy.
+The Windows and Linux builds are unsigned. The Mac app has an ad hoc signature and is not notarized by Apple. The operating system may warn or block execution. Use a current native graphics driver. Linux requires Vulkan, libudev and X11 or XWayland. On a slower desktop choose **Start in Low.cmd** on Windows or run with `--low --windowed --size 960x540`. [Build from source](docs/BUILD.md) with pinned stable Rust and Bevy.
 
 ## Controls
 
