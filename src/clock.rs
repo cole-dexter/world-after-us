@@ -201,8 +201,19 @@ mod tests {
             d.tick(1. / 120.);
         }
         assert_eq!(d.target, 10 * YEAR + 15);
-        d.jump(YEAR as i64 * 500);
+        d.jump(490 * YEAR as i64);
+        d.select(6);
+        d.tick(1.);
+        assert_eq!(d.target, 510 * YEAR + 15);
+        assert!(!d.paused);
+        d.jump(489 * YEAR as i64);
+        d.select(6);
+        d.tick(1.);
         assert!(d.paused);
+        assert_eq!(d.target, LIMIT);
+        d.jump(-(YEAR as i64));
+        assert_eq!(d.target, LIMIT - YEAR);
+        d.jump(100 * YEAR as i64);
         assert_eq!(d.target, LIMIT);
         d.jump(i64::MIN);
         d.tick(10.);

@@ -208,6 +208,10 @@ mod tests {
             focus: [0., 1.7, -5.],
         };
         assert!(pose.valid());
+        pose.seconds = LIMIT + 1;
+        assert!(!pose.valid());
+        pose.seconds = LIMIT;
+        assert!(pose.valid());
         pose.focus = pose.eye;
         assert!(!pose.valid());
         std::fs::write(

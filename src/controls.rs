@@ -16,7 +16,7 @@ use bevy::{
     prelude::*,
     window::{CursorGrabMode, CursorOptions, MonitorSelection, WindowMode},
 };
-use district::{LIMIT, Timeline, YEAR};
+use district::{LIMIT, MAX_YEAR, Timeline, YEAR};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
@@ -587,18 +587,13 @@ pub fn input(
                 Err(e) => ui.toast(format!("Could not load   /   {e}")),
             },
             A::Confirm if ui.page == Page::Year => {
-                if let Some(year) = ui
-                    .seed_input
-                    .parse::<u64>()
-                    .ok()
-                    .filter(|y| *y <= LIMIT / YEAR)
-                {
+                if let Some(year) = ui.seed_input.parse::<u64>().ok().filter(|y| *y <= MAX_YEAR) {
                     let delta = (year * YEAR) as i64 - session.dial.target as i64;
                     session.seek(delta);
                     ui.page = Page::World;
                     ui.toast(format!("Anniversary   /   Year {year}"));
                 } else {
-                    ui.toast("Enter a year between 0 and 500");
+                    ui.toast(format!("Enter a year between 0 and {MAX_YEAR}"));
                 }
             }
             A::Confirm => {

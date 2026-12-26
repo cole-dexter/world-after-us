@@ -5,7 +5,8 @@ pub const DAY: u64 = 86_400;
 pub const MONTH: u64 = DAY * 30;
 pub const YEAR: u64 = MONTH * 12;
 pub const STEP: u64 = DAY * 5;
-pub const LIMIT: u64 = YEAR * 500;
+pub const MAX_YEAR: u64 = 1_000;
+pub const LIMIT: u64 = YEAR * MAX_YEAR;
 /// Calendar phase at abandonment. Day 0 of the civil calendar is 1 January.
 const START: u64 = MONTH * 4 + 22 * DAY + 16 * 3600 + 24 * 60;
 pub const MONTHS: [&str; 12] = [

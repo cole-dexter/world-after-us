@@ -199,15 +199,38 @@ def test(archive, results, full, collapse=False):
                 if full:
                     photo("time")
                     key("k", "exact anniversary", lambda e: e["menu"] == "Year")
-                    xdo("type", "--delay", 35, "501")
-                    wait("out-of-range year", lambda e: e["seed_input"] == "501")
+                    xdo("type", "--delay", 35, "1001")
+                    wait("out-of-range year", lambda e: e["seed_input"] == "1001")
                     key(
                         "Return",
                         "year refused",
                         lambda e: e["menu"] == "Year" and "between" in e["message"],
                     )
-                    for value in ["50", "5", ""]:
-                        key("BackSpace", "edit year", lambda e: e["seed_input"] == value)
+                    key("BackSpace", "edit year", lambda e: e["seed_input"] == "100")
+                    xdo("type", "--delay", 35, "0")
+                    wait("enter year 1000", lambda e: e["seed_input"] == "1000")
+                    limit = 1000 * YEAR
+                    key(
+                        "Return",
+                        "seek to year 1000",
+                        lambda e: e["menu"] == "World" and e["target"] == limit,
+                    )
+                    wait("millennium reached", lambda e: e["age"] == limit and not e["seeking"])
+                    end = still("millennium meshes settled")
+                    assert end["paused"] and end["age"] == end["target"] == limit
+                    # The changed rate proves this frame followed the playback request.
+                    key("equal", "resume at limit", lambda e: e["rate"] == 1 and e["paused"])
+                    assert current["age"] == current["target"] == limit
+                    key("bracketleft", "rewind from limit", lambda e: e["age"] == 990 * YEAR)
+                    assert current["paused"] and current["target"] == 990 * YEAR
+                    key("j", "clamp century jump", lambda e: e["target"] == limit)
+                    wait("back at limit", lambda e: e["age"] == limit and not e["seeking"])
+                    assert current["paused"]
+                    key("F6", "third save slot", lambda e: e["slot"] == 3)
+                    key("F5", "save millennium", lambda e: "Saved point 3" in e["message"])
+                    third = json.loads((home / "point-3.json").read_text())
+                    assert third["world"]["seconds"] == limit
+                    key("k", "earlier anniversary", lambda e: e["menu"] == "Year")
                     xdo("type", "--delay", 35, "23")
                     wait("enter year", lambda e: e["seed_input"] == "23")
                     photo("anniversary")
@@ -216,6 +239,12 @@ def test(archive, results, full, collapse=False):
                         "go to anniversary",
                         lambda e: e["menu"] == "World" and e["age"] == 23 * YEAR,
                     )
+                    key("F9", "restore millennium", lambda e: "Restored point 3" in e["message"])
+                    assert current["paused"] and current["age"] == current["target"] == limit
+                    key("F6", "cycle to first slot", lambda e: e["slot"] == 1)
+                    key("F6", "return to second slot", lambda e: e["slot"] == 2)
+                    key("F9", "restore century", lambda e: "Restored point 2" in e["message"])
+                    assert current["age"] == current["target"] == 100 * YEAR
                     key("h", "return to controls", lambda e: e["menu"] == "Explore")
                     key("Tab", "return to time", lambda e: e["menu"] == "Time")
                 key("Right", "settings menu", lambda e: e["menu"] == "Options")

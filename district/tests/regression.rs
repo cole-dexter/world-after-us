@@ -165,17 +165,47 @@ fn malformed_save_is_rejected() {
 }
 
 #[test]
-fn five_centuries_remain_bounded() {
+fn tree_age_allows_a_millennium_of_monthly_growth() {
+    let mut tree = Cell {
+        age: 21.,
+        ..Default::default()
+    };
+    for _ in 0..12 * MAX_YEAR {
+        tree.age += 1. / 12.;
+    }
+    assert!(tree.valid());
+    tree.age = MAX_YEAR as f32 + 100.;
+    assert!(!tree.valid());
+}
+
+#[test]
+fn millennium_remains_bounded() {
+    assert_eq!(MAX_YEAR, 1_000);
     let mut t = Timeline::new(DEFAULT_SEED);
-    for year in (5..=500).step_by(5) {
+    let mut resumed = None;
+    for year in (5..=MAX_YEAR).step_by(5) {
         t.seek(year * YEAR);
         t.now.validate(&t.map).unwrap();
+        if year == 500 {
+            // Continue a saved world across the former endpoint with a different work budget.
+            let bytes = serde_json::to_vec(&t.now).unwrap();
+            let mut old = Timeline::load(serde_json::from_slice(&bytes).unwrap()).unwrap();
+            while !old.seek_part(505 * YEAR, 7) {}
+            resumed = Some(old.now);
+        }
+        if year == 505 {
+            assert!(resumed.take().unwrap() == t.now);
+        }
     }
     t.seek(LIMIT + YEAR);
     assert_eq!(t.now.seconds, LIMIT);
     assert!(t.now.failures.len() > 50);
     assert!(t.now.statistics().trees > 200);
-    assert_eq!(t.checkpoints(), 51);
+    assert_eq!(t.checkpoints(), 101);
+    let mut endpoint = Timeline::load(t.now.clone()).unwrap();
+    assert!(endpoint.now == t.now);
+    endpoint.now.seconds += 1;
+    assert!(Timeline::load(endpoint.now).is_err());
     let mut bounced = false;
     for event in &t.now.failures {
         for (j, fragment) in event.rubble.iter().enumerate() {

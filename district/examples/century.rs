@@ -12,7 +12,8 @@ fn main() {
     println!("seed {seed}, {CELLS} cells, {} buildings", t.map.lots.len());
     println!("year | herbs scrub crown ivy wet damage | stands pools floors failures | elapsed");
     for y in [
-        0, 1, 5, 10, 25, 50, 75, 100, 125, 150, 175, 200, 250, 300, 400, 500,
+        0, 1, 5, 10, 25, 50, 75, 100, 125, 150, 175, 200, 250, 300, 400, 500, 600, 700, 800, 900,
+        MAX_YEAR,
     ] {
         t.seek(y * YEAR);
         let s = t.now.statistics();
@@ -50,7 +51,7 @@ fn main() {
     t.seek(LIMIT);
     assert_eq!(t.now, before);
     println!(
-        "500 -> 53 years + 1 month + 1337 s in {rewound:.3?}, {} checkpoints, exact restoration",
+        "{MAX_YEAR} -> 53 years + 1 month + 1337 s in {rewound:.3?}, {} checkpoints, exact restoration",
         t.checkpoints()
     );
     println!(

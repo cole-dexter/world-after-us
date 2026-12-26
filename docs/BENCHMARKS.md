@@ -1,6 +1,12 @@
 # Measuring Bellwater
 
-## Development build
+## A thousand years
+
+One local Linux release run of `cargo run --locked --release -p district --example century` reached year 500 in 8.490 seconds and year 1,000 in 15.381 seconds. Rewinding to year 53 plus one month and 1,337 seconds took 34.9 ms. Returning to the final checkpoint restored an identical snapshot. The timeline held 101 checkpoints and the last snapshot took 2,019,552 bytes in JSON. These timings exclude rendering and loading the application.
+
+The default seed (1979) had 1,472 sites with trees at year 500, 1,494 at year 900 and 1,424 at year 1,000. All 1,268 floor failures had already happened by year 500. The district continues to evolve after the last collapse.
+
+## Earlier development build
 
 [Source revision 66f696e](https://github.com/cole-dexter/world-after-us/commit/66f696e7acaa3311ec3b4b630307f16c7cdb8b8c) adds snow, subdaily thermal forcing, structural shade and photographic materials. The Linux release profile ZIP measured 35,148,995 bytes, with 95,875,923 bytes extracted. The local test ran with the same software Vulkan environment described below. No physical GPU was available.
 

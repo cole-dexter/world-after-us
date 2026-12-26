@@ -9,7 +9,7 @@ use crate::{
     world::Stream,
 };
 use bevy::{prelude::*, text::FontSize, ui::ColorStop};
-use district::{MONTHS, YEAR, weather};
+use district::{MAX_YEAR, MONTHS, YEAR, weather};
 
 const PAPER: Color = Color::srgb_u8(252, 248, 226);
 const AMBER: Color = Color::srgb_u8(255, 199, 117);
@@ -797,9 +797,10 @@ impl Sheet {
                     18.,
                     PAPER,
                     if date {
-                        "Enter a year from 0 to 500. Your camera will stay here."
+                        format!("Enter a year from 0 to {MAX_YEAR}. Your camera will stay here.")
                     } else {
                         "Enter a whole number. Each seed starts the same city every time."
+                            .to_owned()
                     },
                 );
                 self.fill(a, y + 92., 662., 55., 4., DEEP);

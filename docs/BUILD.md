@@ -104,7 +104,7 @@ xvfb-run -a -s "$screen" python3 scripts/desktop_test.py "$archive" dist/failure
 
 ## Still images and film
 
-The program accepts `--seed`, `--view 1..6`, `--year 0..500` and additive `--days`, `--hours` and `--seconds`. The total must stay within the horizon. Also available are `--windowed`, `--size WIDTHxHEIGHT`, `--paused`, `--hide-ui`, `--low`, `--medium` and `--high`. To keep preferences and saves separate, set `WORLD_AFTER_US_HOME` to a new directory.
+The program accepts `--seed`, `--view 1..6`, `--year 0..1000` and additive `--days`, `--hours` and `--seconds`. The total cannot exceed year 1,000. For example, start at the final anniversary with `--year 1000`. Also available are `--windowed`, `--size WIDTHxHEIGHT`, `--paused`, `--hide-ui`, `--low`, `--medium` and `--high`. To keep preferences and saves separate, set `WORLD_AFTER_US_HOME` to a new directory.
 
 ```sh
 app=target/release/world-after-us

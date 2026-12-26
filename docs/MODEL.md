@@ -22,7 +22,7 @@ The six guided stops use the same navigation commands and simulator. Their dates
 | Calendar | Starts at 16:24 on 23 May in year 0. Twelve 30-day months make one 360-day year |
 | Water and surface wear | Every 5 days, 72 updates per year |
 | Ecology and structures | Every 30 days, after that interval's water updates |
-| History | Ten-year checkpoints through year 500, at most 51 in memory |
+| History | Ten-year checkpoints through year 1,000, at most 101 in memory |
 
 The model stores whole elapsed seconds. Weather and light can change between the discrete updates. A five-day tick always covers the same interval, even when divided across frames, saves or pauses. The [calendar and forcing](../district/src/climate.rs) integrate the partial civil days at the two ends of a tick. Within an interval the weather display may say it is raining before the next water balance is committed.
 
@@ -97,7 +97,7 @@ A seed and a site's or bay's identity determine the variation. Event samples als
 
 New runs use snapshot version 3 with snow water equivalent in every cell. Version 2 saves keep the original fixed site lighting, daily-mean thermal forcing, liquid-only hydrology and freeze proxy through future advances, rewinds and saves. For version 1 review saves the loader replays that older model, reconstructs the missing metal index and checks the remaining state for exact agreement before continuing as version 2. Starting a fresh world uses version 3. Its winter conditions can change the later vegetation and failure sequence even with the same seed.
 
-The regression tests compare exact snapshots on the same build, including after serialization, reloading and different advance schedules, and check every trajectory endpoint in the default 500-year run. Cross-platform bit equality, compatibility with future file versions and identical rendered pixels across GPU drivers are outside these guarantees.
+The regression tests compare exact snapshots on the same build, including after serialization, reloading and different advance schedules, and check every trajectory endpoint in the default 1,000-year run. The model keeps the same time steps throughout. In the default district all original upper floors have already fallen by year 500. The water balance, plant competition, growth and mortality continue to change the landscape through year 1,000. Cross-platform bit equality, compatibility with future file versions and identical rendered pixels across GPU drivers are outside these guarantees.
 
 ## A numerical check on the weather
 

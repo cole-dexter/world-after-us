@@ -22,13 +22,13 @@ use district::Timeline;
 fn main() -> AppExit {
     let args = std::env::args().skip(1);
     if std::env::args().any(|s| s == "--help" || s == "-h") {
-        println!("{}", args::HELP);
+        println!("{}", args::help());
         return AppExit::Success;
     }
     let options = match Options::parse(args) {
         Ok(o) => o,
         Err(error) => {
-            eprintln!("{error}\n{}", args::HELP);
+            eprintln!("{error}\n{}", args::help());
             return AppExit::error();
         }
     };

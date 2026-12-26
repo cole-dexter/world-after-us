@@ -1,6 +1,10 @@
 use crate::{Forcing, POOL_MM, SNOW_MM, SOIL_MM, Site, Surface, hash, sample, unit};
 use serde::{Deserialize, Serialize};
 
+const INITIAL_AGE_SCALE: f32 = 38.;
+// Include trees present on day one and allow for rounding of monthly f32 increments.
+const MAX_AGE_YEARS: f32 = crate::MAX_YEAR as f32 + INITIAL_AGE_SCALE + 1.;
+
 /// Soil, pool and snow water equivalent in mm, age in years. All other quantities in [0,1].
 /// The three cover layers can overlap vertically.
 #[derive(Clone, Copy, Default, Debug, PartialEq, Serialize, Deserialize)]
@@ -59,7 +63,7 @@ impl Cell {
             scrub: if open { 0.08 * sample(s.key) } else { 0. },
             seeds: if open { 0.58 } else { 0.01 },
             roots: tree * 0.6,
-            age: tree * 38.,
+            age: tree * INITIAL_AGE_SCALE,
             tree,
             ..Self::default()
         }
@@ -69,7 +73,7 @@ impl Cell {
         (0. ..=SOIL_MM).contains(&self.soil)
             && (0. ..=POOL_MM).contains(&self.pool)
             && (0. ..=SNOW_MM).contains(&self.snow)
-            && (0. ..=600.).contains(&self.age)
+            && (0. ..=MAX_AGE_YEARS).contains(&self.age)
             && [
                 self.wet,
                 self.clog,

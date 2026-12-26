@@ -10,11 +10,11 @@
 
 ## Explore Bellwater
 
-The images below show the **development build**. [Compare the two versions from the same camera](docs/COMPARISON.md) or [see the v0.1.0 gallery](docs/GALLERY.md). The downloads and walkthrough above are for v0.1.0.
+The images below show the **development build**. [Compare the two versions from the same camera](docs/COMPARISON.md) or [see the v0.1.0 gallery](docs/GALLERY.md). The downloads and walkthrough above are for v0.1.0, which stops at year 500.
 
 ![Sun falling across the tram tracks and the bakery on Tideway](docs/images/tideway-spring.png)
 
-Walk a fictional harbor district in the first afternoon after everyone has gone. Fly above the clock tower or keep a camera fixed on one street for five centuries. There is no protagonist, score or emergency. The only thing to do is look, leave time running, and look again.
+Walk a fictional harbor district in the first afternoon after everyone has gone. Fly above the clock tower or keep a camera fixed on one street for a thousand years. There is no protagonist, score or emergency. The only thing to do is look, leave time running, and look again.
 
 ![A century later the rail bed is a meadow, the buildings are open and trees fill the gaps](docs/images/tideway-century.png)
 
@@ -31,6 +31,8 @@ The Windows and Linux builds are unsigned. The Mac app has an ad hoc signature a
 
 ## Controls
 
+In the [development build](docs/BUILD.md), press **K**, type **1000** and press **Enter** to see the same view a thousand years later. The clock pauses there. Press **Shift + J** to go back a century. You can load an earlier save and continue past year 500. Use a different save slot if you want to revisit the original point in v0.1.0.
+
 | To do this | Use |
 | --- | --- |
 | Open help, change pages, choose a row | **H** or **Esc**, **Tab** or left/right, up/down then **Enter** |
@@ -40,7 +42,7 @@ The Windows and Linux builds are unsigned. The Mac app has an ad hoc signature a
 | Move to a landmark | **1**–**6** or **V** for the next one |
 | Pause, resume or stop a jump | **Space** |
 | Select a rate | Drag the dial or use **−** and **+**. Rates go from real time through minutes, hours, days, months, years and decades per second |
-| Visit a year from 0 to 500 | **K**, type the year, **Enter** |
+| Visit a year from 0 to 1,000 | **K**, type the year, **Enter** |
 | Move one year, decade or century | **Y**, **]**, **J**. Reverse with **Shift Y**, **[**, **Shift J** |
 | Compare and return | **C**, then **C** again |
 | Inspect a wall or the ground, cycle map layers | **I**, **O** |

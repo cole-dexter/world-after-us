@@ -1,11 +1,13 @@
 use crate::archive::Quality;
 use bevy::prelude::*;
-use district::{DAY, DEFAULT_SEED, LIMIT, YEAR};
+use district::{DAY, DEFAULT_SEED, LIMIT, MAX_YEAR, YEAR};
 use std::path::PathBuf;
 
-pub const HELP: &str = "The World After Us
+pub fn help() -> String {
+    format!(
+        "The World After Us
   --seed N                Choose a deterministic district
-  --year 0..500           Start at an anniversary
+  --year 0..{MAX_YEAR}          Start at an anniversary
   --days N                Advance by additional days
   --hours N               Advance by additional hours
   --seconds N             Advance by additional seconds
@@ -19,7 +21,9 @@ pub const HELP: &str = "The World After Us
   --sequence FILE.json    Record a scripted native camera pass into FILE.frames
   --profile N             Measure N frames after warm-up, then exit
   --trace                 Write frame state as JSON lines to stdout
-  --verify                Check model and mesh generation without a display";
+  --verify                Check model and mesh generation without a display"
+    )
+}
 
 #[derive(Resource, Debug)]
 pub struct Options {
@@ -114,7 +118,7 @@ impl Options {
             }
         }
         if out.t > LIMIT {
-            return Err("Time outside 0 to 500 years".into());
+            return Err(format!("Time outside 0 to {MAX_YEAR} years"));
         }
         if out.verify && (out.capture.is_some() || out.profile > 0) {
             return Err("--verify runs without a window and cannot capture or profile".into());
@@ -142,8 +146,9 @@ mod tests {
         for invalid in [
             "--size 799x450",
             "--size 1920x",
-            "--year 500 --days 1",
-            "--year 500 --seconds 1",
+            "--year 1001",
+            "--year 1000 --days 1",
+            "--year 1000 --seconds 1",
             "--seed -1",
             "--view 7",
             "--year",
@@ -153,6 +158,9 @@ mod tests {
         ] {
             assert!(parse(invalid).is_err(), "{invalid}");
         }
+        assert_eq!(parse("--year 500 --days 1").unwrap().t, 500 * YEAR + DAY);
+        assert_eq!(parse("--year 501").unwrap().t, 501 * YEAR);
+        assert_eq!(parse("--year 1000").unwrap().t, LIMIT);
         let o =
             parse("--low --size 800x450 --seed 42 --year 1 --days 4 --view 6 --capture photo.png")
                 .unwrap();

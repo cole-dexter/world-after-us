@@ -1,6 +1,6 @@
 # Inside the district
 
-The model has no window, camera, input loop or GPU dependency. This lets a test run five centuries, restore a point in time and compare the result without rendering a frame. The desktop front end uses Bevy for native windows, input, ECS scheduling, the render world, batching, shadows and user interface. A dedicated model worker and a small number of asynchronous geometry jobs keep expensive work out of input handling.
+The model has no window, camera, input loop or GPU dependency. This lets a test run a thousand years, restore a point in time and compare the result without rendering a frame. The desktop front end uses Bevy for native windows, input, ECS scheduling, the render world, batching, shadows and user interface. A dedicated model worker and a small number of asynchronous geometry jobs keep expensive work out of input handling.
 
 ```text
 mouse / keys / controller  ──► controls ──► observer  ──► camera
@@ -23,11 +23,11 @@ mouse / keys / controller  ──► controls ──► observer  ──► came
 
 [District](../district/src/lib.rs) owns contiguous arrays of sites, cells and corner bays plus an ordered failure log. One site represents a 4 m square. All 4,636 samples evolve, including the ones behind the camera. Water transfers and ecological recruitment use a previous-state read followed by a new-state write. Samples of chance are keyed by identity, seed and, where needed, event time. See [the model notes](MODEL.md) for units and equations.
 
-[The dial](../src/clock.rs) stores its target in whole simulation seconds. A fractional accumulator converts elapsed wall time to increments. Rate choices are real time, a minute, hour, day, month, year or decade per second. Faster rates quantize requests more coarsely. The worker still crosses every five-day water interval and monthly ecology and structure boundary. It can move the displayed clock within a single interval without rebuilding its state. At year 500 the dial pauses.
+[The dial](../src/clock.rs) stores its target in whole simulation seconds. A fractional accumulator converts elapsed wall time to increments. Rate choices are real time, a minute, hour, day, month, year or decade per second. Faster rates quantize requests more coarsely. The worker still crosses every five-day water interval and monthly ecology and structure boundary. It can move the displayed clock within a single interval without rebuilding its state. At year 1,000 the dial pauses. The dial, saved world validator, camera tracks and command line all use the same limit of 31,104,000,000 simulation seconds.
 
 A mutex and condition variable protect a single pending request and a single latest result. A worker pass handles up to 12 ticks before polling requests again. It can publish intermediate results about every 42 ms during longer seeks. A newer direct seek invalidates replies from earlier seeks. A reset or load increments the world generation and shuts down the old worker. Each geometry job holds shared read-only references to its own map and snapshot. Results from the previous world are discarded.
 
-The [timeline](../district/src/timeline.rs) retains ten-year checkpoints. A rewind can restore an earlier snapshot and integrate the remainder, so it never runs wear or damage equations backwards. The number of checkpoints is bounded by the 500-year horizon. A structure can lose each original floor only once per bay. Each event stores nine pieces. There is no continuously expanding frame history.
+The [timeline](../district/src/timeline.rs) retains ten-year checkpoints. A rewind can restore an earlier snapshot and integrate the remainder, so it never runs wear or damage equations backwards. The 1,000-year horizon bounds the history at 101 checkpoints, including year zero. A structure can lose each original floor only once per bay. Each event stores nine pieces. There is no continuously expanding frame history.
 
 ## What becomes a mesh
 
