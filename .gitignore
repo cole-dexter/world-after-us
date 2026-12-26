@@ -1,0 +1,5 @@
+/target/
+/dist/
+/captures/
+*.log
+.DS_Store
