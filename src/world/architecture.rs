@@ -1,6 +1,7 @@
 //! Party walls, four independent structural bays, shop interiors, street fronts
 //! and roof silhouettes. Every detail is local to a wall, with +Z looking out.
 mod rooftops;
+mod sections;
 mod shopfronts;
 use super::{
     Scene,
@@ -122,11 +123,8 @@ pub fn build(m: &mut Canvas, s: Scene) {
                     let outward = axis * sign(k, bit);
                     let street = (k & bit) == (l.corner & bit);
                     let outside = m.at(outward * (depth * 0.5 + 1.8));
-                    let exposed = street
-                        || depth < 10.
-                        || s.map.sites[district::index(outside.x, outside.z)]
-                            .lot
-                            .is_none();
+                    let adjacent = s.map.sites[district::index(outside.x, outside.z)].lot;
+                    let exposed = street || depth < 10. || adjacent.is_none();
                     let neighbor = bays[k ^ bit];
                     m.facing(outward * depth * 0.5, outward, |m| {
                         let wall = Wall {
@@ -143,47 +141,25 @@ pub fn build(m: &mut Canvas, s: Scene) {
                             }
                         } else if exposed {
                             wall.facade(m, street);
-                        } else {
-                            m.front(
-                                front.material,
-                                vec3(0., h * 0.5, -0.015),
-                                w,
-                                h,
-                                front.shell * 0.65,
-                            );
+                        } else if let Some(adjacent) = adjacent {
+                            let opposite = s.map.lots[adjacent].bay(outside.x, outside.z);
+                            let other = s.state.buildings[adjacent][opposite].levels;
+                            wall.party(m, other);
                         }
                     });
                     // Closing the new, exposed cross section is part of the
                     // support-graph topology, independent of the camera.
                     if b.levels > neighbor.levels {
                         m.facing(-outward * depth * 0.5, -outward, |m| {
-                            for n in neighbor.levels..b.levels {
-                                let y = n as f32 * F;
-                                m.front(Brick, vec3(0., y + F * 0.5, -0.08), w, F, ink(0x806658));
-                                m.ledge(
-                                    Stone,
-                                    vec3(0., y + F - 0.09, 0.),
-                                    vec3(w, 0.18, 0.4),
-                                    front.trim * 0.78,
-                                );
-                                if !s.far() {
-                                    for q in [-0.27, 0.03, 0.31] {
-                                        m.front(
-                                            Stone,
-                                            vec3(w * q, y + 1.38, 0.01),
-                                            1.58,
-                                            2.67,
-                                            ink(0x2f2927),
-                                        );
-                                        m.ledge(
-                                            Brick,
-                                            vec3(w * q + 0.88, y + 1.36, 0.1),
-                                            vec3(0.24, 2.72, 0.46),
-                                            front.shell * 0.8,
-                                        );
-                                    }
-                                }
-                            }
+                            let wall = Wall {
+                                s,
+                                l,
+                                b,
+                                front: &front,
+                                w,
+                                key: l.key ^ (k as u64 * 169 + bit as u64 * 13),
+                            };
+                            wall.cutaway(m, neighbor.levels);
                         });
                     }
                 }
