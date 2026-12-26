@@ -12,6 +12,7 @@ mod hud;
 mod inspect;
 mod light;
 mod reflections;
+mod sequence;
 mod world;
 use archive::Archive;
 use args::Options;
@@ -34,6 +35,13 @@ fn main() -> AppExit {
     if options.verify {
         return diagnostics::verify(&options);
     }
+    let track = match sequence::Sequence::load(options.sequence.as_deref(), options.seed) {
+        Ok(track) => track,
+        Err(reason) => {
+            eprintln!("Could not start camera sequence ({reason})");
+            return AppExit::error();
+        }
+    };
     let archive = Archive::default();
     let mut settings = archive.settings();
     if let Some(q) = options.quality {
@@ -51,6 +59,7 @@ fn main() -> AppExit {
     let ui = controls::Interface::new(&options);
     let visual_weather = exposure::Exposure::at(options.seed, session.generation, session.shown);
     App::new()
+        .insert_resource(track)
         .insert_resource(visual_weather)
         .insert_resource(session)
         .insert_resource(ui)
@@ -90,6 +99,7 @@ fn main() -> AppExit {
                 inspect::overlay,
                 hud::draw,
                 diagnostics::record,
+                sequence::photograph,
             )
                 .chain(),
         )

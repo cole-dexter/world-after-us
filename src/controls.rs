@@ -306,6 +306,7 @@ pub fn input(
     archive: Res<Archive>,
     mut session: ResMut<Session>,
     stream: Res<Stream>,
+    track: Res<crate::sequence::Sequence>,
     mut commands: Commands,
     mut exit: MessageWriter<AppExit>,
 ) {
@@ -334,6 +335,15 @@ pub fn input(
         ui.opening = (ui.opening - elapsed).max(0.);
     } else if stream.completed > 0 && stream.pending == 0 {
         ui.ready = true;
+    }
+    if track.enabled() {
+        if key.just_pressed(Escape)
+            || (key.any_pressed([ControlLeft, ControlRight]) && key.just_pressed(KeyQ))
+        {
+            exit.write(AppExit::Success);
+        }
+        track.advance(&mut session, &mut eye);
+        return;
     }
     if devices.motion.delta.length_squared() > 0. || devices.button.just_pressed(MouseButton::Left)
     {

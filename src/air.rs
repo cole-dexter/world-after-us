@@ -65,7 +65,12 @@ impl Plugin for Air {
         embedded_asset!(app, "air.wesl");
         app.add_plugins(MaterialPlugin::<Drizzle>::default())
             .add_systems(Startup, start)
-            .add_systems(Update, update.after(crate::exposure::adapt));
+            .add_systems(
+                Update,
+                update
+                    .after(crate::exposure::adapt)
+                    .before(crate::sequence::photograph),
+            );
     }
 }
 
@@ -155,6 +160,7 @@ fn update(
     ui: Res<Interface>,
     clock: Res<Time<Real>>,
     presentation: Res<crate::exposure::Exposure>,
+    track: Res<crate::sequence::Sequence>,
 ) {
     let w = presentation.air;
     let (handle, mut visible) = particles.into_inner();
@@ -177,7 +183,9 @@ fn update(
         }
         state.roof = Some(key);
     }
-    if settings.motion && !session.dial.paused && ui.page == Page::World {
+    if let Some(t) = track.time() {
+        state.phase = t;
+    } else if settings.motion && !session.dial.paused && ui.page == Page::World {
         state.phase = (state.phase + clock.delta_secs().min(0.25)) % 4096.;
     }
     let amount = match settings.quality {

@@ -16,6 +16,7 @@ pub const HELP: &str = "The World After Us
   --paused                Start with time stopped
   --hide-ui               Start in photo mode
   --capture FILE.png      Save the settled view, then exit
+  --sequence FILE.json    Record a scripted native camera pass into FILE.frames
   --profile N             Measure N frames after warm-up, then exit
   --trace                 Write frame state as JSON lines to stdout
   --verify                Check model and mesh generation without a display";
@@ -31,6 +32,7 @@ pub struct Options {
     pub paused: bool,
     pub hide: bool,
     pub capture: Option<PathBuf>,
+    pub sequence: Option<PathBuf>,
     pub profile: usize,
     pub verify: bool,
     pub trace: bool,
@@ -48,6 +50,7 @@ impl Options {
             paused: false,
             hide: false,
             capture: None,
+            sequence: None,
             profile: 0,
             verify: false,
             trace: false,
@@ -92,6 +95,10 @@ impl Options {
                 "--verify" => out.verify = true,
                 "--trace" => out.trace = true,
                 "--profile" => out.profile = number(next()?)?.clamp(1, 100_000) as usize,
+                "--sequence" => {
+                    out.sequence = Some(PathBuf::from(next()?));
+                    out.paused = true;
+                }
                 "--capture" => {
                     let file = PathBuf::from(next()?);
                     if file
@@ -111,6 +118,15 @@ impl Options {
         }
         if out.verify && (out.capture.is_some() || out.profile > 0) {
             return Err("--verify runs without a window and cannot capture or profile".into());
+        }
+        if out.sequence.is_some()
+            && (out.verify
+                || out.profile > 0
+                || out.capture.is_some()
+                || out.t != 0
+                || out.view != 0)
+        {
+            return Err("A camera sequence supplies its own view, time and capture mode".into());
         }
         Ok(out)
     }

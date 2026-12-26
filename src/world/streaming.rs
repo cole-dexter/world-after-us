@@ -437,14 +437,16 @@ pub fn wind(
     time: Res<Time>,
     session: Res<Session>,
     presentation: Res<crate::exposure::Exposure>,
+    track: Res<crate::sequence::Sequence>,
     settings: Res<Settings>,
 ) {
-    if session.dial.paused || !settings.motion {
+    if (session.dial.paused && !track.enabled()) || !settings.motion {
         return;
     }
+    let elapsed = track.time().unwrap_or_else(|| time.elapsed_secs());
     let wind = presentation.air.wind_ms;
     for (c, mut t) in &mut leaves {
-        let sway = (time.elapsed_secs() * 1.24 + c.phase).sin() * wind * 0.0015;
+        let sway = (elapsed * 1.24 + c.phase).sin() * wind * 0.0015;
         t.rotation = Quat::from_rotation_z(sway) * c.home;
     }
 }

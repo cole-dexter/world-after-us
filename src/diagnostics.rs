@@ -65,7 +65,7 @@ pub struct Samples {
     capture_finished: bool,
 }
 
-fn write_png(event: On<ScreenshotCaptured>, path: PathBuf) -> Result<(), String> {
+pub(crate) fn write_png(event: On<ScreenshotCaptured>, path: PathBuf) -> Result<(), String> {
     if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }

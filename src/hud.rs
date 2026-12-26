@@ -854,6 +854,7 @@ pub fn draw(
     mut ui: ResMut<Interface>,
     stream: Res<Stream>,
     mut mounted: Local<Mounted>,
+    track: Res<crate::sequence::Sequence>,
 ) {
     let mut sheet = Sheet::new(
         window.width(),
@@ -881,6 +882,27 @@ pub fn draw(
             14.,
             AMBER,
             "B E L L W A T E R",
+        );
+    } else if track.enabled() && !ui.hide {
+        let pad = (w * 0.036).clamp(24., 66.);
+        sheet.wash(h - 133., 133., LinearGradient::TO_TOP, 0.72);
+        sheet.left(
+            pad,
+            h - 83.,
+            320.,
+            Book,
+            35.,
+            PAPER,
+            format!("Year {}", s.shown / YEAR),
+        );
+        sheet.left(
+            pad + 1.,
+            h - 41.,
+            440.,
+            Mono,
+            13.,
+            AMBER,
+            format!("BELLWATER   /   {}", VIEWS[eye.view].0.to_uppercase()),
         );
     } else if ui.page != Page::World {
         sheet.menu(&ui, &s, &settings, &eye);

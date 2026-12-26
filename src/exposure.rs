@@ -32,7 +32,7 @@ impl Exposure {
         }
     }
 
-    fn track(&mut self, sample: Self, elapsed: f32, motion: bool) {
+    pub(crate) fn track(&mut self, sample: Self, elapsed: f32, motion: bool) {
         if self.generation != sample.generation {
             *self = sample;
             return;
@@ -66,7 +66,12 @@ pub fn adapt(
     time: Res<Time<Real>>,
     settings: Res<Settings>,
     mut view: ResMut<Exposure>,
+    track: Res<crate::sequence::Sequence>,
 ) {
+    if let Some(frame) = track.sky() {
+        *view = frame;
+        return;
+    }
     let rapid = session.seeking || (!session.dial.paused && session.dial.rate >= 3);
     if !rapid
         && !view.following

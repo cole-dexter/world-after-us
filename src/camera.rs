@@ -27,6 +27,9 @@ pub struct Observer {
 impl Observer {
     pub fn at(i: usize) -> Self {
         let (_, xyz, focus) = VIEWS[i];
+        Self::looking_at(i, xyz, focus)
+    }
+    pub fn looking_at(i: usize, xyz: [f32; 3], focus: [f32; 3]) -> Self {
         let d = (Vec3::from_array(focus) - Vec3::from_array(xyz)).normalize();
         let yaw = (-d.x).atan2(-d.z);
         let pitch = d.y.asin();
