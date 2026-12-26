@@ -24,6 +24,16 @@ Near the ochre car, look for pitting in the paint and wear across the tyre tread
 
 In the [development build](docs/BUILD.md), press **P** for **High**, then again for **Ultra**. Look for relief in the mortar joints, shadows through the mist and reflections of the shopfronts. [See the view in Ultra](docs/images/tides/ultra.png).
 
+## Four seasons on Tideway
+
+In the development build, stand on the tracks and press **R** twice to visit October at noon. Watch the tree above the yellow car. Press **R** again to see the branches against the January sky. **Shift R** takes you back. Both controls pause the clock and keep your viewpoint.
+
+| October 18 | January 18 |
+| --- | --- |
+| [![Gold leaves over the parked car, red maple by the bakery](docs/images/seasons/autumn.png)](docs/images/seasons/autumn.png) | [![Bare branches against the clock tower and snow between the rails](docs/images/seasons/winter.png)](docs/images/seasons/winter.png) |
+
+[Compare all four native views and see how heat, frost and wind affect each species](docs/PHENOLOGY.md)
+
 ## Take a first walk
 
 1. [Download the ZIP for your platform](#download-v010), [verify its checksum](docs/BUILD.md#make-a-portable-copy) and extract the entire folder.
@@ -47,6 +57,7 @@ In the [development build](docs/BUILD.md), press **K**, type **1000** and press 
 | Pause, resume or stop a jump | **Space** |
 | Select a rate | Drag the dial or use **−** and **+**. Rates go from real time through minutes, hours, days, months, years and decades per second |
 | Visit a year from 0 to 1,000 | **K**, type the year, **Enter** |
+| Visit the next or previous seasonal noon (development) | **R** or **Shift R** |
 | Move one year, decade or century | **Y**, **]**, **J**. Reverse with **Shift Y**, **[**, **Shift J** |
 | Compare and return | **C**, then **C** again |
 | Inspect a wall or the ground, cycle map layers | **I**, **O** |

@@ -98,9 +98,11 @@ xvfb-run -a -s "$screen" python3 scripts/first_launch.py "$archive" dist/first
 xvfb-run -a -s "$screen" python3 scripts/desktop_test.py "$archive" dist/session --full
 xvfb-run -a -s "$screen" python3 scripts/desktop_test.py "$archive" dist/light --lighting
 xvfb-run -a -s "$screen" python3 scripts/desktop_test.py "$archive" dist/failure --collapse
+xvfb-run -a -s "$screen" python3 scripts/desktop_test.py "$archive" dist/seasons --seasons
 ```
 
 * `first_launch.py` opens the freshly extracted executable with no flags, a fresh data directory and a PATH without Rust. It captures the opening, saves a point and quits using Ctrl+Q.
+* `desktop_test.py --seasons` opens the time panel, visits the four noons with R, saves October, reverses to January from April with Shift R, then restores October. It checks the clock, camera, resident detail levels and vertex counts.
 * `desktop_test.py --lighting` changes presets and camera views in one running process. It captures the harbour on Balanced, the tram on High and Ultra, then the bakery on Low, then quits.
 * `desktop_test.py --full` drives a second extraction at 800 × 450. It checks pointer capture and release, movement, flight, landmark jumps, block eviction, time travel, saved data, menus, settings, overlays, keyboard navigation, the mouse dial, all presets and exit. It writes native images, renderer logs and a per-frame trace. The display tests [check the renderer log](../scripts/render_log.py) for shader and validation failures even if the process produced a PNG and exited successfully.
 * `--collapse` starts five simulated seconds before a known transition for seed 1979 and lets the simulation cross the boundary at real time. It checks that the event count changes, fragments are in flight and then settle. The date is a regression fixture in the test, absent from the model.
@@ -113,11 +115,13 @@ The program accepts `--seed`, `--view 1..6`, `--year 0..1000` and additive `--da
 app=target/release/world-after-us
 "$app" --windowed --medium --size 1280x720 --days 1 --hide-ui --capture before.png
 "$app" --windowed --medium --size 1280x720 --year 100 --days 1 --hide-ui --capture after.png
+python3 scripts/field_views.py "$app" dist/field seasons
+python3 scripts/field_views.py "$app" dist/field colour
 python3 scripts/walkthrough.py "$app" dist/rehearsal --sample
 python3 scripts/walkthrough.py "$app" dist/film --encode
 ```
 
-The commands require a display. In headless Linux prefix each command with `xvfb-run -a -s "$screen"` using the setup above. Choose a fresh output directory for each recording. A still exits once the settled window is written. The rehearsal records 13 frames across the route. The full pass records 768 native PNGs and encodes 32 seconds at 24 fps without audio. This is an offline capture. Playback rate says nothing about interactive performance. Allow several gigabytes of temporary space and substantial time on a software renderer.
+The commands require a display. In headless Linux prefix each command with `xvfb-run -a -s "$screen"` using the setup above. Choose a fresh output directory for each recording. A still exits once the settled window is written. Each of the two field tracks records four frames at each of four stops on Balanced. Frames 000003, 000007, 000011 and 000015 give the four noons on the seasons track. The cinema and car on the colour track are frames 000007 and 000011. The [seasonal comparison](PHENOLOGY.md) lists the source revisions. The rehearsal records 13 frames across the route. The full pass records 768 native PNGs and encodes 32 seconds at 24 fps without audio. This is an offline capture. Playback rate says nothing about interactive performance. Allow several gigabytes of temporary space and substantial time on a software renderer.
 
 To keep the PNGs and encode later, omit `--encode` on the full pass. The following commands use the saved track and all 768 frames without opening another window. Move any previous MP4 out of the way first. The script refuses to overwrite it. FFmpeg needs the libx264 encoder. The resulting movie has one H.264 video stream with BT.709 color tags. Use the optional probe to check the stream, length and frame count.
 

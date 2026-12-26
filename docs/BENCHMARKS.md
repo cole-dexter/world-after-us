@@ -1,5 +1,29 @@
 # Measuring Bellwater
 
+## Seasonal crowns
+
+Local preview builds used [8b2ca2e](https://github.com/cole-dexter/world-after-us/commit/8b2ca2e2eaf96d49bacf7203952dba7d4deb1fe9), Rust 1.101.0 and the locked release profile. The follow-up documentation commit adds the [paired climate diagnostic](PHENOLOGY.md#thirty-paired-springs). The comparison ran twice with identical CSV output. The embedded weather table matched all 60 selected values from NOAA station USW00014764. Neither check measures the accuracy of the leaf thresholds in nature.
+
+| Target | ZIP bytes | Installed bytes | SHA-256 of ZIP |
+| --- | ---: | ---: | --- |
+| Linux x64 | 51,947,097 | 113,697,974 | `5f1b60fb7afa4183a2f2efecf0f5fd295a46844cd19811bce4f12d937323a0ff` |
+| Windows x64 GNU | 58,340,250 | 120,822,613 | `075b6b6143dc03361c0a3945ec98337c5c1ae369462b02c5c2cb1cf3feb862fa` |
+
+These are unsigned development packages. Check the source commit in BUILD.txt to distinguish them from release downloads. Both extracted executables passed `--verify` with 7,109,502 geometry vertices on the verification fixture. The Windows package had no separate MinGW runtime dependency. Wine 10 rendered the opening camera at 960 × 540 on Balanced, saved a PNG and exited.
+
+On Linux, the no-argument executable from a fresh extraction reached the opening view in 84.31 s, wrote a screenshot at 100.83 s, saved a world at 104.80 s and closed through Ctrl Q. Other software renderers and tests shared the same four-CPU VM described below. The display runs used Xvfb and Mesa 25.0.7 llvmpipe Vulkan. The machine had no audio output and the application continued silently. This environment cannot establish physical GPU performance or verify native Windows drivers, controller hardware or macOS. [Reproduce the desktop checks](BUILD.md#linux-desktop-regression).
+
+A second extraction on Low at 800 × 450 recorded 130 frames in the keyboard test. All four visits retained the original camera pose and paused at noon. The resident blocks stayed at four near, zero middle and sixteen distant once each view settled. After stepping back and loading the October save, the program exited normally through Ctrl Q.
+
+| Visit | Static vertices on first visit | Repeat visit |
+| --- | ---: | ---: |
+| July | 1,423,711 | — |
+| October | 1,431,149 | 1,431,149 after F9 |
+| January | 1,415,394 | 1,415,394 after Shift R |
+| April | 1,427,950 | — |
+
+Matching counts check that the expected amount of geometry returned. They cannot establish pixel identity. A separate unit test checks that sampling late in one five-day interval preserves the number of vertices in a leaf drift.
+
 ## Storms, forest succession and structural loads
 
 The [revision 5 code](https://github.com/cole-dexter/world-after-us/commit/8ee16361ad364780d5fa3f6452473296a3735cb5) ran locally on Linux x86-64 in a shared Debian VM with an AMD EPYC 9V74, a four-CPU quota and 16 GiB memory limit. Builds used the locked Rust 1.101.0 release profile and Bevy 0.20.1. Other build and rendering work shared the machine, so durations on this page can vary significantly.
