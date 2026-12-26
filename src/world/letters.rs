@@ -77,8 +77,8 @@ pub fn lettering(mesh: &mut Canvas, p: Vec3, label: &str, h: f32, tone: Tone) {
                 mesh.rect(
                     Sign,
                     (a + start) * 0.5,
-                    d + r * h * 0.09,
-                    Vec3::Z.cross(r) * h * 0.107,
+                    d + r * h * 0.112,
+                    Vec3::Z.cross(r) * h * 0.139,
                     tone,
                 );
             }

@@ -1,6 +1,7 @@
 //! Party walls, four independent structural bays, shop interiors, street fronts
 //! and roof silhouettes. Every detail is local to a wall, with +Z looking out.
 mod rooftops;
+mod shopfronts;
 use super::{
     Scene,
     letters::lettering,
@@ -607,6 +608,7 @@ impl Wall<'_> {
                 }
                 if sample((d + 1.) as u64 ^ key ^ 87) > b.crack * 0.92 {
                     m.front(Pane, vec3(x, 1.53, 0.005), window + 0.07, 2., ink(0x699497));
+                    shopfronts::display(m, self, x, window);
                 } else {
                     for h in 0..6 {
                         let a = vec3(x + (h as f32 / 6. - 0.5) * window, 0.58, 0.);
@@ -819,6 +821,9 @@ impl Wall<'_> {
                         rgb(&merchandise, rng.0),
                     );
                 }
+            }
+            if shopfronts::counter(m, self, x, &mut rng) {
+                continue;
             }
             for j in -2..=2 {
                 let a = vec3(x + j as f32 * 0.315, 1.13, -0.74);
