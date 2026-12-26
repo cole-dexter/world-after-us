@@ -39,6 +39,12 @@ The [timeline](../district/src/timeline.rs) retains ten-year checkpoints. A rewi
 
 The reported batch count measures resident block meshes. It excludes shared tree instances, water, horizon, sky, user interface, shadows and extra render passes. Use a GPU frame debugger to measure actual draw submissions on a specific driver.
 
+## Window lifecycle
+
+[The native entry point](../src/main.rs) keeps rendering on the event-loop thread on macOS and Windows. This lets the graphics surface shut down on the same thread after a screenshot or a quit request. Linux uses Bevy’s pipelined renderer. All three keep the simulation worker, asynchronous mesh generation and multithreaded ECS. The systems that apply user input, time, camera and geometry are explicitly ordered, so a screenshot request reads the current pose.
+
+The portable build test checks both display-free validation and the path from opening a real window to saving a PNG and exiting. It fails if the process hangs after writing an image. On Linux a separate session exercises the controls through X11. See [test commands](BUILD.md#linux-desktop-regression) for the fixtures.
+
 ## Light and motion
 
 | Setting | Near, middle, far limits in metres | Directional shadows | Atmosphere |

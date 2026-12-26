@@ -48,6 +48,20 @@ More than two centuries have passed. The rails still point toward the tram. In t
 
 ![A meadow of flowers, pavement fragments and the tram in year 216](images/tideway-216.png)
 
+## A few seconds at the bakery
+
+On 23 March in year 51, watch the ground just beyond the bicycle. A corner above this shop loses a floor. Fragments land by the trunk and in the street. These two frames come from the same 800 × 450 Low session, running through that moment at real time.
+
+| Before | After the fragments settle |
+| --- | --- |
+| ![The overgrown pavement beyond the bike](images/bakery-before.png) | ![Fresh blocks of masonry with exposed steel by the tree](images/bakery-after.png) |
+
+To watch this happen, start with the command below. Wait for the view to finish loading, then press **Space**. The next monthly update will cross the failure threshold. The date comes from this seed’s history. It will vary in other districts.
+
+~~~sh
+target/release/world-after-us --windowed --size 800x450 --low --seed 1979 --view 6 --paused --seconds 1612223995
+~~~
+
 ## Reading a site
 
 In this capture from an extracted 800 × 450 Low build, **I** and **O** are both on. The reticle samples the ground near the camera. Metal wear, root pressure and damage are model values, and the map shows the moisture at neighboring sites.
