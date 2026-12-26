@@ -10,15 +10,17 @@
 
 ## Explore Bellwater
 
-The images below show the **development build**. [Compare the two versions from the same camera](docs/COMPARISON.md) or [see the v0.1.0 gallery](docs/GALLERY.md). The downloads and walkthrough above are for v0.1.0, which stops at year 500.
+The images below show the **development build**. [Compare sunlight, rain and the waterfront](docs/LIGHTING.md) or [see the v0.1.0 gallery](docs/GALLERY.md). The downloads and walkthrough above are for v0.1.0, which stops at year 500.
 
-![Sun falling across the tram tracks and the bakery on Tideway](docs/images/tideway-spring.png)
+![Sun falling across the tram tracks and the bakery on Tideway](docs/images/light/spring.png)
 
 Walk a fictional harbor district in the first afternoon after everyone has gone. Fly above the clock tower or keep a camera fixed on one street for a thousand years. There is no protagonist, score or emergency. The only thing to do is look, leave time running, and look again.
 
-![A century later the rail bed is a meadow, the buildings are open and trees fill the gaps](docs/images/decay/tideway-100.png)
+![A century later the rail bed is a meadow, the buildings are open and trees fill the gaps](docs/images/light/century.png)
 
-*Same camera, same seed, same spring afternoon, one hundred years apart. Both images came from the native desktop window.* [Continue to years 300 and 1,000](docs/DECAY.md) · [Winter and close-up views](docs/COMPARISON.md)
+*Same camera, same seed, same spring afternoon, one hundred years apart. Both images came from the native desktop window.* [See the same street at year 1,000](docs/images/light/forest.png) · [Follow the stages of decay](docs/DECAY.md) · [Winter and close-up views](docs/COMPARISON.md)
+
+In the [development build](docs/BUILD.md), press **P** to switch from **Balanced** to **High** for soft shadows, contact shadows, volumetric fog and screen-space reflections. [View a full HD capture](docs/images/light/shadows.png).
 
 ## Take a first walk
 
