@@ -88,17 +88,133 @@ pub fn coastline(m: &mut Canvas) {
             last = Some(a);
         }
     }
-    for n in 0..87 {
-        let side = if n % 2 == 0 { -1. } else { 1. };
-        let x = rng.range(-240., 240.);
-        let z = rng.range(211., 280.) * side;
-        let h = rng.range(13., 61.);
+    // Two banks across the channel. Varied parapets, mill roofs and the
+    // occasional chimney read as a port even when the fog hides the windows.
+    for side in [-1., 1.] {
         m.block(
             Stone,
-            vec3(x, h * 0.5 - 2., z),
-            vec3(rng.range(11., 27.), h, rng.range(10., 28.)),
-            rgb(&[0x918882, 0x716f68, 0x8e9590, 0x747e80], rng.0),
+            vec3(0., -1., 246. * side),
+            vec3(505., 4.8, 112.),
+            ink(0x645949),
         );
+        m.block(
+            Stone,
+            vec3(0., 1.46, 190.7 * side),
+            vec3(502., 0.42, 1.9),
+            ink(0xaf9b79),
+        );
+        for n in 0..42 {
+            let x = -231. + (n % 21) as f32 * 23.1 + rng.range(-3., 3.);
+            let z = (209. + (n / 21) as f32 * 39. + rng.range(-3., 5.)) * side;
+            let width = rng.range(13., 22.);
+            let depth = rng.range(16., 25.);
+            let h = rng.range(11., 27.) + if n >= 21 { rng.range(6., 27.) } else { 0. };
+            let wall = rgb(&[0x998275, 0x967762, 0x88716c, 0x879294, 0x75736d], rng.0);
+            m.facing(vec3(x, 1.4, z), Vec3::NEG_Z * side, |m| {
+                m.block(Stone, Vec3::Y * h * 0.5, vec3(width, h, depth), wall);
+                m.block(
+                    Stone,
+                    Vec3::Y * h,
+                    vec3(width + 0.57, 0.7, depth + 0.57),
+                    wall * 1.35,
+                );
+                for j in 0..(h / 4.2) as usize {
+                    let y = h - 2.52 - j as f32 * 4.2;
+                    m.front(
+                        Stone,
+                        vec3(0., y, depth * 0.5 + 0.079),
+                        width * 0.83,
+                        1.47,
+                        wall * 0.56,
+                    );
+                }
+                for n in [-2., -1., 0., 1., 2.] {
+                    m.front(
+                        Stone,
+                        vec3(n * width * 0.17, h * 0.5, depth * 0.5 + 0.13),
+                        0.88,
+                        h,
+                        wall,
+                    );
+                }
+                let peak = Vec3::Y * h;
+                match n % 6 {
+                    0 => {
+                        // Mill stack with two bands at the rim.
+                        let p = peak + Vec3::X * width * 0.27;
+                        let stack = rng.range(11., 22.);
+                        m.tube(Stone, p, p + Vec3::Y * stack, 2.24, 1.31, 9, ink(0x905546));
+                        for dy in [stack - 2., stack] {
+                            m.tube(
+                                Stone,
+                                p + Vec3::Y * dy,
+                                p + Vec3::Y * (dy + 0.61),
+                                1.54,
+                                1.54,
+                                9,
+                                ink(0x624c46),
+                            );
+                        }
+                    }
+                    1 | 2 => {
+                        let dx = Vec3::X * width * 0.5;
+                        let dz = Vec3::Z * depth * 0.5;
+                        let ridge = peak + Vec3::Y * 5.8;
+                        for side in [-1., 1.] {
+                            let a = peak + dz * side;
+                            m.rect(
+                                Stone,
+                                (a + ridge) * 0.5,
+                                dx * 2. * side,
+                                ridge - a,
+                                ink(0x644d42),
+                            );
+                            m.tri(
+                                Stone,
+                                peak - dz * side + dx * side,
+                                peak + dz * side + dx * side,
+                                ridge + dx * side,
+                                wall,
+                            );
+                        }
+                    }
+                    3 => {
+                        let p = peak + Vec3::X * width * 0.21;
+                        m.block(Stone, p + Vec3::Y * 2.86, vec3(6., 5.72, 7.), wall);
+                        m.tube(
+                            Stone,
+                            p + Vec3::Y * 5.72,
+                            p + Vec3::Y * 12.,
+                            4.81,
+                            0.57,
+                            8,
+                            ink(0x4d6261),
+                        );
+                        m.rod(
+                            Metal,
+                            p + Vec3::Y * 11.8,
+                            p + Vec3::Y * 15.,
+                            0.17,
+                            ink(0x353d3e),
+                        );
+                    }
+                    _ => {
+                        m.block(
+                            Stone,
+                            peak + Vec3::Y * 1.82,
+                            vec3(width * 0.74, 3.64, depth * 0.79),
+                            wall * 0.79,
+                        );
+                        m.block(
+                            Stone,
+                            peak + vec3(-width * 0.17, 4.75, 0.),
+                            vec3(5.47, 2.4, 6.31),
+                            wall,
+                        );
+                    }
+                }
+            });
+        }
     }
     let p = vec3(188., 0., -98.);
     m.tube(

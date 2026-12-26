@@ -1,4 +1,5 @@
 //! Street cross sections, transit, utility wires, paving damage and street life.
+mod transport;
 use super::{
     Scene,
     letters::lettering,
@@ -355,7 +356,9 @@ pub fn build(m: &mut Canvas, s: Scene) {
     }
     for prop in fixtures(s.block, s.map.seed) {
         let i = index(prop.base.x, prop.base.z);
-        let age = s.state.cells[i].damage;
+        let cell = s.state.cells[i];
+        let age = cell.damage;
+        let growth = (cell.grass + 0.41 * cell.scrub + 0.25 * cell.litter).min(1.) * age;
         let key = s.map.sites[i].key;
         if s.far() && !matches!(prop.what, Fixture::Tram | Fixture::Car) {
             continue;
@@ -363,8 +366,8 @@ pub fn build(m: &mut Canvas, s: Scene) {
         m.local(prop.base, Quat::from_rotation_y(prop.angle), |m| {
             use Fixture::*;
             match prop.what {
-                Tram => tram(m, age, s.near()),
-                Car => car(m, age, s.near(), key),
+                Tram => transport::tram(m, age, growth, s.near()),
+                Car => transport::car(m, age, growth, s.near(), key),
                 Post => lamp(m, age, s.near(), key),
                 Bench => bench(m, age),
                 Shelter => shelter(m, age),
@@ -707,6 +710,73 @@ fn small(m: &mut Canvas, ty: Fixture, age: f32, key: u64) {
                 ] {
                     m.rod(Metal, p, q, 0.023, red);
                 }
+                // Pedals, a rear rack, mudguards and levers on the city bicycle.
+                let alloy = steel.lerp(ink(0xbebaaa), 0.51 * (1. - age));
+                let rubber = ink(0x272725);
+                for c in [front, rear] {
+                    let mut prev = c + vec3(0.36, 0., 0.);
+                    for j in 1..=11 {
+                        let (sn, cs) = (j as f32 * PI / 11.).sin_cos();
+                        let p = c + vec3(cs, sn, 0.) * 0.36;
+                        m.rod(Metal, prev, p, 0.019, red * 0.77);
+                        prev = p;
+                    }
+                    m.tube(
+                        Metal,
+                        c - Vec3::Z * 0.07,
+                        c + Vec3::Z * 0.07,
+                        0.032,
+                        0.032,
+                        8,
+                        alloy,
+                    );
+                }
+                m.tube(
+                    Metal,
+                    gear + Vec3::Z * 0.034,
+                    gear + Vec3::Z * 0.05,
+                    0.096,
+                    0.096,
+                    12,
+                    alloy,
+                );
+                for d in [-1., 1.] {
+                    let a = gear + Vec3::Z * 0.066 * d;
+                    let p = a + vec3(0.11, 0.14, 0.) * d;
+                    m.rod(Metal, a, p, 0.016, alloy);
+                    m.block(
+                        Stone,
+                        p + Vec3::Z * 0.06 * d,
+                        vec3(0.065, 0.031, 0.122),
+                        rubber,
+                    );
+                    if age < 0.76 {
+                        m.rod(
+                            Metal,
+                            gear + vec3(0., 0.089 * d, 0.049),
+                            rear + vec3(0., 0.03 * d, 0.049),
+                            0.009,
+                            rubber,
+                        );
+                    }
+                    m.rod(
+                        Metal,
+                        rear + Vec3::Z * 0.048 * d,
+                        vec3(-0.66, 0.77, 0.064 * d),
+                        0.011,
+                        alloy,
+                    );
+                    m.block(
+                        Metal,
+                        vec3(-0.62, 0.78, 0.062 * d),
+                        vec3(0.43, 0.026, 0.021),
+                        alloy,
+                    );
+                    let grip = vec3(0.31, 1.08, 0.24 * d);
+                    m.rod(Stone, grip, grip - Vec3::X * 0.15, 0.03, rubber);
+                    m.rod(Metal, grip, grip + vec3(-0.08, -0.069, 0.), 0.012, alloy);
+                }
+                m.block(Metal, vec3(-0.83, 0.772, 0.), vec3(0.063, 0.062, 0.16), red);
                 m.block(Stone, seat, vec3(0.23, 0.072, 0.16), ink(0x342822));
                 m.rod(Metal, neck, vec3(0.31, 1.08, 0.), 0.025, steel);
                 m.rod(
@@ -737,11 +807,13 @@ fn small(m: &mut Canvas, ty: Fixture, age: f32, key: u64) {
             }
         }
         Fixture::Sign => {
-            let wood = ink(0x8f5831);
+            let wood = ink(0x8f5831).lerp(ink(0x5e503d), age);
+            let tan = tan.lerp(ink(0x5c6a5c), age);
             for d in [-1., 1.] {
                 m.local(
                     vec3(0., 0.584, d * 0.14),
-                    Quat::from_rotation_x(-0.246 * d),
+                    Quat::from_rotation_x(-0.246 * d)
+                        * Quat::from_rotation_y(if d < 0. { PI } else { 0. }),
                     |m| {
                         m.block(Stone, Vec3::ZERO, vec3(0.78, 1.13, 0.06), wood);
                         m.front(Stone, Vec3::Z * 0.037, 0.66, 0.97, ink(0x2b3836));
@@ -759,313 +831,4 @@ fn small(m: &mut Canvas, ty: Fixture, age: f32, key: u64) {
         _ => {}
     }
     m.shade(Vec3::Y * 0.041, 1.37, 1.13, 0.72);
-}
-
-fn tram(m: &mut Canvas, age: f32, near: bool) {
-    let rust = ink(0x94492c);
-    let enamel = ink(0x237878).lerp(rust, age * 0.71);
-    let cream = ink(0xf2dbac).lerp(ink(0x907156), age * 0.73);
-    let trim = ink(0xc38646).lerp(rust, age);
-    let dark = ink(0x283636).lerp(ink(0x583829), age);
-    let glass = ink(0x476766).lerp(ink(0x222d2b), age);
-    m.shade(Vec3::Y * 0.046, 4.7, 16., 0.94);
-    m.block(Metal, vec3(0., 0.49, 0.), vec3(2.08, 0.64, 10.85), dark);
-    for z in [-3.91, -3., 3., 3.91] {
-        m.tube(
-            Metal,
-            vec3(-0.99, 0.38, z),
-            vec3(0.99, 0.38, z),
-            0.35,
-            0.35,
-            14,
-            dark,
-        );
-    }
-    // Curved corners, kick panels, broad enamel band and painted roof.
-    for (y, h, w, d, c) in [
-        (0.7, 0.34, 2.59, 11.4, enamel),
-        (1.18, 0.67, 2.64, 11.47, enamel),
-        (1.53, 0.095, 2.67, 11.51, trim),
-        (1.64, 0.15, 2.65, 11.48, cream),
-        (2.27, 1.19, 2.48, 11.23, dark),
-        (3., 0.37, 2.64, 11.47, cream),
-        (3.22, 0.14, 2.75, 11.6, dark),
-        (3.35, 0.18, 2.55, 11.42, ink(0x767671)),
-        (3.49, 0.12, 2.11, 10.91, ink(0x666259)),
-    ] {
-        let r = 0.29;
-        let x = w * 0.5;
-        let z = d * 0.5;
-        let outline = [
-            vec3(x - r, y, z),
-            vec3(x, y, z - r),
-            vec3(x, y, -z + r),
-            vec3(x - r, y, -z),
-            vec3(-x + r, y, -z),
-            vec3(-x, y, -z + r),
-            vec3(-x, y, z - r),
-            vec3(-x + r, y, z),
-        ];
-        for j in 0..8 {
-            let a = outline[j];
-            let b = outline[(j + 1) % 8];
-            m.rect(Metal, (a + b) * 0.5, b - a, Vec3::Y * h, c);
-            m.tri(
-                Metal,
-                Vec3::Y * (y + h * 0.5),
-                a + Vec3::Y * h * 0.5,
-                b + Vec3::Y * h * 0.5,
-                c,
-            );
-        }
-    }
-    for d in [-1., 1.] {
-        m.facing(Vec3::Z * 5.757 * d, Vec3::Z * d, |m| {
-            m.block(Metal, vec3(0., 0.59, 0.03), vec3(2.23, 0.158, 0.29), dark);
-            m.front(Stone, vec3(0., 2.99, 0.012), 1.84, 0.36, ink(0x292d2b));
-            lettering(m, vec3(0., 2.99, 0.024), "07 QUAY", 0.213, ink(0xffcf7d));
-            for col in [-1., 0., 1.] {
-                let x = col * 0.68;
-                m.ledge(Metal, vec3(x, 2.28, -0.062), vec3(0.68, 1.21, 0.098), cream);
-                m.gradient(
-                    Glass,
-                    points(vec3(x, 2.28, 0.002), Vec3::X * 0.582, Vec3::Y * 1.05),
-                    [glass * 0.48, glass * 0.5, glass * 1.31, glass * 1.76],
-                );
-                if near {
-                    m.front(Metal, vec3(x, 2.56, 0.021), 0.59, 0.049, dark);
-                    m.rod(
-                        Metal,
-                        vec3(x, 1.75, 0.016),
-                        vec3(x - 0.22, 2.11, 0.02),
-                        0.014,
-                        dark,
-                    );
-                }
-            }
-            for dx in [-0.87, 0.87] {
-                let a = vec3(dx, 1., -0.04);
-                m.tube(Metal, a, a + Vec3::Z * 0.18, 0.19, 0.15, 12, dark);
-                m.tube(
-                    Glass,
-                    a + Vec3::Z * 0.18,
-                    a + Vec3::Z * 0.2,
-                    0.119,
-                    0.115,
-                    12,
-                    cream,
-                );
-            }
-            lettering(m, vec3(0., 1.1, 0.03), "216", 0.21, cream);
-            m.ledge(Metal, vec3(0., 0.4, 0.21), vec3(0.44, 0.16, 0.44), dark);
-        });
-        m.facing(Vec3::X * d * 1.335, Vec3::X * d, |m| {
-            for j in -4..=4 {
-                let x = j as f32 * 1.17;
-                if j == 3 || j == -4 {
-                    m.ledge(Metal, vec3(x, 1.71, 0.), vec3(1.09, 2.22, 0.111), dark);
-                    for dx in [-0.247, 0.247] {
-                        m.front(Glass, vec3(x + dx, 2.11, 0.063), 0.412, 1.12, glass);
-                        m.front(Metal, vec3(x + dx, 1.09, 0.063), 0.41, 0.79, enamel);
-                    }
-                    m.block(Metal, vec3(x, 0.48, 0.092), vec3(1.04, 0.109, 0.23), dark);
-                } else {
-                    m.front(Stone, vec3(x, 2.25, -0.057), 1.18, 1.23, cream);
-                    m.gradient(
-                        Glass,
-                        points(vec3(x, 2.25, -0.04), Vec3::X * 1.041, Vec3::Y * 1.01),
-                        [glass * 0.5, glass * 0.6, glass * 1.46, glass * 1.67],
-                    );
-                    m.front(Metal, vec3(x, 2.56, -0.03), 1.05, 0.04, dark);
-                    if near {
-                        for n in [-0.5, 0., 0.5] {
-                            m.front(Metal, vec3(x + n, 1.39, 0.016), 0.036, 0.036, trim);
-                        }
-                    }
-                }
-            }
-            lettering(m, vec3(-0.4, 1.1, 0.019), "BELLWATER", 0.3, cream);
-        });
-    }
-    m.block(Metal, vec3(0., 3.61, 0.62), vec3(1.51, 0.27, 3.61), dark);
-    if age < 0.78 {
-        for d in [-0.43, 0.43] {
-            let p = vec3(d, 3.69, 0.4);
-            for v in [-1., 1.] {
-                let mid = p + vec3(0., 0.58, 0.79 * v);
-                m.rod(Metal, p, mid, 0.048, dark);
-                m.rod(Metal, mid, vec3(d, 4.89, 0.4), 0.047, dark);
-            }
-        }
-        m.rod(
-            Metal,
-            vec3(-0.89, 4.89, 0.4),
-            vec3(0.89, 4.89, 0.4),
-            0.037,
-            dark,
-        );
-    }
-    if near && age > 0.17 {
-        let mut rng = Rng(318);
-        for _ in 0..(age * 130.) as usize {
-            let a = vec3(rng.range(-0.98, 0.98), rng.range(0.76, 1.51), 5.767);
-            m.front(
-                Stone,
-                a,
-                rng.range(0.02, 0.094),
-                rng.range(0.03, 0.35),
-                rust * rng.range(0.5, 1.1),
-            );
-        }
-    }
-}
-
-fn car(m: &mut Canvas, age: f32, near: bool, key: u64) {
-    let color = rgb(
-        &[0x9a4333, 0x355965, 0xd9c9a2, 0xaa8151, 0x527666, 0x4f5f69],
-        key,
-    );
-    let dark = ink(0x252b2a);
-    let chrome = ink(0xb1af9d).lerp(ink(0x71432e), age);
-    let paint = color.lerp(ink(0x83472b), age * 0.73);
-    let glass = ink(0x405660).lerp(ink(0x292e2c), age);
-    m.shade(Vec3::Y * 0.047, 3.69, 6.47, 0.98);
-    m.local(-Vec3::Y * age * 0.125, Quat::IDENTITY, |m| {
-        m.block(
-            Metal,
-            vec3(0., 0.46, 0.),
-            vec3(1.79, 0.31, 4.16),
-            paint * 0.77,
-        );
-        for side in [-1., 1.] {
-            for z in [-1.29, 1.32] {
-                let axle = vec3(0.74 * side, 0.342, z);
-                let out = Vec3::X * side;
-                m.tube(
-                    Stone,
-                    axle - out * 0.16,
-                    axle + out * 0.197,
-                    0.342,
-                    0.342,
-                    14,
-                    dark,
-                );
-                m.tube(
-                    Metal,
-                    axle + out * 0.19,
-                    axle + out * 0.214,
-                    0.178,
-                    0.161,
-                    12,
-                    chrome * 0.72,
-                );
-                if near {
-                    m.tube(
-                        Metal,
-                        axle + out * 0.215,
-                        axle + out * 0.23,
-                        0.068,
-                        0.064,
-                        8,
-                        dark,
-                    );
-                }
-            }
-            m.facing(Vec3::Z * 2.08 * side, Vec3::Z * side, |m| {
-                m.block(Metal, vec3(0., 0.471, 0.), vec3(1.86, 0.137, 0.19), chrome);
-                m.ledge(Metal, vec3(0., 0.705, 0.), vec3(1.73, 0.32, 0.09), paint);
-                m.front(Metal, vec3(0., 0.694, 0.057), 0.826, 0.206, dark);
-                for dx in [-0.637, 0.637] {
-                    m.front(
-                        Glass,
-                        vec3(dx, 0.71, 0.061),
-                        0.367,
-                        0.157,
-                        ink(if side > 0. { 0xe2d6b0 } else { 0x9e3126 }),
-                    );
-                }
-                if near {
-                    m.front(Sign, vec3(0., 0.52, 0.107), 0.434, 0.17, ink(0xf1d6a3));
-                    lettering(m, vec3(0., 0.524, 0.112), "027", 0.097, dark);
-                }
-            });
-        }
-        let silhouette = [
-            (-2.106, 0.82),
-            (-1.932, 0.944),
-            (-1.593, 0.972),
-            (-0.994, 1.51),
-            (0.524, 1.502),
-            (1.19, 0.974),
-            (1.97, 0.894),
-            (2.106, 0.83),
-        ];
-        for (i, ab) in silhouette.windows(2).enumerate() {
-            let (z0, y0) = ab[0];
-            let (z1, y1) = ab[1];
-            let a = vec3(0.912 - (y0 - 0.8) * 0.25, y0, z0);
-            let b = vec3(0.912 - (y1 - 0.8) * 0.25, y1, z1);
-            let mirror = vec3(-1., 1., 1.);
-            let wind = i == 2 || i == 4;
-            m.quad(
-                if wind { Glass } else { Metal },
-                [a * mirror, b * mirror, b, a],
-                if wind { glass } else { paint },
-            );
-            for d in [-1., 1.] {
-                let v = vec3(d, 1., 1.);
-                let p = vec3(d * 0.894, 0.573, z0);
-                let q = vec3(d * 0.894, 0.573, z1);
-                let mut pts = [q, p, a * v, b * v];
-                if d < 0. {
-                    pts.reverse();
-                }
-                m.quad(Metal, pts, paint);
-                if wind {
-                    m.rod(Metal, a * v, b * v, 0.046, paint);
-                }
-            }
-        }
-        for side in [-1., 1.] {
-            let v = vec3(side, 1., 1.);
-            let mut pts = [
-                vec3(0.884, 1., 0.998),
-                vec3(0.884, 1., -1.38),
-                vec3(0.781, 1.435, -0.92),
-                vec3(0.781, 1.425, 0.476),
-            ];
-            if side < 0. {
-                pts.reverse();
-            }
-            m.quad(Glass, pts.map(|p| p * v), glass);
-            m.rod(
-                Metal,
-                vec3(0.891, 1., -0.31) * v,
-                vec3(0.787, 1.451, -0.31) * v,
-                0.045,
-                paint,
-            );
-            if near {
-                m.block(
-                    Metal,
-                    vec3(0.927, 1.023, 0.811) * v,
-                    vec3(0.223, 0.137, 0.12),
-                    paint,
-                );
-                m.block(
-                    Metal,
-                    vec3(0.903, 0.83, -0.112) * v,
-                    vec3(0.06, 0.047, 0.183),
-                    chrome,
-                );
-                m.rod(
-                    Metal,
-                    vec3(0.912, 0.968, -1.471) * v,
-                    vec3(0.912, 0.968, 1.064) * v,
-                    0.019,
-                    chrome,
-                );
-            }
-        }
-    });
 }

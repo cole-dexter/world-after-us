@@ -1,5 +1,6 @@
 //! Party walls, four independent structural bays, shop interiors, street fronts
 //! and roof silhouettes. Every detail is local to a wall, with +Z looking out.
+mod rooftops;
 use super::{
     Scene,
     letters::lettering,
@@ -982,6 +983,7 @@ fn roof(m: &mut Canvas, s: Scene, l: &Lot, k: usize, b: Bay, f: &Front, width: V
                 } else {
                     ink(0x567679)
                 };
+                let tint = tint.lerp(ink(0x794935), b.corrosion * 0.67);
                 let eave = vec3(0., 0.3, sz * (l.d * 0.5 + 0.12));
                 let ridge = vec3(0., 2.66, -sz * l.d * 0.5);
                 m.rect(
@@ -999,6 +1001,13 @@ fn roof(m: &mut Canvas, s: Scene, l: &Lot, k: usize, b: Bay, f: &Front, width: V
                     m.tri(Stone, eave + x, ridge + x, mid, f.shell);
                 }
                 if !s.far() {
+                    m.rod(
+                        Metal,
+                        ridge - Vec3::X * l.w * 0.5,
+                        ridge + Vec3::X * l.w * 0.5,
+                        0.085,
+                        tint * 0.89,
+                    );
                     for i in -4..=4 {
                         let delta = vec3(l.w * i as f32 / 9., 0.03, 0.);
                         m.rod(Metal, eave + delta, ridge + delta, 0.048, tint * 0.76);
@@ -1010,6 +1019,25 @@ fn roof(m: &mut Canvas, s: Scene, l: &Lot, k: usize, b: Bay, f: &Front, width: V
                         ink(0x925646),
                     );
                     m.block(Stone, vec3(2.18, 3.89, 0.), vec3(1.17, 0.16, 0.93), f.trim);
+                    for dx in [-0.21, 0.21] {
+                        let p = vec3(2.18 + dx, 3.96, 0.);
+                        m.tube(Brick, p, p + Vec3::Y * 0.53, 0.17, 0.15, 8, ink(0xbf7854));
+                    }
+                    if (key & 1) == 0 {
+                        let slope = ridge - eave;
+                        let dx = Vec3::X * 1.08 * sz;
+                        let p = eave.lerp(ridge, 0.54) - Vec3::X * 1.68 + Vec3::Y * 0.078;
+                        let dy = slope.normalize() * 1.34;
+                        m.rect(Glass, p, dx * 2., dy * 2., ink(0x455e65));
+                        for j in -2..=2 {
+                            let c = p + dx * (j as f32 * 0.5);
+                            m.rod(Metal, c - dy, c + dy, 0.052, f.iron);
+                        }
+                        for j in [-1., 0., 1.] {
+                            let c = p + dy * j;
+                            m.rod(Metal, c - dx, c + dx, 0.058, f.iron);
+                        }
+                    }
                 }
             } else if key.is_multiple_of(6) && l.floors > 3 {
                 for x in [-1.12, 1.12] {
@@ -1049,44 +1077,8 @@ fn roof(m: &mut Canvas, s: Scene, l: &Lot, k: usize, b: Bay, f: &Front, width: V
                     16,
                     ink(0x446460),
                 );
-            } else if !s.far() {
-                for dx in [-1.24, 1.24] {
-                    m.block(
-                        Stone,
-                        vec3(dx, 0.61, -0.47),
-                        vec3(1.79, 1.22, 1.68),
-                        ink(0x999994),
-                    );
-                    m.block(Metal, vec3(dx, 1.22, -0.47), vec3(1.86, 0.11, 1.76), f.iron);
-                    m.tube(
-                        Metal,
-                        vec3(dx, 1.26, -0.47),
-                        vec3(dx, 1.32, -0.47),
-                        0.57,
-                        0.59,
-                        10,
-                        ink(0x252c2a),
-                    );
-                    if s.near() {
-                        for j in 0..5 {
-                            m.front(
-                                Metal,
-                                vec3(dx, 0.32 + j as f32 * 0.145, 0.385),
-                                1.48,
-                                0.047,
-                                f.iron,
-                            );
-                        }
-                    }
-                }
-                if key % 3 != 0 {
-                    let p = vec3(-2.66, 0., -2.);
-                    m.rod(Metal, p, p + Vec3::Y * 4.26, 0.042, f.iron);
-                    for n in 0..4 {
-                        let a = p + Vec3::Y * (3.22 + n as f32 * 0.29);
-                        m.rod(Metal, a - Vec3::X * 0.78, a + Vec3::X * 0.78, 0.027, f.iron);
-                    }
-                }
+            } else {
+                rooftops::terrace(m, s, l, k, b, f, key);
             }
         }
         let roof = s.state.cells[l.roof[k]];
