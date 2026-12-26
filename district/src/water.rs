@@ -1,0 +1,85 @@
+use crate::{Cell, District, Forcing, Surface, unit};
+use serde::{Deserialize, Serialize};
+
+pub const SOIL_MM: f32 = 85.;
+pub const POOL_MM: f32 = 64.;
+
+#[derive(Default, Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Budget {
+    pub rain: f64,
+    pub evaporated: f64,
+    pub exported: f64,
+}
+
+pub fn storage(cells: &[Cell]) -> f64 {
+    cells
+        .iter()
+        .map(|c| f64::from(c.soil) + f64::from(c.pool))
+        .sum()
+}
+
+/// Equal-area cells. A transfer enters the recipient only after every donor has
+/// been evaluated. This avoids a direction-dependent cascade in a single tick.
+pub fn water_step(
+    district: &District,
+    cells: &mut [Cell],
+    met: Forcing,
+    incoming: &mut [f32],
+) -> Budget {
+    let mut b = Budget {
+        rain: f64::from(met.rain) * cells.len() as f64,
+        ..Budget::default()
+    };
+    incoming.fill(0.);
+    for (i, (s, c)) in district.sites.iter().zip(cells.iter_mut()).enumerate() {
+        let dirt = s.surface.soil();
+        let roof = s.surface == Surface::Roof && !c.exposed;
+        let porosity = if dirt {
+            1.
+        } else if roof {
+            0.035 + c.damage * 0.4
+        } else {
+            0.12 + c.damage * 0.62 + c.roots * 0.19
+        };
+        let mut water = c.pool + met.rain;
+        let infiltrated = water.min(porosity * 27.).min(SOIL_MM - c.soil);
+        c.soil += infiltrated;
+        water -= infiltrated;
+        let et = met.et * (0.4 + 0.6 * s.light) * (1. - 0.3 * c.tree);
+        let surface_evap = water.min(et * 0.55);
+        let transpiration = c
+            .soil
+            .min((et - surface_evap) * (0.42 + c.grass * 0.44 + c.tree * 0.58 + c.scrub * 0.34));
+        c.soil -= transpiration;
+        water -= surface_evap;
+        b.evaporated += f64::from(surface_evap + transpiration);
+        let leach = (c.soil - 45.).max(0.) * 0.29 + c.soil * 0.018;
+        c.soil -= leach;
+        let drain = if s.drain {
+            water.min(80. * (1. - c.clog))
+        } else {
+            0.
+        };
+        b.exported += f64::from(drain + leach);
+        water -= drain;
+        let trap = if roof {
+            0.3
+        } else {
+            1.2 + (1. - s.low_point) * 3. + c.damage * 7.
+        };
+        let runoff = if s.outlet == i || c.exposed {
+            0.
+        } else {
+            (water - trap).max(0.) * 0.93
+        };
+        incoming[s.outlet] += runoff;
+        c.pool = water - runoff;
+    }
+    for (c, inflow) in cells.iter_mut().zip(incoming.iter()) {
+        c.pool += inflow;
+        b.exported += f64::from((c.pool - POOL_MM).max(0.));
+        c.pool = c.pool.min(POOL_MM);
+        c.wet = c.wet * 0.74 + unit(c.soil / SOIL_MM + c.pool / 23.) * 0.26;
+    }
+    b
+}

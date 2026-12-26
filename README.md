@@ -1,1 +1,63 @@
-# world-after-us
+# The World After Us
+
+*It is 16:24 in Bellwater. The bread is still in the window. The tram will stay where it is.*
+
+![Sun falling across the tram tracks and the bakery on Tideway](docs/images/rails-spring.png)
+
+Walk a fictional harbor district in the first afternoon after everyone has gone. Fly above the clock tower or keep a camera fixed on one street for five centuries. There is no protagonist, score or emergency. The only thing to do is look, leave time running, and look again.
+
+![A century later the rail bed is a meadow, the buildings are open and trees fill the gaps](docs/images/rails-century.png)
+
+*Same camera, same seed, same spring afternoon, one hundred years apart. Both images came from the native desktop window.* [More views of Bellwater](docs/GALLERY.md)
+
+## Take a first walk
+
+1. Open a successful [Native desktop build](https://github.com/cole-dexter/world-after-us/actions/workflows/desktop.yml) and download the ZIP for your system plus its matching checksum. GitHub may ask you to sign in. [Check the digest](docs/BUILD.md#make-a-portable-copy) and unpack the folder.
+2. Open **world-after-us.exe** on Windows x64, **The World After Us.app** on an Apple silicon Mac or **./world-after-us** on Linux x64. The scene, shaders and fonts travel with the executable. You can disconnect after download. First launch may take a moment while the graphics driver prepares shaders.
+3. Press **G** for a six-stop walk. **Enter** goes forward, **Backspace** goes back and **Esc** leaves the guide. Or stay on the tracks and press **J** to visit year 100. Wait for the buildings and plants to settle, then press **C** twice to compare both moments.
+4. Press **2** to see the rooftops. Use **I** to inspect a corner of a building and **O** to cycle through moisture, roots and surface damage. Press **1** to return to the tram.
+
+Review builds have no verified publisher signature or Apple notarization. The operating system may warn or block execution. Use a current native graphics driver. Linux requires Vulkan, libudev and X11 or XWayland. On a slower desktop choose **Start in Low.cmd** on Windows or run with `--low --windowed --size 960x540`. [Build from source](docs/BUILD.md) with pinned stable Rust and Bevy.
+
+## Controls
+
+| To do this | Use |
+| --- | --- |
+| Open help, change pages, choose a row | **H** or **Esc**, **Tab** or left/right, up/down then **Enter** |
+| Walk and look | **W A S D** and arrow keys, or click to look and **Tab** to release. Right-drag also looks around |
+| Fly, rise and descend | **F**, **E**, **Q** |
+| Set travel speed or move faster temporarily | Mouse wheel or **,** and **.**, hold **Shift** |
+| Move to a landmark | **1**–**6** or **V** for the next one |
+| Pause, resume or stop a jump | **Space** |
+| Select a rate | Drag the dial or use **−** and **+**. Rates go from real time through minutes, hours, days, months, years and decades per second |
+| Visit a year from 0 to 500 | **K**, type the year, **Enter** |
+| Move one year, decade or century | **Y**, **]**, **J**. Reverse with **Shift Y**, **[**, **Shift J** |
+| Compare and return | **C**, then **C** again |
+| Inspect a wall or the ground, cycle map layers | **I**, **O** |
+| Choose a save point, save, restore | **F6** cycles three points. **F5** replaces the current point. **F9** loads it |
+| Return to the beginning, change the numeric seed | **Home**, **N** |
+| Graphics, fullscreen, larger type | **P**, **F11**, **T** |
+| Motion, look sensitivity, vertical inversion | **M**, **L**, **U** |
+| Hide controls, capture a PNG, quit | **F2**, **F12**, **Ctrl Q** |
+
+A standard dual-stick controller can drive the camera and menus. See the [quick reference](docs/QUICKSTART.txt) for buttons and number entry. The experience is silent.
+
+The program remembers settings and the selected save slot. Each new launch begins at Tideway in year zero. Save explicitly before quitting and use **F9** to resume. The data folder contains `settings.json`, `point-1.json` through `point-3.json` and `captures/`.
+
+| Platform | Data folder |
+| --- | --- |
+| Windows | `%LOCALAPPDATA%\world-after-us` |
+| Linux | `$XDG_DATA_HOME/world-after-us` or `~/.local/share/world-after-us` |
+| macOS | `~/Library/Application Support/world-after-us` |
+
+## What changes
+
+The default seed, **1979**, places 66 buildings in 20 blocks between the breakwater and the viaduct. Rain moves across 4,636 sample sites. Roots open the paving and litter can clog drains. Water, salt, freezing and vegetation affect the materials in four connected bays per building. A corner can lose a floor when the remaining supports no longer carry its load. The new opening admits rain and changes the support available next door. The same history drives walls, vines, puddles, rubble and the inspector.
+
+The model is an illustration of interacting processes. Its coefficients cannot predict real structural failures. Most rooms are glimpses through shop windows and exposed sections. Walking uses simplified collision footprints, while flight can pass through geometry. The district ends at the seawall. The distant skyline is scenery.
+
+* [Field notes and model limits](docs/MODEL.md) explain the interactions and how to observe them.
+* [Architecture](docs/ARCHITECTURE.md) describes the worker, deterministic checkpoints, block streaming, shadows and GPU effects.
+* [Measured performance](docs/BENCHMARKS.md) separates model throughput, main-world updates and software-rendered frame time.
+* [Build, package and test](docs/BUILD.md) includes a headless suite, a real desktop regression and a reproducible silent walkthrough.
+* [Credits and licenses](docs/CREDITS.md) document the procedural art, fonts and third-party notices. Original project code and art use the [MIT license](LICENSE).

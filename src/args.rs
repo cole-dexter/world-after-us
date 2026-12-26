@@ -1,0 +1,165 @@
+use crate::archive::Quality;
+use bevy::prelude::*;
+use district::{DAY, DEFAULT_SEED, LIMIT, YEAR};
+use std::path::PathBuf;
+
+pub const HELP: &str = "The World After Us
+  --seed N                Choose a deterministic district
+  --year 0..500           Start at an anniversary
+  --days N                Advance by additional days
+  --hours N               Advance by additional hours
+  --seconds N             Advance by additional seconds
+  --view 1..6             Start at a particular viewpoint
+  --size WIDTHxHEIGHT     Window dimensions
+  --low | --medium | --high
+  --windowed              Override saved fullscreen
+  --paused                Start with time stopped
+  --hide-ui               Start in photo mode
+  --capture FILE.png      Save the settled view, then exit
+  --sequence FILE.json    Record a scripted native camera pass into FILE.frames
+  --profile N             Measure N frames after warm-up, then exit
+  --trace                 Write frame state as JSON lines to stdout
+  --verify                Check model and mesh generation without a display";
+
+#[derive(Resource, Debug)]
+pub struct Options {
+    pub seed: u64,
+    pub t: u64,
+    pub view: usize,
+    pub size: (u32, u32),
+    pub quality: Option<Quality>,
+    pub windowed: bool,
+    pub paused: bool,
+    pub hide: bool,
+    pub capture: Option<PathBuf>,
+    pub sequence: Option<PathBuf>,
+    pub profile: usize,
+    pub verify: bool,
+    pub trace: bool,
+}
+impl Options {
+    pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Self, String> {
+        let mut args = args.into_iter();
+        let mut out = Self {
+            seed: DEFAULT_SEED,
+            t: 0,
+            view: 0,
+            size: (1280, 720),
+            quality: None,
+            windowed: false,
+            paused: false,
+            hide: false,
+            capture: None,
+            sequence: None,
+            profile: 0,
+            verify: false,
+            trace: false,
+        };
+        while let Some(flag) = args.next() {
+            let mut next = || {
+                args.next()
+                    .ok_or_else(|| format!("Missing value after {flag}"))
+            };
+            let number = |v: String| {
+                v.parse::<u64>()
+                    .map_err(|_| format!("Invalid number after {flag}"))
+            };
+            match flag.as_str() {
+                "--low" => out.quality = Some(Quality::Low),
+                "--medium" => out.quality = Some(Quality::Medium),
+                "--high" => out.quality = Some(Quality::High),
+                "--year" => out.t = out.t.saturating_add(number(next()?)?.saturating_mul(YEAR)),
+                "--days" => out.t = out.t.saturating_add(number(next()?)?.saturating_mul(DAY)),
+                "--hours" => out.t = out.t.saturating_add(number(next()?)?.saturating_mul(3600)),
+                "--seconds" => out.t = out.t.saturating_add(number(next()?)?),
+                "--seed" => out.seed = number(next()?)?,
+                "--view" => {
+                    let n = number(next()?)?;
+                    if !(1..=6).contains(&n) {
+                        return Err("View outside 1 to 6".into());
+                    }
+                    out.view = n as usize - 1;
+                }
+                "--size" => {
+                    let v = next()?;
+                    let (w, h) = v.split_once('x').ok_or("Expected WIDTHxHEIGHT")?;
+                    let (w, h) = (number(w.into())?, number(h.into())?);
+                    if !(800..=7680).contains(&w) || !(450..=4320).contains(&h) {
+                        return Err("Size outside 800x450 to 7680x4320".into());
+                    }
+                    out.size = (w as u32, h as u32);
+                }
+                "--paused" => out.paused = true,
+                "--windowed" => out.windowed = true,
+                "--hide-ui" => out.hide = true,
+                "--verify" => out.verify = true,
+                "--trace" => out.trace = true,
+                "--profile" => out.profile = number(next()?)?.clamp(1, 100_000) as usize,
+                "--sequence" => {
+                    out.sequence = Some(PathBuf::from(next()?));
+                    out.paused = true;
+                }
+                "--capture" => {
+                    let file = PathBuf::from(next()?);
+                    if file
+                        .extension()
+                        .is_none_or(|e| !e.eq_ignore_ascii_case("png"))
+                    {
+                        return Err("Expected .png path".into());
+                    }
+                    out.paused = true;
+                    out.capture = Some(file);
+                }
+                _ => return Err(format!("Unknown option {flag}")),
+            }
+        }
+        if out.t > LIMIT {
+            return Err("Time outside 0 to 500 years".into());
+        }
+        if out.verify && (out.capture.is_some() || out.profile > 0) {
+            return Err("--verify runs without a window and cannot capture or profile".into());
+        }
+        if out.sequence.is_some()
+            && (out.verify
+                || out.profile > 0
+                || out.capture.is_some()
+                || out.t != 0
+                || out.view != 0)
+        {
+            return Err("A camera sequence supplies its own view, time and capture mode".into());
+        }
+        Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cli_bounds_and_capture_are_explicit() {
+        let parse = |line: &str| Options::parse(line.split_whitespace().map(String::from));
+        for invalid in [
+            "--size 799x450",
+            "--size 1920x",
+            "--year 500 --days 1",
+            "--year 500 --seconds 1",
+            "--seed -1",
+            "--view 7",
+            "--year",
+            "--capture sample.jpg",
+            "--capture sample.png --verify",
+            "--web",
+        ] {
+            assert!(parse(invalid).is_err(), "{invalid}");
+        }
+        let o =
+            parse("--low --size 800x450 --seed 42 --year 1 --days 4 --view 6 --capture photo.png")
+                .unwrap();
+        assert!(o.paused);
+        assert_eq!(
+            (o.seed, o.t, o.view, o.quality),
+            (42, YEAR + 4 * DAY, 5, Some(Quality::Low))
+        );
+    }
+}

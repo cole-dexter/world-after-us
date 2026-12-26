@@ -1,0 +1,129 @@
+name: Native desktop
+on:
+  push:
+    branches: [main, 'feature/**']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  release:
+    # Same-repository feature branches already build their exact pushed SHA.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || !startsWith(github.head_ref, 'feature/')
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2025
+            target: x86_64-pc-windows-msvc
+            backend: dx12
+          - runner: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+            backend: vulkan
+          - runner: macos-15
+            target: aarch64-apple-darwin
+            backend: metal
+    runs-on: ${{ matrix.runner }}
+    name: ${{ matrix.target }}
+    timeout-minutes: 75
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
+      RUST_BACKTRACE: 1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Linux development and software rendering packages
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libudev-dev libx11-dev libxi-dev libxrandr-dev libxkbcommon-x11-0 libvulkan1 mesa-vulkan-drivers xvfb xauth xdotool
+      - name: Install pinned toolchain
+        run: rustup toolchain install 1.101.0 --profile minimal --component rustfmt,clippy
+      - name: Confirm host and embedded fonts
+        run: |
+          rustc -vV
+          python -c "import subprocess; assert 'host: ${{ matrix.target }}' in subprocess.check_output(['rustc', '-vV'], text=True)"
+          python scripts/fonts.py
+      - name: Check formatting
+        if: runner.os == 'Linux'
+        run: cargo fmt --all --check
+      - name: Build with locked dependencies
+        run: cargo build --release --locked
+      - name: Check Windows product metadata
+        if: runner.os == 'Windows'
+        run: |
+          $info = (Get-Item target/release/world-after-us.exe).VersionInfo
+          if ($info.ProductName -ne 'The World After Us' -or !$info.ProductVersion) {
+            throw 'Missing Windows resources'
+          }
+          Write-Output "$($info.ProductName) / $($info.ProductVersion)"
+      - name: Test release code
+        run: cargo test --workspace --release --locked
+      - name: Check lints
+        if: runner.os == 'Linux'
+        run: cargo clippy --workspace --all-targets --release --locked -- -D warnings
+      - name: Package and render from a clean extraction on Windows and macOS
+        if: runner.os != 'Linux'
+        env:
+          WGPU_BACKEND: ${{ matrix.backend }}
+          # Use the Windows software adapter so the test does not need a physical GPU.
+          WGPU_FORCE_FALLBACK_ADAPTER: ${{ runner.os == 'Windows' && '1' || '0' }}
+        run: python scripts/package.py --display-test
+      - name: Package and render from a clean extraction
+        if: runner.os == 'Linux'
+        env:
+          WGPU_BACKEND: ${{ matrix.backend }}
+        run: |
+          export XDG_RUNTIME_DIR="$(mktemp -d)"
+          xvfb-run -a -s "-screen 0 1280x720x24 -nolisten tcp" python3 scripts/package.py --display-test
+      - name: Test the default Linux desktop launch with no flags
+        if: runner.os == 'Linux'
+        env:
+          WGPU_BACKEND: ${{ matrix.backend }}
+        run: |
+          export XDG_RUNTIME_DIR="$(mktemp -d)"
+          xvfb-run -a -s "-screen 0 1920x1080x24 -nolisten tcp" python3 scripts/first_launch.py dist/*.zip dist/launch
+      - name: Drive the Linux desktop through a century and back
+        if: runner.os == 'Linux'
+        env:
+          WGPU_BACKEND: ${{ matrix.backend }}
+        run: |
+          export XDG_RUNTIME_DIR="$(mktemp -d)"
+          xvfb-run -a -s "-screen 0 1920x1080x24 -nolisten tcp" python3 scripts/desktop_test.py dist/*.zip dist/session --full
+      - name: Cross a local support failure and check that debris settles
+        if: runner.os == 'Linux'
+        env:
+          WGPU_BACKEND: ${{ matrix.backend }}
+        run: |
+          export XDG_RUNTIME_DIR="$(mktemp -d)"
+          xvfb-run -a -s "-screen 0 1920x1080x24 -nolisten tcp" python3 scripts/desktop_test.py dist/*.zip dist/failure --collapse
+      - name: Upload the portable ZIP directly
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: dist/*.zip
+          archive: false
+          if-no-files-found: error
+          retention-days: 30
+      - name: Upload checksum
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: dist/*.sha256
+          archive: false
+          if-no-files-found: error
+          retention-days: 30
+      - name: Keep a native window capture for inspection
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: dist/${{ matrix.target }}.png
+          archive: false
+          if-no-files-found: error
+          retention-days: 30
