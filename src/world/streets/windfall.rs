@@ -93,7 +93,7 @@ pub(super) fn build(m: &mut Canvas, s: Scene) {
     if s.far() {
         return;
     }
-    let seasons = district::phenology(s.map.seed, s.state.climate, s.state.seconds);
+    let seasons = crate::exposure::mesh_canopy(s.state);
     let supply = seasons.map(|phase| (phase.fall * 1.6).clamp(0., 1.).sqrt());
     if !supply.iter().any(|v| *v > 0.) {
         return;
@@ -223,6 +223,43 @@ mod tests {
         } else {
             vec![]
         }
+    }
+
+    #[test]
+    fn reloading_late_in_a_tick_preserves_the_drift() {
+        let map = District::new(DEFAULT_SEED);
+        let mut state = Snapshot::fresh(&map);
+        let i = index(8., 10.);
+        for c in &mut state.cells {
+            c.tree = 0.;
+        }
+        state.cells[i].tree = 0.7;
+        state.cells[i].cohort.species = Species::Maple;
+        state.cells[i].cohort.generation = 1;
+        let count = |state: &Snapshot| {
+            let mut m = Canvas::default();
+            build(
+                &mut m,
+                Scene {
+                    map: &map,
+                    state,
+                    block: district::block_at(8., 10.),
+                    detail: Detail::Near,
+                },
+            );
+            m.bake()
+                .into_iter()
+                .map(|(_, mesh)| mesh.count_vertices())
+                .sum::<usize>()
+        };
+        assert_eq!(count(&state), 0);
+        state.seconds = 150 * district::DAY;
+        let n = count(&state);
+        assert!(n > 0);
+        state.seconds += district::STEP - 1;
+        assert_eq!(n, count(&state));
+        state.seconds += 1;
+        assert!(count(&state) > n);
     }
 
     #[test]

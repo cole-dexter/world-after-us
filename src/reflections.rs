@@ -24,7 +24,7 @@ struct Profile {
 }
 
 fn silhouette(session: &Session, origin: Vec3) -> [Profile; BINS] {
-    let season = district::phenology(session.map.seed, session.snapshot.climate, session.shown);
+    let season = crate::exposure::mesh_canopy(&session.snapshot);
     std::array::from_fn(|i| {
         let (x, z) = (TAU * (i as f32 + 0.5) / BINS as f32).sin_cos();
         let mut high = Profile::default();

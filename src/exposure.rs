@@ -92,6 +92,13 @@ impl Exposure {
     }
 }
 
+/// Blocks and local reflection probes share a five-day cache key. Their
+/// leaves must be independent of when the observer entered that interval.
+pub(crate) fn mesh_canopy(snapshot: &district::Snapshot) -> [district::Phenology; 5] {
+    let start = snapshot.seconds / district::STEP * district::STEP;
+    district::phenology(snapshot.seed, snapshot.climate, start)
+}
+
 pub fn adapt(
     session: Res<Session>,
     time: Res<Time<Real>>,
