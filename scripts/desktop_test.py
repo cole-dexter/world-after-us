@@ -1,4 +1,5 @@
 """Drive a real extracted X11 build with XTest. Run inside an isolated xvfb-run."""
+
 import argparse
 import json
 import os
@@ -18,7 +19,7 @@ def xdo(*args):
     return subprocess.check_output(["xdotool", *map(str, args)], text=True).strip()
 
 
-def test(archive, results, full):
+def test(archive, results, full, collapse=False):
     results.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as temp:
         home = Path(temp) / "save-test"
@@ -28,11 +29,25 @@ def test(archive, results, full):
         app.chmod(0o755)
         env = dict(os.environ, WORLD_AFTER_US_HOME=str(home), WGPU_BACKEND="vulkan")
         args = [app, "--low", "--size", "800x450", "--windowed", "--paused", "--trace"]
+        if collapse:
+            # The default seed's first bakery corner loses its upper floor
+            # on model day 18,660. Approach that boundary in real time.
+            args += ["--view", "6", "--seconds", str(18660 * 86400 - 5)]
         events = Queue()
         start = time.monotonic()
-        with (results / "renderer.log").open("w") as log, (results / "frames.jsonl").open("w") as frames:
-            process = subprocess.Popen(args, cwd=app.parent, env=env, stdout=subprocess.PIPE,
-                                       stderr=log, text=True, bufsize=1)
+        with (
+            (results / "renderer.log").open("w") as log,
+            (results / "frames.jsonl").open("w") as frames,
+        ):
+            process = subprocess.Popen(
+                args,
+                cwd=app.parent,
+                env=env,
+                stdout=subprocess.PIPE,
+                stderr=log,
+                text=True,
+                bufsize=1,
+            )
 
             def reader():
                 for line in process.stdout:
@@ -55,14 +70,19 @@ def test(archive, results, full):
                     except Empty:
                         break
                     if event is None:
-                        raise RuntimeError(f"Unexpected exit before {label}. See {results}/renderer.log")
+                        raise RuntimeError(
+                            f"Unexpected exit before {label}. See {results}/renderer.log"
+                        )
                     current = event
                     assert event["building"] <= 4 and event["uploads"] <= 3
                     assert sum(event["resident"]) <= event["active"] <= 20
                     if predicate(event):
-                        print(f"{event['wall']:7.2f}s  {label:<31}  {event['age']/YEAR:6.2f} y  "
-                              f"pending {event['pending']:2}  meshes {event['completed']:4}  "
-                              f"Mesh sum {event['compile_ms']:7.1f} ms", flush=True)
+                        print(
+                            f"{event['wall']:7.2f}s  {label:<31}  {event['age'] / YEAR:6.2f} y  "
+                            f"pending {event['pending']:2}  meshes {event['completed']:4}  "
+                            f"Mesh sum {event['compile_ms']:7.1f} ms",
+                            flush=True,
+                        )
                         return event
                 raise TimeoutError(f"{label} timed out, last frame {current}")
 
@@ -73,11 +93,24 @@ def test(archive, results, full):
             def still(label):
                 return wait(label, lambda e: e["ready"] and not e["seeking"] and not e["pending"])
 
+            def quit_cleanly():
+                xdo("keydown", "ctrl")
+                wait("hold Ctrl", lambda e: True)
+                xdo("key", "q")
+                assert process.wait(timeout=30) == 0
+                xdo("keyup", "ctrl")
+                print("PASS  Clean exit through Ctrl+Q", flush=True)
+
             def photo(name):
                 captures = home / "captures"
                 before = set(captures.glob("*.png"))
-                key("F12", name, lambda e: any(p.stat().st_size > 30_000 for p in
-                                               set(captures.glob("*.png")) - before))
+                key(
+                    "F12",
+                    name,
+                    lambda e: any(
+                        p.stat().st_size > 30_000 for p in set(captures.glob("*.png")) - before
+                    ),
+                )
                 path = (set(captures.glob("*.png")) - before).pop()
                 # Wait until the file's end marker is written by the render readback observer.
                 wait("PNG written", lambda e: path.read_bytes().endswith(b"IEND\xaeB\x60\x82"))
@@ -88,12 +121,28 @@ def test(archive, results, full):
                 window = xdo("search", "--name", "^The World After Us$").splitlines()[0]
                 xdo("windowfocus", "--sync", window)
                 initial = still("opening settled")
+                if collapse:
+                    assert initial["seed"] == 1979 and initial["view"] == 6
+                    photo("before")
+                    key("space", "resume in real time", lambda e: not e["paused"])
+                    flight = wait("localized failure", lambda e: e["airborne"] > 0, timeout=45)
+                    assert flight["failures"] > initial["failures"]
+                    assert flight["age"] >= 18660 * 86400
+                    photo("fall")
+                    wait("fragments at rest", lambda e: e["airborne"] == 0, timeout=45)
+                    key("space", "pause at rest", lambda e: e["paused"])
+                    photo("after")
+                    quit_cleanly()
+                    return
                 assert initial["seed"] == 1979 and initial["age"] == 0 and initial["paused"]
                 xdo("mousemove", "--window", window, 408, 218)
                 xdo("click", 1)
                 wait("capture pointer", lambda e: e["captured"])
                 xdo("mousemove_relative", "--", 24, -15)
-                wait("mouse look", lambda e: abs(e["pose"]["pitch"] - initial["pose"]["pitch"]) > 0.01)
+                wait(
+                    "mouse look",
+                    lambda e: abs(e["pose"]["pitch"] - initial["pose"]["pitch"]) > 0.01,
+                )
                 key("Tab", "release pointer", lambda e: not e["captured"])
                 xdo("keydown", "w")
                 wait("walking", lambda e: e["pose"]["xyz"][2] < initial["pose"]["xyz"][2] - 0.03)
@@ -149,12 +198,20 @@ def test(archive, results, full):
                     key("k", "exact anniversary", lambda e: e["menu"] == "Year")
                     xdo("type", "--delay", 35, "501")
                     wait("out-of-range year", lambda e: e["seed_input"] == "501")
-                    key("Return", "year refused", lambda e: e["menu"] == "Year" and "between" in e["message"])
+                    key(
+                        "Return",
+                        "year refused",
+                        lambda e: e["menu"] == "Year" and "between" in e["message"],
+                    )
                     for value in ["50", "5", ""]:
                         key("BackSpace", "edit year", lambda e: e["seed_input"] == value)
                     xdo("type", "--delay", 35, "23")
                     wait("enter year", lambda e: e["seed_input"] == "23")
-                    key("Return", "go to anniversary", lambda e: e["menu"] == "World" and e["age"] == 23 * YEAR)
+                    key(
+                        "Return",
+                        "go to anniversary",
+                        lambda e: e["menu"] == "World" and e["age"] == 23 * YEAR,
+                    )
                     key("h", "return to controls", lambda e: e["menu"] == "Explore")
                     key("Tab", "return to time", lambda e: e["menu"] == "Time")
                 key("Right", "settings menu", lambda e: e["menu"] == "Options")
@@ -169,7 +226,11 @@ def test(archive, results, full):
                 key("Return", "new seed", lambda e: e["seed"] == 847 and e["age"] == 0)
                 key("F9", "restore seed", lambda e: e["seed"] == 1979 and e["age"] == 100 * YEAR)
                 key("g", "guided first stop", lambda e: e["tour"] == 0)
-                key("Return", "guided second stop", lambda e: e["tour"] == 1 and e["age"] == 12 * YEAR)
+                key(
+                    "Return",
+                    "guided second stop",
+                    lambda e: e["tour"] == 1 and e["age"] == 12 * YEAR,
+                )
                 if full:
                     still("guided stop settled")
                     photo("walk")
@@ -207,12 +268,7 @@ def test(archive, results, full):
                     still("low settled")
                 saved = json.loads((home / "settings.json").read_text())
                 assert saved["slot"] == 2 and not saved["motion"] and saved["large_text"]
-                xdo("keydown", "ctrl")
-                wait("hold Ctrl", lambda e: True)
-                xdo("key", "q")
-                assert process.wait(timeout=30) == 0
-                xdo("keyup", "ctrl")
-                print("PASS  Clean exit through Ctrl+Q", flush=True)
+                quit_cleanly()
             finally:
                 if process.poll() is None:
                     process.terminate()
@@ -226,5 +282,6 @@ if __name__ == "__main__":
     parser.add_argument("archive", type=Path)
     parser.add_argument("results", type=Path)
     parser.add_argument("--full", action="store_true")
+    parser.add_argument("--collapse", action="store_true", help="Watch one simulated floor failure")
     args = parser.parse_args()
-    test(args.archive.resolve(), args.results.resolve(), args.full)
+    test(args.archive.resolve(), args.results.resolve(), args.full, args.collapse)

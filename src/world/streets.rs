@@ -376,7 +376,6 @@ pub fn build(m: &mut Canvas, s: Scene) {
             }
         });
     }
-    rubble(m, s);
 }
 
 pub fn wet(m: &mut Canvas, s: Scene) {
@@ -400,47 +399,6 @@ pub fn wet(m: &mut Canvas, s: Scene) {
             stamp(0, 1),
             [color * 0.6, color * 0.88, color, color * 1.13],
         );
-    }
-}
-
-fn rubble(m: &mut Canvas, s: Scene) {
-    for f in &s.state.failures {
-        let lot = &s.map.lots[f.lot];
-        if lot.block != s.block {
-            continue;
-        }
-        for (i, r) in f.rubble.iter().enumerate() {
-            if (s.far() && r.radius < 0.48) || (!s.near() && r.radius < 0.26) {
-                continue;
-            }
-            let mut p = Vec3::from_array(r.p);
-            let height = s.state.buildings[f.lot][f.bay].levels as f32 * district::FLOOR_M;
-            // Pieces initially resting on a floor follow subsequent loss of that floor.
-            p.y = p.y.min(height + C + r.radius * 0.6);
-            let size = r.radius;
-            let col = rgb(
-                &[0x958777, 0x857461, 0x574f43, 0xb8977c, 0x8a5542],
-                i as u64,
-            );
-            let rot = Quat::from_rotation_y(r.tilt * PI) * Quat::from_rotation_z(r.tilt * 0.68);
-            m.local(p, rot, |m| {
-                m.block(
-                    if i % 4 == 0 { Brick } else { Stone },
-                    Vec3::ZERO,
-                    vec3(2.16, 1.13, 1.64) * size,
-                    col,
-                );
-                if s.near() && size > 0.39 {
-                    m.rod(
-                        Metal,
-                        Vec3::X * size,
-                        vec3(1.78, 0.27, 0.27) * size,
-                        0.027,
-                        ink(0x814c33),
-                    );
-                }
-            });
-        }
     }
 }
 

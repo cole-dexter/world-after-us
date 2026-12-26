@@ -59,6 +59,8 @@ pub struct Fragment {
 }
 
 pub const PIECES: usize = 9;
+pub const DEBRIS_HZ: u32 = 30;
+pub const MAX_FALL_STEPS: usize = DEBRIS_HZ as usize * 5;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Failure {
@@ -71,79 +73,106 @@ pub struct Failure {
 
 impl Failure {
     fn fall(map: &District, time: u64, id: usize, k: usize, level: u8) -> Self {
-        let lot = &map.lots[id];
-        let key = lot.key ^ time ^ ((k as u64 + 1) * 701);
-        let rubble = std::array::from_fn(|j| {
-            let particle = key ^ ((j as u64 + 1) * 139);
-            let outside_x = k & 1 == lot.corner & 1;
-            let outside_z = k & 2 == lot.corner & 2;
-            let along_x = if outside_x != outside_z {
-                outside_x
-            } else {
-                sample(particle) > 0.5
-            };
-            let [cx, cz] = lot.bay_center(k);
-            let e = if along_x {
-                [sign(k, 1), 0.]
-            } else {
-                [0., sign(k, 2)]
-            };
-            let side = (sample(particle ^ 1) - 0.5) * 6.;
-            let dist = if along_x { lot.w * 0.5 } else { lot.d * 0.5 };
-            let radius = 0.11 + sample(particle ^ 2).powi(2) * 0.53;
-            let mut x = cx + e[0] * (dist + radius) + e[1] * side;
-            let mut z = cz + e[1] * (dist + radius) + e[0] * side;
-            let mut y = CURB_M + level as f32 * FLOOR_M;
-            let mut vy = sample(particle ^ 3) * 1.55;
-            let mut vx = 0.6 + sample(particle ^ 4) * 2.25;
-            // Adjacent party walls block outward fragments. These pieces stay
-            // on the exposed slab of the failed bay instead.
-            if !(outside_x || outside_z) && map.sites[index(x, z)].surface == Surface::Roof {
-                return Fragment {
-                    p: [
-                        cx + side,
-                        CURB_M + (level - 1) as f32 * FLOOR_M + radius * 0.6,
-                        cz + vx - 1.2,
-                    ],
-                    tilt: sample(particle ^ 5) * 2. - 1.,
-                    radius,
-                };
-            }
-            const DT: f32 = 1. / 30.;
-            for _ in 0..150 {
-                vy -= 9.81 * DT;
-                let nx = x + vx * e[0] * DT;
-                let nz = z + vx * e[1] * DT;
-                let site = map.sites[index(nx, nz)];
-                if site.surface == Surface::Roof && site.lot != Some(id) {
-                    vx *= -0.18;
-                } else {
-                    x = nx;
-                    z = nz;
-                }
-                y += vy * DT;
-                let plane = site.surface.height() + radius * 0.63;
-                if y <= plane {
-                    y = plane;
-                    vy *= -0.18;
-                    vx *= 0.54;
-                    if vy < 0.75 {
-                        break;
-                    }
-                }
-            }
-            Fragment {
-                p: [x, y, z],
-                radius,
-                tilt: sample(particle ^ 6) * 2. - 1.,
-            }
-        });
+        let rubble = std::array::from_fn(|j| Self::integrate(map, time, id, k, level, j, |_| {}));
         Self {
             time,
             lot: id,
             bay: k,
             level,
             rubble,
+        }
+    }
+    /// Reconstruct the trajectory of one visible fragment without storing
+    /// hundreds of samples per piece in checkpoints. Internal pieces can be
+    /// trapped by party walls and have no outward flight.
+    pub fn trajectory(&self, map: &District, j: usize) -> Vec<[f32; 3]> {
+        let mut path = Vec::new();
+        if j < PIECES && self.lot < map.lots.len() && self.bay < 4 && self.level > 0 {
+            let end = Self::integrate(map, self.time, self.lot, self.bay, self.level, j, |p| {
+                path.push(p)
+            });
+            if path.is_empty() {
+                path.push(end.p)
+            }
+        }
+        path
+    }
+    fn integrate(
+        map: &District,
+        time: u64,
+        id: usize,
+        k: usize,
+        level: u8,
+        j: usize,
+        mut sample_position: impl FnMut([f32; 3]),
+    ) -> Fragment {
+        let lot = &map.lots[id];
+        let key = lot.key ^ time ^ ((k as u64 + 1) * 701);
+        let particle = key ^ ((j as u64 + 1) * 139);
+        let outside_x = k & 1 == lot.corner & 1;
+        let outside_z = k & 2 == lot.corner & 2;
+        let along_x = if outside_x != outside_z {
+            outside_x
+        } else {
+            sample(particle) > 0.5
+        };
+        let [cx, cz] = lot.bay_center(k);
+        let e = if along_x {
+            [sign(k, 1), 0.]
+        } else {
+            [0., sign(k, 2)]
+        };
+        let side = (sample(particle ^ 1) - 0.5) * 6.;
+        let dist = if along_x { lot.w * 0.5 } else { lot.d * 0.5 };
+        let radius = 0.11 + sample(particle ^ 2).powi(2) * 0.53;
+        let mut x = cx + e[0] * (dist + radius) + e[1] * side;
+        let mut z = cz + e[1] * (dist + radius) + e[0] * side;
+        let mut y = CURB_M + level as f32 * FLOOR_M;
+        let mut vy = sample(particle ^ 3) * 1.55;
+        let mut vx = 0.6 + sample(particle ^ 4) * 2.25;
+        // Adjacent party walls block outward fragments. These pieces stay
+        // on the exposed slab of the failed bay instead.
+        if !(outside_x || outside_z) && map.sites[index(x, z)].surface == Surface::Roof {
+            return Fragment {
+                p: [
+                    cx + side,
+                    CURB_M + (level - 1) as f32 * FLOOR_M + radius * 0.6,
+                    cz + vx - 1.2,
+                ],
+                tilt: sample(particle ^ 5) * 2. - 1.,
+                radius,
+            };
+        }
+        sample_position([x, y, z]);
+        const DT: f32 = 1. / DEBRIS_HZ as f32;
+        for _ in 0..MAX_FALL_STEPS {
+            vy -= 9.81 * DT;
+            let nx = x + vx * e[0] * DT;
+            let nz = z + vx * e[1] * DT;
+            let site = map.sites[index(nx, nz)];
+            if site.surface == Surface::Roof && site.lot != Some(id) {
+                vx *= -0.18;
+            } else {
+                x = nx;
+                z = nz;
+            }
+            y += vy * DT;
+            let plane = site.surface.height() + radius * 0.63;
+            if y <= plane {
+                y = plane;
+                vy *= -0.18;
+                vx *= 0.54;
+                if vy < 0.75 {
+                    sample_position([x, y, z]);
+                    break;
+                }
+            }
+            sample_position([x, y, z]);
+        }
+        Fragment {
+            p: [x, y, z],
+            radius,
+            tilt: sample(particle ^ 6) * 2. - 1.,
         }
     }
 }

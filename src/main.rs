@@ -85,6 +85,7 @@ fn main() -> AppExit {
                 exposure::adapt,
                 camera::sync,
                 world::stream,
+                world::play,
                 world::wind,
                 inspect::overlay,
                 hud::draw,

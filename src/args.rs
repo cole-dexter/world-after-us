@@ -8,6 +8,7 @@ pub const HELP: &str = "The World After Us
   --year 0..500           Start at an anniversary
   --days N                Advance by additional days
   --hours N               Advance by additional hours
+  --seconds N             Advance by additional seconds
   --view 1..6             Start at a particular viewpoint
   --size WIDTHxHEIGHT     Window dimensions
   --low | --medium | --high
@@ -67,6 +68,7 @@ impl Options {
                 "--year" => out.t = out.t.saturating_add(number(next()?)?.saturating_mul(YEAR)),
                 "--days" => out.t = out.t.saturating_add(number(next()?)?.saturating_mul(DAY)),
                 "--hours" => out.t = out.t.saturating_add(number(next()?)?.saturating_mul(3600)),
+                "--seconds" => out.t = out.t.saturating_add(number(next()?)?),
                 "--seed" => out.seed = number(next()?)?,
                 "--view" => {
                     let n = number(next()?)?;
@@ -125,6 +127,7 @@ mod tests {
             "--size 799x450",
             "--size 1920x",
             "--year 500 --days 1",
+            "--year 500 --seconds 1",
             "--seed -1",
             "--view 7",
             "--year",

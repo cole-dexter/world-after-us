@@ -176,6 +176,22 @@ fn five_centuries_remain_bounded() {
     assert!(t.now.failures.len() > 50);
     assert!(t.now.statistics().trees > 200);
     assert_eq!(t.checkpoints(), 51);
+    let mut bounced = false;
+    for event in &t.now.failures {
+        for (j, fragment) in event.rubble.iter().enumerate() {
+            let path = event.trajectory(&t.map, j);
+            assert!(path.len() <= MAX_FALL_STEPS + 1);
+            assert_eq!(path.last(), Some(&fragment.p));
+            assert!(
+                path.iter()
+                    .all(|p| p[1] >= 0. && p.iter().all(|v| v.is_finite()))
+            );
+            bounced |= path
+                .windows(3)
+                .any(|p| p[0][1] > p[1][1] && p[2][1] > p[1][1]);
+        }
+    }
+    assert!(bounced);
 }
 
 #[test]

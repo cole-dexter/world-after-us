@@ -120,6 +120,7 @@ pub fn record(
     mut samples: Local<Samples>,
     captures: Res<Captures>,
     stream: Res<Stream>,
+    moving: Query<(), With<world::Flight>>,
     timings: Res<MainLoop>,
     args: Res<Options>,
     settings: Res<Settings>,
@@ -134,7 +135,7 @@ pub fn record(
         let state = serde_json::json!({
             "focused":window.focused, "ready":ui.ready, "pending":stream.pending,
             "active":stream.active, "completed":stream.completed, "vertices":stream.vertices,
-            "main_ms":timings.previous_ms,"resident":stream.resident,"building":stream.tasks,"uploads":stream.uploads,
+            "main_ms":timings.previous_ms, "airborne":moving.iter().len(), "failures":session.snapshot.failures.len(),"resident":stream.resident,"building":stream.tasks,"uploads":stream.uploads,
             "age":session.shown, "target":session.dial.target, "seed":session.map.seed,
             "rate":session.dial.rate, "paused":session.dial.paused, "seeking":session.seeking,
             "pose":eye.pose, "captured":eye.captured, "view": eye.view+1, "quality":settings.quality,

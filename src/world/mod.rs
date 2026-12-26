@@ -3,6 +3,7 @@
 //! while their block (and relevant level of detail) is resident.
 mod architecture;
 mod botany;
+mod debris;
 mod harbour;
 mod horizon;
 mod letters;
@@ -10,6 +11,7 @@ mod mesh;
 mod streaming;
 mod streets;
 mod surfaces;
+pub use debris::{Flight, play};
 pub use mesh::{Canvas, Finish, ink};
 pub use streaming::*;
 pub use surfaces::Palette;

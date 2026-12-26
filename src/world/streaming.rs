@@ -74,12 +74,14 @@ struct Built {
     version: Stamp,
     geometry: Vec<(Finish, Mesh)>,
     trees: Vec<Tree>,
+    loose: Vec<debris::Piece>,
     duration: f64,
 }
-fn compile(s: Scene, version: Stamp) -> Built {
+fn compile(s: Scene, version: Stamp, animate_from: usize) -> Built {
     let start = Instant::now();
     let mut m = Canvas::default();
     streets::build(&mut m, s);
+    let loose = debris::build(&mut m, s, animate_from);
     architecture::build(&mut m, s);
     botany::understory(&mut m, s);
     let trees = botany::trees(&mut m, s);
@@ -87,6 +89,7 @@ fn compile(s: Scene, version: Stamp) -> Built {
         version,
         geometry: m.bake(),
         trees,
+        loose,
         duration: start.elapsed().as_secs_f64() * 1000.,
     }
 }
@@ -138,6 +141,7 @@ pub fn verify_meshes(map: &District, state: &Snapshot) -> usize {
                     step: 0,
                     failures: 0,
                 },
+                usize::MAX,
             );
             assert!(
                 built
@@ -285,6 +289,18 @@ pub fn stream(
                     }
                     zone.geometry.push(e.id());
                 }
+                for piece in built.loose {
+                    for (kind, mesh) in piece.meshes {
+                        zone.vertices += mesh.count_vertices();
+                        zone.batches += 1;
+                        let e = commands.spawn((
+                            Mesh3d(meshes.add(mesh)),
+                            MeshMaterial3d(palette.handle(kind)),
+                            piece.flight.clone(),
+                        ));
+                        zone.geometry.push(e.id());
+                    }
+                }
                 for tree in built.trees {
                     for (f, part) in &forest.0[tree.detail as usize * SPECIES + tree.variety] {
                         let mut e = commands.spawn((
@@ -375,6 +391,21 @@ pub fn stream(
     for (_, id, version) in wanted.into_iter().take(4_usize.saturating_sub(in_flight)) {
         let map = session.map.clone();
         let state = session.snapshot.clone();
+        // Only continuous playback animates new damage. Limit each block
+        // to one floor's fragments, even if a slow frame crosses many ticks.
+        let animate_from = stream.blocks[id]
+            .version
+            .filter(|prior| {
+                prior.generation == version.generation
+                    && prior.failures < version.failures
+                    && prior.step < version.step
+                    && version.step - prior.step <= YEAR / STEP
+                    && !session.dial.paused
+                    && settings.motion
+                    && session.dial.rate <= 5
+                    && !session.seeking
+            })
+            .map_or(usize::MAX, |_| version.failures - 1);
         stream.blocks[id].task = Some(pool.spawn(async move {
             compile(
                 Scene {
@@ -384,6 +415,7 @@ pub fn stream(
                     state: &state,
                 },
                 version,
+                animate_from,
             )
         }));
     }
