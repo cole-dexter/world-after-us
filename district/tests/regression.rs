@@ -204,3 +204,100 @@ fn time_of_day_and_seasons_vary_before_the_next_tick() {
     assert!(cells == t.now.cells);
     assert!(a.temp_c > weather(DEFAULT_SEED, YEAR / 2).temp_c);
 }
+
+#[test]
+fn damp_footings_and_leaks_accelerate_material_loss() {
+    let map = District::new(DEFAULT_SEED);
+    let mut dry = Snapshot::fresh(&map);
+    // Start with comparable hairline damage in both copies. Wet only one
+    // corner. The remote building should see exactly the same forcing.
+    let lot = &map.lots[0];
+    dry.buildings[0][0].crack = 0.42;
+    dry.buildings[0][0].corrosion = 0.2;
+    let mut wet = dry.clone();
+    let foot = &mut wet.cells[lot.feet[0]];
+    foot.wet = 1.;
+    foot.scrub = 0.9;
+    foot.roots = 0.8;
+    let roof = &mut wet.cells[lot.roof[0]];
+    roof.wet = 1.;
+    roof.damage = 0.9;
+    roof.pool = 32.;
+    for s in [&mut dry, &mut wet] {
+        buildings_step(
+            &map,
+            &mut s.cells,
+            &mut s.buildings,
+            &mut s.failures,
+            Forcing {
+                growing: 0.9,
+                warmth: 0.8,
+                frost: 0.2,
+                ..Default::default()
+            },
+            MONTH,
+        );
+    }
+    let a = dry.buildings[0][0];
+    let b = wet.buildings[0][0];
+    assert!(b.damp > a.damp && b.ivy > a.ivy);
+    assert!(b.crack > a.crack && b.corrosion > a.corrosion && b.rot > a.rot);
+    assert!(b.spall > a.spall && b.capacity < a.capacity && b.demand > a.demand);
+    assert_eq!(dry.buildings.last(), wet.buildings.last());
+}
+
+#[test]
+fn aging_trees_leave_litter_under_the_same_seed_rain() {
+    let map = District::new(99);
+    let mut young = Snapshot::fresh(&map).cells;
+    for (cell, site) in young.iter_mut().zip(&map.sites) {
+        if site.surface.soil() {
+            cell.tree = 0.5;
+            cell.age = 12.;
+        }
+    }
+    let mut old = young.clone();
+    for c in &mut old {
+        if c.tree > 0. {
+            c.age = 186.;
+        }
+    }
+    let mut extra_losses = 0;
+    for month in 1..=8 {
+        let mut a = young.clone();
+        let mut b = old.clone();
+        for c in [&mut a, &mut b] {
+            succession(&map.sites, c, &mut Vec::new(), Forcing::default(), month);
+        }
+        for (younger, older) in a.iter().zip(&b) {
+            if younger.tree > 0. && older.tree == 0. {
+                assert!(older.litter > younger.litter);
+                assert_eq!(older.age, 0.);
+                extra_losses += 1;
+            }
+            assert!(older.tree <= younger.tree);
+        }
+    }
+    assert!(extra_losses > 0);
+}
+
+#[test]
+fn post_failure_save_replays_across_a_missing_checkpoint() {
+    let mut continuous = Timeline::new(u64::MAX);
+    let at = YEAR * 92 + 3 * DAY + 493;
+    continuous.seek(at);
+    assert!(!continuous.now.failures.is_empty());
+    let bytes = serde_json::to_vec(&continuous.now).unwrap();
+    assert!(bytes.len() < 8 * 1024 * 1024);
+    let mut restored = Timeline::load(serde_json::from_slice(&bytes).unwrap()).unwrap();
+    assert_eq!(restored.checkpoints(), 1);
+    // The in-memory history and the loaded save take different rewind paths.
+    let before = 71 * YEAR + 423;
+    continuous.seek(before);
+    while !restored.seek_part(before, 13) {}
+    assert!(restored.now == continuous.now);
+    restored.seek(at);
+    assert_eq!(serde_json::to_vec(&restored.now).unwrap(), bytes);
+    restored.now.failures[0].rubble[0].p[1] = f32::INFINITY;
+    assert!(restored.now.validate(&restored.map).is_err());
+}
