@@ -25,7 +25,7 @@ use bevy::{
         ContactShadows, ScreenSpaceAmbientOcclusion, ScreenSpaceAmbientOcclusionQualityLevel,
         ScreenSpaceReflections,
     },
-    post_process::bloom::Bloom,
+    post_process::{bloom::Bloom, dof::DepthOfField},
     prelude::*,
     reflect::TypePath,
     render::camera::{MipBias, TemporalJitter},
@@ -67,6 +67,7 @@ impl Plugin for Atmospherics {
                 (
                     quality,
                     daylight,
+                    lens,
                     invalidate_history,
                     crate::reflections::refresh,
                 )
@@ -96,10 +97,11 @@ fn setup(
     mut skies: ResMut<Assets<Sky>>,
     mut images: ResMut<Assets<Image>>,
     session: Res<Session>,
+    eye: Res<crate::camera::Observer>,
 ) {
     commands.spawn((
         Camera3d::default(),
-        crate::reflections::probe(&mut images, &session),
+        crate::reflections::probe(&mut images, &session, &eye),
         Hdr,
         Msaa::Off,
         Fxaa::default(),
@@ -167,6 +169,7 @@ fn quality(
     mut previous: Local<Option<Quality>>,
 ) {
     let q = settings.quality;
+    let ultra = q == Quality::Ultra;
     if *previous == Some(q) {
         return;
     }
@@ -176,11 +179,12 @@ fn quality(
         Quality::Low => (1024, 1, 46.),
         Quality::Medium => (2048, 3, 106.),
         Quality::High => (4096, 4, 180.),
+        Quality::Ultra => (4096, 4, 224.),
     };
     light.shadow_maps_enabled = true;
     light.shadow_normal_bias = if q == Quality::Low { 0.85 } else { 0.54 };
-    light.contact_shadows_enabled = q == Quality::High;
-    light.soft_shadow_size = (q == Quality::High).then_some(13.0);
+    light.contact_shadows_enabled = q.advanced();
+    light.soft_shadow_size = (q.advanced()).then_some(13.0);
     resolution.size = size;
     commands.entity(light_id).insert(
         CascadeShadowConfigBuilder {
@@ -196,26 +200,26 @@ fn quality(
     // Only reflective opaque surfaces write the G-buffer on High.
     for kind in [Finish::Water, Finish::Glass, Finish::Road, Finish::Metal] {
         if let Some(mut mat) = materials.get_mut(&palette.handle(kind)) {
-            mat.base.opaque_render_method = if q == Quality::High {
+            mat.base.opaque_render_method = if q.advanced() {
                 OpaqueRendererMethod::Deferred
             } else {
                 OpaqueRendererMethod::Forward
             };
         }
     }
-    if q == Quality::High {
+    if q.advanced() {
         camera.insert(ContactShadows {
-            linear_steps: 14,
+            linear_steps: if ultra { 26 } else { 14 },
             length: 0.32,
             thickness: 0.072,
         });
         camera.insert(ScreenSpaceReflections {
-            linear_steps: 18,
+            linear_steps: if ultra { 44 } else { 18 },
             max_perceptual_roughness: 0.25..0.38,
             ..default()
         });
         camera.insert(VolumetricFog {
-            step_count: 36,
+            step_count: if ultra { 64 } else { 36 },
             ambient_intensity: 0.,
             ..default()
         });
@@ -226,6 +230,18 @@ fn quality(
             DeferredPrepass,
             ContactShadows,
         )>();
+    }
+    if ultra {
+        camera.insert(DepthOfField {
+            aperture_f_stops: 3.5,
+            sensor_height: 0.024,
+            focal_distance: 6.,
+            max_circle_of_confusion_diameter: 4.,
+            max_depth: 250.,
+            ..default()
+        });
+    } else {
+        camera.remove::<DepthOfField>();
     }
     if q != Quality::Low {
         camera.remove::<Fxaa>();
@@ -239,7 +255,9 @@ fn quality(
             },
         ));
         camera.insert(ScreenSpaceAmbientOcclusion {
-            quality_level: if q == Quality::High {
+            quality_level: if ultra {
+                ScreenSpaceAmbientOcclusionQualityLevel::Ultra
+            } else if q.advanced() {
                 ScreenSpaceAmbientOcclusionQualityLevel::High
             } else {
                 ScreenSpaceAmbientOcclusionQualityLevel::Medium
@@ -264,6 +282,61 @@ fn quality(
             DepthPrepass,
             NormalPrepass,
         )>();
+    }
+}
+
+// Relative optical air mass (Kasten & Young, 1989), then Beer–Lambert
+// attenuation using representative red, green and blue optical depths.
+fn extinction(height: f32) -> Vec3 {
+    let mu = height.clamp(0., 1.);
+    let alt = mu.asin().to_degrees();
+    let mass = 1. / (mu + 0.50572 * (6.07995 + alt).powf(-1.6364));
+    (vec3(-0.118, -0.183, -0.317) * mass).exp()
+}
+
+// Meter a small footprint around the viewer. Use the same deterministic
+// reading for camera cuts, saved worlds and slow walks through deep shade.
+fn lens(
+    session: Res<Session>,
+    eye: Res<crate::camera::Observer>,
+    exposure: Res<crate::exposure::Exposure>,
+    mut camera: Single<(&mut ColorGrading, Option<&mut DepthOfField>), With<Camera3d>>,
+) {
+    let transform = eye.transform();
+    let p = transform.translation;
+    let dir = *transform.forward();
+    let obstruction = |p: Vec3| {
+        let id = district::index(p.x, p.z);
+        let roof = session.map.sites[id].lot.map_or(0., |lot| {
+            let bay = session.map.lots[lot].bay(p.x, p.z);
+            session.snapshot.buildings[lot][bay].levels as f32 * district::FLOOR_M
+        });
+        let leaves = session.snapshot.cells[id].tree * 14.;
+        (roof, leaves)
+    };
+    let (grade, focus) = &mut *camera;
+    let mut cover = 0.;
+    for offset in [Vec3::ZERO, Vec3::X, -Vec3::X, Vec3::Z, -Vec3::Z] {
+        let (roof, leaves) = obstruction(p + offset * 4.);
+        cover += ((roof.max(leaves * 0.83) - p.y) / 8.).clamp(0., 1.);
+    }
+    let air = exposure.air;
+    let ev = 0.43 + 0.091 * cover + 0.19 * air.cloud + 0.14 * (1. - air.daylight) - 0.21 * dir.y;
+    if (grade.global.exposure - ev).abs() > 0.001 {
+        grade.global.exposure = ev;
+    }
+    if let Some(lens) = focus {
+        let mut distance = 17.;
+        for i in 2..68 {
+            let sample = p + dir * (i as f32 * 0.25);
+            if sample.y < obstruction(sample).0.max(0.12) {
+                distance = (i as f32 * 0.25).max(2.8);
+                break;
+            }
+        }
+        if lens.focal_distance != distance {
+            lens.focal_distance = distance;
+        }
     }
 }
 
@@ -306,12 +379,12 @@ fn daylight(
     let dir = vec3(x, w.sun_height.abs().max(0.028), z).normalize();
     let (sun, transform) = &mut *sunlight;
     transform.look_to(-dir, Vec3::Y);
-    sun.color = paint(
-        vec3(0.39, 0.61, 1.).lerp(vec3(1., 0.852, 0.658).lerp(vec3(1., 0.45, 0.2), dusk), day),
-    );
-    sun.illuminance = (10380. * day + 160. * night) * (1. - 0.99 * cloud.powi(2));
+    let transmittance = extinction(w.sun_height);
+    let direct = vec3(1., 0.952, 0.915) * transmittance;
+    sun.color = paint(vec3(0.39, 0.61, 1.).lerp(direct / direct.x.max(0.001), day));
+    sun.illuminance = (13200. * day * direct.x + 160. * night) * (1. - 0.992 * cloud.powi(2));
     probe.intensity = 55. + day * (1100. - 247. * cloud);
-    ambient.brightness = 115. + day * (817. + 520. * cloud);
+    ambient.brightness = 115. + day * (688. + 598. * cloud) * (1. - 0.28 * dusk);
     ambient.color = paint(vec3(0.37, 0.54, 0.81).lerp(vec3(0.75, 0.875, 1.), day));
     let horizon = vec3(0.043, 0.067, 0.117)
         .lerp(
@@ -329,7 +402,7 @@ fn daylight(
     let visibility = match settings.quality {
         Quality::Low => 184. + high * 82.,
         Quality::Medium => 397. + high * 215.,
-        Quality::High => 438. + high * 265.,
+        Quality::High | Quality::Ultra => 438. + high * 265.,
     } * (1. - rain * 0.38 - cloud * 0.14);
     fog.falloff = FogFalloff::from_visibility_squared(visibility);
     if let Some(mut s) = skies.get_mut(&sky.0) {
@@ -342,7 +415,7 @@ fn daylight(
                 dusk,
             ),
             horizon: horizon.extend(1.),
-            zenith: zenith.extend(1.),
+            zenith: zenith.extend(direct.x),
         };
     }
     let fall = presentation.fall;
@@ -402,5 +475,20 @@ fn invalidate_history(
         && let Ok(mut history) = taa.single_mut()
     {
         history.reset = true;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn long_optical_path_filters_blue_first() {
+        let low = extinction(0.12);
+        let high = extinction(0.91);
+        assert!(low.is_finite() && high.max_element() < 1.);
+        assert!(low.x > low.y && low.y > low.z && low.z > 0.);
+        assert!(low.x / low.z > high.x / high.z);
+        assert!(high.cmpgt(low).all());
+        assert_eq!(extinction(-0.001), extinction(0.));
     }
 }

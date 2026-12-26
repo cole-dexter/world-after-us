@@ -13,10 +13,12 @@ pub fn help() -> String {
   --seconds N             Advance by additional seconds
   --view 1..6             Start at a particular viewpoint
   --size WIDTHxHEIGHT     Window dimensions
-  --low | --medium | --high
+  --low | --medium | --high | --ultra
+  --climate NAME          bellwater (default), portland, warm or highwater
   --windowed              Override saved fullscreen
   --paused                Start with time stopped
   --hide-ui               Start in photo mode
+  --listen FILE.wav       Save 12 seconds of stereo ambience at this view and exit
   --capture FILE.png      Save the settled view, then exit
   --sequence FILE.json    Record a scripted native camera pass into FILE.frames
   --profile N             Measure N frames after warm-up, then exit
@@ -28,6 +30,7 @@ pub fn help() -> String {
 #[derive(Resource, Debug)]
 pub struct Options {
     pub seed: u64,
+    pub climate: district::Climate,
     pub t: u64,
     pub view: usize,
     pub size: (u32, u32),
@@ -36,6 +39,7 @@ pub struct Options {
     pub paused: bool,
     pub hide: bool,
     pub capture: Option<PathBuf>,
+    pub listen: Option<PathBuf>,
     pub sequence: Option<PathBuf>,
     pub profile: usize,
     pub verify: bool,
@@ -46,6 +50,7 @@ impl Options {
         let mut args = args.into_iter();
         let mut out = Self {
             seed: DEFAULT_SEED,
+            climate: district::Climate::default(),
             t: 0,
             view: 0,
             size: (1280, 720),
@@ -54,6 +59,7 @@ impl Options {
             paused: false,
             hide: false,
             capture: None,
+            listen: None,
             sequence: None,
             profile: 0,
             verify: false,
@@ -69,6 +75,16 @@ impl Options {
                     .map_err(|_| format!("Invalid number after {flag}"))
             };
             match flag.as_str() {
+                "--climate" => {
+                    out.climate = match next()?.as_str() {
+                        "bellwater" => district::Climate::Bellwater,
+                        "portland" => district::Climate::Portland,
+                        "warm" => district::Climate::Warm,
+                        "highwater" => district::Climate::HighWater,
+                        _ => return Err("Expected bellwater, portland, warm or highwater".into()),
+                    }
+                }
+                "--ultra" => out.quality = Some(Quality::Ultra),
                 "--low" => out.quality = Some(Quality::Low),
                 "--medium" => out.quality = Some(Quality::Medium),
                 "--high" => out.quality = Some(Quality::High),
@@ -103,6 +119,15 @@ impl Options {
                     out.sequence = Some(PathBuf::from(next()?));
                     out.paused = true;
                 }
+                "--listen" => {
+                    let p = PathBuf::from(next()?);
+                    if p.extension()
+                        .is_none_or(|ext| !ext.eq_ignore_ascii_case("wav"))
+                    {
+                        return Err("Expected .wav path".into());
+                    }
+                    out.listen = Some(p);
+                }
                 "--capture" => {
                     let file = PathBuf::from(next()?);
                     if file
@@ -116,6 +141,11 @@ impl Options {
                 }
                 _ => return Err(format!("Unknown option {flag}")),
             }
+        }
+        if out.listen.is_some()
+            && (out.sequence.is_some() || out.capture.is_some() || out.profile > 0 || out.verify)
+        {
+            return Err("Field recording is a standalone output mode".into());
         }
         if out.t > LIMIT {
             return Err(format!("Time outside 0 to {MAX_YEAR} years"));
@@ -155,10 +185,17 @@ mod tests {
             "--capture sample.jpg",
             "--capture sample.png --verify",
             "--web",
+            "--climate mars",
+            "--listen music.txt",
+            "--listen scene.wav --verify",
         ] {
             assert!(parse(invalid).is_err(), "{invalid}");
         }
         assert_eq!(parse("--year 500 --days 1").unwrap().t, 500 * YEAR + DAY);
+        assert_eq!(
+            parse("--ultra --climate portland").unwrap().climate,
+            district::Climate::Portland
+        );
         assert_eq!(parse("--year 501").unwrap().t, 501 * YEAR);
         assert_eq!(parse("--year 1000").unwrap().t, LIMIT);
         let o =

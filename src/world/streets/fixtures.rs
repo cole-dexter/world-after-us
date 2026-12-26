@@ -51,6 +51,20 @@ pub(super) fn post_standing(m: &Canvas, p: Vec3, s: Scene) -> bool {
     condition(Fixture::Post, m.at(p), s.map, s.state).standing()
 }
 
+/// Keep deposits and bodywork on the same chassis as pressure falls.
+pub(in crate::world) fn tyre_drop(rubber: f32) -> f32 {
+    // Maximum displacement leaves the 200 mm rim 17 mm above the road.
+    0.123 * rubber
+}
+
+pub(in crate::world) fn rubber_wear(state: &Snapshot, i: usize) -> f32 {
+    if state.version >= 5 {
+        state.remains[i].rubber
+    } else {
+        state.cells[i].metal
+    }
+}
+
 pub(super) fn draw(m: &mut Canvas, s: Scene, prop: &Prop) {
     use Fixture::*;
     if s.far() && !matches!(prop.what, Car | Tram) {
@@ -70,9 +84,15 @@ pub(super) fn draw(m: &mut Canvas, s: Scene, prop: &Prop) {
         let age = cell.metal;
         let growth = (cell.grass + 0.41 * cell.scrub + 0.25 * cell.litter).min(1.) * age;
         let key = s.map.sites[i].key;
+        let rubber = rubber_wear(s.state, i);
+        let glass = if s.state.version >= 5 {
+            s.state.remains[i].glass
+        } else {
+            age
+        };
         match prop.what {
-            Tram => transport::tram(m, age, growth, s.near()),
-            Car => transport::car(m, age, growth, s.near(), key),
+            Tram => transport::tram(m, age, growth, s.near(), glass),
+            Car => transport::car(m, age, growth, s.near(), key, rubber, glass),
             Post => lamp(m, age, s.near(), key),
             Bench => bench(m, age),
             Shelter => shelter(m, age),

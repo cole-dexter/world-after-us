@@ -1,4 +1,6 @@
+mod forest;
 use crate::{Forcing, POOL_MM, SNOW_MM, SOIL_MM, Site, Surface, hash, sample, unit};
+pub use forest::{Cohort, Species};
 use serde::{Deserialize, Serialize};
 
 const INITIAL_AGE_SCALE: f32 = 38.;
@@ -12,6 +14,9 @@ pub struct Cell {
     /// The last floor above this site has failed.
     pub exposed: bool,
     pub soil: f32,
+    /// Drainable water storage below the rooting layer, mm.
+    #[serde(default)]
+    pub groundwater: f32,
     pub pool: f32,
     /// Snow water equivalent in mm. Only legacy saves may omit this field.
     #[serde(default = "missing_field")]
@@ -29,6 +34,8 @@ pub struct Cell {
     pub seeds: f32,
     pub roots: f32,
     pub litter: f32,
+    #[serde(default)]
+    pub cohort: Cohort,
 }
 
 // Only the matching historical migration accepts a missing field.
@@ -72,7 +79,9 @@ impl Cell {
     pub fn valid(&self) -> bool {
         (0. ..=SOIL_MM).contains(&self.soil)
             && (0. ..=POOL_MM).contains(&self.pool)
+            && (0. ..=crate::AQUIFER_MM).contains(&self.groundwater)
             && (0. ..=SNOW_MM).contains(&self.snow)
+            && self.cohort.valid()
             && (0. ..=MAX_AGE_YEARS).contains(&self.age)
             && [
                 self.wet,
@@ -133,7 +142,7 @@ pub fn succession(
     met: Forcing,
     month: u64,
 ) {
-    recruit(sites, cells, previous, met, month, None);
+    recruit(sites, cells, previous, met, month, None, true);
 }
 
 pub(crate) fn recruit(
@@ -143,6 +152,7 @@ pub(crate) fn recruit(
     met: Forcing,
     month: u64,
     remains: Option<&[crate::Remains]>,
+    modern: bool,
 ) {
     previous.clear();
     previous.extend_from_slice(cells);
@@ -197,9 +207,27 @@ pub(crate) fn recruit(
             old.scrub + (spring * soil * light * (1. - 0.78 * c.tree) * bush - bush_loss) / 12.,
         );
 
-        // Recruitment is a seeded event, then each stand has its own size,
-        // crown ceiling, age-dependent mortality and response to flooded roots.
-        if old.tree == 0. {
+        if modern {
+            if !roof {
+                forest::advance(
+                    c,
+                    previous,
+                    sites,
+                    i,
+                    forest::Habitat {
+                        key,
+                        depth,
+                        soil,
+                        light,
+                        shade,
+                        water,
+                        flooded: inundated,
+                    },
+                    met,
+                );
+            }
+        } else if old.tree == 0. {
+            // Preserve pre-cohort growth and mortality for older saves.
             let spacing = unit(1. - 4.2 * shade);
             let rate =
                 c.seeds * soil * (c.scrub + 0.06 * c.grass) * spring * light * spacing.powi(3);
@@ -221,7 +249,12 @@ pub(crate) fn recruit(
                 c.tree = 0.;
             }
         }
-        c.roots = unit(c.roots * 0.93 + 0.07 * (roots + c.tree + c.scrub * 0.34 + c.grass * 0.08));
+        let anchor = if modern && c.tree > 0. {
+            c.tree * c.species(s).roots()
+        } else {
+            c.tree
+        };
+        c.roots = unit(c.roots * 0.93 + 0.07 * (roots + anchor + c.scrub * 0.34 + c.grass * 0.08));
         c.litter = unit(
             c.litter
                 + (old.tree * 0.07 + old.scrub * 0.046 + old.grass * 0.052

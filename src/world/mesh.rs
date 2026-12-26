@@ -208,6 +208,49 @@ impl Canvas {
     pub fn ground(&mut self, f: Finish, p: Vec3, w: f32, d: f32, c: Tone) {
         self.rect(f, p, Vec3::X * w, Vec3::NEG_Z * d, c);
     }
+    /// A single indexed lattice with a feathered wet/dry boundary. The
+    /// caller supplies half-metre depth samples and a zero-depth margin.
+    pub fn pool(&mut self, at: Vec3, depths: [f32; district::TILES * district::TILES], tint: Tone) {
+        const N: usize = district::TILES + 2;
+        let b = &mut self.batches[Pond as usize];
+        let start = b.positions.len() as u32;
+        let mut alpha = [0.; N * N];
+        // Deep pools can fill the whole hydraulic catchment. Break up its
+        // square boundary with the material's irregular meniscus, keeping
+        // shallow patches aligned with their individual depressions.
+        let wet_fraction = depths.iter().filter(|d| **d > 0.5).count() as f32 / depths.len() as f32;
+        let scale = 0.08 + 0.135 * wet_fraction;
+        let mut rng = Rng(district::hash(
+            (at.x.to_bits() as u64) << 32 | at.z.to_bits() as u64,
+        ));
+        let spin = Mat2::from_angle(rng.range(0., TAU));
+        for z in 0..N {
+            for x in 0..N {
+                let depth = if x == 0 || z == 0 || x == N - 1 || z == N - 1 {
+                    0.
+                } else {
+                    depths[(z - 1) * district::TILES + x - 1].max(0.)
+                };
+                let k = z * N + x;
+                let edge = |i: usize| (i as f32 * 0.5 - 2.25).clamp(-2., 2.);
+                let offset = vec3(edge(x), 0., edge(z));
+                let uv =
+                    (Vec2::splat(0.5) + spin * offset.xz() * scale).clamp(Vec2::ZERO, Vec2::ONE);
+                let color = tint * (1.25 - (depth * 0.028).min(0.62));
+                b.vertex(at + offset, Vec3::Y, Vec3::X, uv, color);
+                alpha[k] = (depth * 0.22).min(0.92);
+                b.colors[start as usize + k][3] = alpha[k];
+                if x > 0 && z > 0 && alpha[k] + alpha[k - 1] + alpha[k - N] + alpha[k - N - 1] > 0.
+                {
+                    let j = start + k as u32;
+                    let prev = j - N as u32;
+                    b.indices
+                        .extend_from_slice(&[j - 1, j, prev, j - 1, prev, prev - 1]);
+                }
+            }
+        }
+    }
+
     pub fn shade(&mut self, p: Vec3, w: f32, d: f32, strength: f32) {
         let v = points(p, Vec3::X * w, Vec3::NEG_Z * d);
         self.square(Shade, v, [Vec3::Y; 4], stamp(0, 1), [ink(0x111525); 4]);

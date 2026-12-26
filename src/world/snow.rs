@@ -166,9 +166,22 @@ fn furniture(m: &mut Canvas, s: Scene) {
                 Fixture::Tram => cap(0., 3.55, 1.94, 10.48, 0.),
                 Fixture::Car => {
                     let rear = if key % 5 == 1 { -1.37 } else { -0.95 };
-                    let sag = c.metal * 0.125;
-                    cap((rear + 0.53) * 0.5, 1.52 - sag, 1.13, 0.53 - rear, 0.);
-                    cap(1.5, 0.934 - sag, 1.61, 0.62, -0.052 / 0.62);
+                    let sag = fixtures::tyre_drop(fixtures::rubber_wear(s.state, i));
+                    // The tapered A and C pillar returns shed snow.
+                    cap(
+                        (rear + 0.53) * 0.5,
+                        1.52 - sag,
+                        1.13,
+                        (0.53 - rear) * 0.63,
+                        0.,
+                    );
+                    cap(
+                        1.5,
+                        0.957 - c.metal * 0.009 - sag,
+                        1.33,
+                        0.59,
+                        -0.052 / 0.62,
+                    );
                 }
                 Fixture::Shelter if !s.far() => cap(0., 2.735, 5., 1.8, 0.),
                 Fixture::Bench if !s.far() && c.metal <= 0.55 => cap(0.04, 0.52, 2.11, 0.56, 0.),

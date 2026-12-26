@@ -41,6 +41,10 @@ The ten tiling surfaces use the original 1K diffuse, OpenGL normal and roughness
 
 Run `python3 scripts/scans.py` for an offline check against the [surface and object](../assets/scans/SHA256SUMS) and [plant](../assets/scans/foliage/SHA256SUMS) SHA-256 manifests. The optional `--fetch` flag restores these files directly from Poly Haven. Reproducing the sky conversion uses FFmpeg 7.1.5, ImageMagick 7.1.1-43 Q16 and matching JPEG libraries. The [script](../scripts/scans.py) verifies the original HDR digest and rejects any final file that differs from the manifest.
 
+## Climate and sound
+
+[NOAA NCEI](https://www.ncei.noaa.gov/data/normals-monthly/1991-2020/access/USW00014764.csv) provides the 1991–2020 monthly normals from Portland International Jetport, Maine. The [weather comparison](CLIMATE.md) identifies the five columns, conversions, assumptions and checks. The audio is original procedural synthesis distributed under the project license. The [CPAL](https://github.com/RustAudio/cpal) output library is covered by Apache 2.0. Target-specific credits ship with each build.
+
 ## Letterforms
 
 All three typefaces use the SIL Open Font License 1.1. Their respective license and copyright notices accompany the source and the portable packages.

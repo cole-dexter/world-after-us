@@ -1,6 +1,6 @@
 # How Bellwater changes
 
-Bellwater is a fictional coastal neighborhood. Its model is tuned for an interactive artwork. The units help explain how processes are connected. The coefficients have no calibration against surveys or buildings. Do not use this model to judge the condition, safety or remaining life of an actual structure.
+Bellwater is a fictional coastal neighborhood. Its model is tuned for an interactive artwork. The units help explain how processes are connected. The optional [Portland scenarios](CLIMATE.md) use NOAA temperature and precipitation summaries. Material, soil and ecological coefficients have no site calibration. Do not use this model to judge the condition, safety or remaining life of an actual structure.
 
 ## A walk through the model
 
@@ -20,11 +20,11 @@ The six guided stops use the same navigation commands and simulator. Their dates
 | Sampling | 61 × 76 sites at 4 m intervals, including boundary samples |
 | Built form | Four linked corner bays per lot, 3.45 m per level, 0.16 m curb |
 | Calendar | Starts at 16:24 on 23 May in year 0. Twelve 30-day months make one 360-day year |
-| Water and surface wear | Every 5 days, 72 updates per year |
+| Water and surface wear | Rain and dry events within five-day commits, 72 commits per year |
 | Ecology and structures | Every 30 days, after that interval's water updates |
 | History | Ten-year checkpoints through year 1,000, at most 101 in memory |
 
-The model stores whole elapsed seconds. Weather and light can change between the discrete updates. A five-day tick always covers the same interval, even when divided across frames, saves or pauses. The [calendar and forcing](../district/src/climate.rs) integrate the partial civil days at the two ends of a tick. Within an interval the weather display may say it is raining before the next water balance is committed.
+The model stores whole elapsed seconds. Weather and light can change between the discrete updates. A five-day tick always covers the same interval, even when divided across frames, saves or pauses. The [calendar and forcing](../district/src/climate.rs) integrate the partial civil days at the two ends of a tick. Half-hour previews reconstruct water without modifying the committed state.
 
 The [sun path](../district/src/solar.rs) assumes a circular orbit at latitude 44° N, with an axial tilt of 23.44°. Grid north points 76° west of geographic north. The clock uses local apparent solar time, so solar noon falls at 12:00 throughout the year. The daylight factor fades across the horizon. The model omits atmospheric refraction, time zones and the equation of time. The same sun directions determine long-term light access for plants and water.
 
@@ -52,32 +52,30 @@ The [temperature-index calculation](../district/src/climate.rs) applies 1.75, 2.
 
 Snow and runoff reach the saved state together every five days. The air can change before the ground does. For a reproducible example, on seed 1979, compare elapsed days 235, 240 and 255 in the first winter. Look for the winter pack on day 235, longer retention in the shade after warming, and the thaw by day 255.
 
-**Water.** [Each site](../district/src/water.rs) has a pore store capped at 85 mm and surface storage capped at 64 mm. Liquid rain and melt enter the surface store. Porosity limits infiltration to at most 27 mm times local porosity per update. Cracks and roots make hard surfaces more permeable. Shade modifies evaporation, and living cover draws water from the pore store. Deep drainage leaves the model. An open catch basin can remove up to 80 mm per tick, scaled by its remaining unclogged fraction.
-
-After these withdrawals a depression retains a small amount of water. A donor sends 93% of the excess to its outlet, unless it is a local minimum or an exposed former roof. All transfers arrive together after all donors finish. Overflow above 64 mm counts as export. A defensive snow limit of 4,096 mm of water equivalent also sends excess to export. The [water tests](../district/tests/snow.rs) check the balance with equal weight for each sample, including edge samples. Melt transfers water between stores and contributes no new mass.
+**Water.** In revision 5, [storm routing and depression storage](HYDROLOGY.md) use timed precipitation events, 64 half-metre relief samples per site, ordered downhill spill, groundwater exchange and sediment transport. The sea-level experiment also restricts some gravity drainage. A millimetre across one interior 4 × 4 m site corresponds to 16 litres. The budget uses equal sample areas including the edges. Melt transfers between stores and contributes no new mass.
 
 ```text
-previous pore + previous pool + previous snow + rain + snowfall
-    = next pore + next pool + next snow + evaporation and transpiration + export
+initial soil + surface + groundwater + snow + rain + snowfall
+    = final soil + surface + groundwater + snow + evapotranspiration + export
 ```
 
-A millimetre across an interior 4 × 4 m square corresponds to 16 litres. The simulation's budget sums depths over the samples. It does not compute real island discharge. The retained wetness index blends 74% of the previous value with 26% of current saturation and pooling. The model applies infiltration, drainage and evaporation once per tick, so it cannot resolve storm peaks. It omits sublimation, drifting, refreezing of pooled water, snow loads on buildings, groundwater, tides and sea-level rise.
+Earlier snapshots use [the original routing](../district/src/water.rs). In versions 2–4 a donor sends up to 93% of excess water to an outlet after infiltration and drainage, with all transfers arriving together at each five-day boundary. Those histories exclude the groundwater store.
 
 **Wear.** [Ground damage](../district/src/ecology.rs) accumulates from baseline fatigue, wetness, wet freeze–thaw exposure, root pressure, ponding and small local depressions. Asphalt, paving and the track bed resist damage differently. Organic debris and roots increase blockage. The next water tick uses that new porosity and clog state. The lines, moss and broken patches are fine-scale visual interpretations of a cell value.
 
 ### What happens between water updates
 
-The [street sheen](../src/exposure.rs) estimates a thin film from the last eight simulated hours in five-minute segments. Liquid precipitation adds to a film capped at 0.45 mm. Wind, temperature and sunlight dry it. Snowfall alone does not wet the asphalt. This district-wide estimate only changes reflectivity and color, so returning to a time gives the same sheen without adding water twice to the balance. Local pools and snow deposits come from the last committed five-day state. Their outlines and the thickness of snow on roofs and parked vehicles are visual approximations. Walking height stays the same.
+The [street sheen](../src/exposure.rs) estimates a thin film from the last eight simulated hours in five-minute segments. Liquid precipitation adds to a film capped at 0.45 mm. Wind, temperature and sunlight dry it. Snowfall alone does not wet the asphalt. This district-wide estimate only changes reflectivity and color, so returning to a time gives the same sheen without adding water twice to the balance. Version 5 previews storage every half hour while paused or playing at up to one day per second. Faster travel and legacy timelines use the five-day state. Snow geometry follows committed updates. Their outlines and the thickness of snow on roofs and parked vehicles are visual approximations. Walking height stays the same.
 
 ## One monthly update
 
 Grass, scrub and tree cover can overlap vertically. Their values range from zero to one. A double buffer gives every site the same previous state of its neighbors. Seed rain comes from nearby cover, local vegetation and a small outside supply. Substrate and damage set the barrier to establishment. Light, water availability, warmth, competition and prolonged pooling affect recruitment and loss.
 
-A tree requires sufficient rooting depth and spacing. It cannot establish on a standing roof. Each stand has age in years, a local growth ceiling and a seeded chance of mortality that increases with age and stress. Dead stands contribute litter. Roots respond gradually to the vegetation on and around the site. Litter decays faster when warm and wet. Rendered crown shapes add diversity to one shared tree model.
+A tree requires sufficient rooting depth and spacing. It cannot establish on a standing roof. Each stand has age in years, a local growth ceiling and a seeded chance of mortality that increases with age and stress. Dead stands contribute litter. Roots respond gradually to the vegetation on and around the site. Litter decays faster when warm and wet. In new worlds, [five competing species](LIVING.md) respond to wind, rooting depth, wetness and disturbance. Dead wood and fallen stems add habitat. The original single stand model remains available through older saves.
 
 Each [corner bay](../district/src/structure.rs) samples a ground site and a roof site. Rain, wet feet, roof leakage and ivy contribute to damp. Warm dampness promotes timber decay. Salt exposure toward the eastern waterfront and cracking accelerate corrosion. Wet freezing, roots, leakage and corrosion open cracks. Spalling accelerates once combined cracking and corrosion exceed a threshold. Vegetation can climb walls once there is local access.
 
-A corner's normalized support falls with cracking, corrosion, spalling and timber loss. Demand depends on remaining floors, wind, ponding, vegetation and the height of adjacent bays. Two neighboring bays can share reserve if they still reach the affected level. The graph reads those ties from the previous month's structure. When support falls below demand, that bay loses one level. The next month's support test includes the changed geometry. A bay can lose at most one level per month. The final loss exposes its cells to ground succession.
+In revision 5, [individual decks, joints and footings](LIVING.md) track their own damage. Carbonation, chloride exposure, saturation and foundation wear affect capacity. A corner's normalized support falls with cracking, corrosion, spalling and timber loss. Demand depends on remaining floors, wind, ponding, vegetation and the height of adjacent bays. Two neighboring bays can share reserve if they still reach the affected level. The graph reads those ties from the previous month's structure. When support falls below demand, that bay loses one level. The next month's support test includes the changed geometry. A bay can lose at most one level per month. The final loss exposes its cells to ground succession.
 
 **Debris.** A failure records nine seeded fragments. The solver uses 30 Hz steps for at most five seconds, gravity of 9.81 m/s², a vertical rebound factor of 0.18 and lateral speed retention of 0.54 on impact. Adjacent wall footprints constrain horizontal motion. Some fragments stay on a slab. Ground strikes add surface damage, inhibit grass and can obstruct a drain. Later floor losses can lower pieces resting on a slab.
 
@@ -99,11 +97,11 @@ Every site accumulates a separate metal wear index over five-day intervals. Salt
 
 A seed and a site's or bay's identity determine the variation. Event samples also use the month or event time. No mutable random stream depends on camera direction, mesh build order, graphics preset or frame rate. The [timeline](../district/src/timeline.rs) restores an earlier state and integrates forward on rewind. A save contains the current state. A first rewind after a load may have to start at year zero.
 
-New worlds use version 4. Hardscape breakup increases the next water interval's infiltration potential. Loose cover and the opened base increase the effective rooting depth. Version 3 retains its original snow, solar access, infiltration and plant rules. Version 2 retains fixed site lighting, daily-mean thermal forcing and liquid-only hydrology. Version 1 replays that older model to recover and verify its metal wear history before continuing as version 2.
+New worlds use version 5. The saved climate selects weather at every resolution, including cold rewinds. Older worlds retain their original update rules. Version 4 introduced persistent decay histories. Hardscape breakup increases the next water interval's infiltration potential. Loose cover and the opened base increase the effective rooting depth. Version 3 retains its original snow, solar access, infiltration and plant rules. Version 2 retains fixed site lighting, daily-mean thermal forcing and liquid-only hydrology. Version 1 replays that older model to recover and verify its metal wear history before continuing as version 2.
 
 An older archive without the two exposure arrays is reconstructed from the seed and its own model up to the saved instant. The loader keeps the saved state and attaches the reconstructed material history. That first load can take as long as a simulation from the beginning. The next save stores the arrays alongside the original model version. This lets older worlds show material loss while preserving their original growing conditions. Older executables cannot read these extended saves. Keep a separate slot for the original file.
 
-The regression tests compare exact snapshots on the same build, including after serialization, reloading and different advance schedules, and check every trajectory endpoint in the default 1,000-year run. The model keeps the same time steps throughout. In the default district all original upper floors have already fallen by year 500. The water balance, plant competition, growth and mortality continue to change the landscape through year 1,000. Cross-platform bit equality, compatibility with future file versions and identical rendered pixels across GPU drivers are outside these guarantees.
+The regression tests compare exact snapshots on the same build, including after serialization, reloading and different advance schedules, and check every trajectory endpoint in the default 1,000-year run. The model keeps the same time steps throughout. In the revision 5 default run, six bay floors remain at year 500 and none at year 1,000. The water balance, plant competition, growth and mortality continue to change the landscape through year 1,000. Cross-platform bit equality, compatibility with future file versions and identical rendered pixels across GPU drivers are outside these guarantees.
 
 ## A numerical check on the weather
 

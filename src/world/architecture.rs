@@ -1,5 +1,6 @@
 //! Party walls, four independent structural bays, shop interiors, street fronts
 //! and roof silhouettes. Every detail is local to a wall, with +Z looking out.
+mod envelope;
 mod masonry;
 mod rooftops;
 mod sections;
@@ -84,6 +85,10 @@ impl Front {
             store,
         }
     }
+}
+
+pub(crate) fn reflectance(lot: &Lot, bay: Bay) -> Vec3 {
+    Front::new(lot, bay).shell
 }
 
 pub fn build(m: &mut Canvas, s: Scene) {
@@ -265,6 +270,12 @@ impl Wall<'_> {
                 let x = windows.center(col);
                 let y = y + windows::CENTER;
                 windows.draw(m, self, vec3(x, y, 0.), k);
+                if near && street && floor <= 2 {
+                    windows.joinery(m, self, vec3(x, y, 0.), k);
+                }
+                if near && matches!(l.style, Style::Tenement | Style::Foundry) {
+                    self.lintel(m, vec3(x, y + windows.height * 0.5 + 0.154, 0.), ww, k);
+                }
                 if far {
                     continue;
                 }
@@ -289,6 +300,9 @@ impl Wall<'_> {
         }
         if l.style == Style::Cinema && h > base {
             shopfronts::fluting(m, self, base, h);
+            if street {
+                self.crown(m, h);
+            }
         }
         if near {
             let x = w * 0.5 - 0.4;
@@ -317,24 +331,13 @@ impl Wall<'_> {
                     }
                 });
             }
-            if b.corrosion < 0.93 {
-                m.rod(
-                    Metal,
-                    vec3(x, 0.3, 0.24),
-                    vec3(x, h - 0.2, 0.24),
-                    0.067,
-                    f.iron,
-                );
-                m.rod(Metal, vec3(x, 0.3, 0.24), vec3(x, 0.11, 0.46), 0.07, f.iron);
-                for j in 0..b.levels {
-                    m.ledge(
-                        Metal,
-                        vec3(x, 0.75 + j as f32 * F, 0.21),
-                        vec3(0.19, 0.09, 0.24),
-                        f.iron * 1.5,
-                    );
+            if street {
+                self.courses(m, base, h);
+                if store && h > base {
+                    self.service(m);
                 }
             }
+            self.drainage(m, x, h);
             if street && l.style == Style::Tenement && key.is_multiple_of(3) {
                 self.escape(m);
             }
@@ -608,6 +611,7 @@ impl Wall<'_> {
             );
         }
         if cinema && b.corrosion < 0.8 {
+            self.marquee(m, lead);
             let red = f.paint;
             m.block(Metal, vec3(0., 3.12, 1.16), vec3(w, 1.12, 2.48), red);
             m.front(Stone, vec3(0., 3.12, 2.416), w - 0.18, 0.81, cream);

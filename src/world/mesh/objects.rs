@@ -145,7 +145,8 @@ impl Canvas {
 
     /// The donor tyre has a 600 mm outside diameter and a 165 mm section.
     /// Its axle follows local Z. The rim and brake assembly are built to fit.
-    pub fn tyre(&mut self, center: Vec3, radius: f32, width: f32, shade: f32) {
+    pub fn tyre(&mut self, center: Vec3, radius: f32, width: f32, shade: f32, settle: f32) {
+        let start = self.batches[Rubber as usize].positions.len();
         self.object(
             Rubber,
             &TYRE[0],
@@ -153,6 +154,28 @@ impl Canvas {
             vec3(radius / 0.3, radius / 0.3, width / 0.165),
             shade,
         );
+        if settle <= 0. {
+            return;
+        }
+        // Clip the loaded tread to the local support plane. Spread the
+        // displaced rubber over the flanks, leaving the bead on the rim.
+        // Each wheel is yawed but has an upright axle frame.
+        let axle = self.frame.transform_point3(center);
+        let axis = self.frame.transform_vector3(Vec3::Z);
+        let floor = axle.y - radius + settle;
+        let batch = &mut self.batches[Rubber as usize];
+        for i in start..batch.positions.len() {
+            let p = Vec3::from_array(batch.positions[i]);
+            let compression = (floor - p.y).max(0.);
+            if compression > 0. {
+                let side = (p - axle).dot(axis) / (0.5 * width);
+                let bulge = axis * (compression * side * 0.23);
+                batch.positions[i] = (p.with_y(floor) + bulge).to_array();
+                let n = Vec3::from_array(batch.normals[i]);
+                let blend = (compression / 0.031).min(1.) * (-n.y).max(0.);
+                batch.normals[i] = n.lerp(Vec3::NEG_Y, blend).normalize_or_zero().to_array();
+            }
+        }
     }
 
     /// Select a small subset of litter-rich cells. A persistent site key

@@ -7,12 +7,18 @@ use crate::{
     world::{Canvas, Finish, ink},
 };
 use bevy::{light::NotShadowCaster, math::vec3, prelude::*};
-use district::{CURB_M, District, FLOOR_M, HALF_X, HALF_Z, STEP, Site, Snapshot, center, index};
+use district::{CURB_M, District, FLOOR_M, HALF_X, HALF_Z, Site, Snapshot, TILES, center, index};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Focus {
     Column(usize, usize),
-    Ground(usize),
+    Ground(usize, usize),
+}
+fn ground(p: Vec3) -> Focus {
+    let i = index(p.x, p.z);
+    let [x, z] = center(i);
+    let tile = |d: f32| (((d + 2.) * 2.) as usize).min(TILES - 1);
+    Focus::Ground(i, tile(p.x - x) + TILES * tile(p.z - z))
 }
 pub fn probe(eye: &Observer, s: &Session) -> Focus {
     let t = eye.transform();
@@ -32,11 +38,11 @@ pub fn probe(eye: &Observer, s: &Session) -> Focus {
             }
         }
         if p.y < site.surface.height() + 0.09 {
-            return Focus::Ground(id);
+            return ground(p);
         }
     }
     let p = t.translation + dir * 4.;
-    Focus::Ground(index(p.x, p.z))
+    ground(p)
 }
 
 pub struct Readout {
@@ -66,10 +72,24 @@ pub fn read(eye: &Observer, s: &Session) -> Readout {
             };
             Readout {
                 title: lot.style.label().into(),
-                coordinate: format!("BAY {}    {} / {} FLOORS", k + 1, b.levels, lot.floors),
+                coordinate: if s.snapshot.version >= 5 {
+                    format!(
+                        "BAY {}   {}/{} FL   CARBONATION {:.0} MM",
+                        k + 1,
+                        b.levels,
+                        lot.floors,
+                        b.weathering.carbonation_mm
+                    )
+                } else {
+                    format!("BAY {}    {} / {} FLOORS", k + 1, b.levels, lot.floors)
+                },
                 rows: [
                     ("Damp", b.damp),
-                    ("Cracking", b.crack),
+                    if s.snapshot.version >= 5 && b.weathering.chloride > b.crack {
+                        ("Chloride", b.weathering.chloride)
+                    } else {
+                        ("Cracking", b.crack)
+                    },
                     ("Corrosion", b.corrosion),
                     ("Wood decay", b.rot),
                     ("Spalling", b.spall),
@@ -78,8 +98,8 @@ pub fn read(eye: &Observer, s: &Session) -> Readout {
                 detail: format!("Support {:.2}   /   Load {:.2}", b.capacity, b.demand),
             }
         }
-        Focus::Ground(i) => {
-            let c = s.snapshot.cells[i];
+        Focus::Ground(i, tile) => {
+            let c = s.water()[i];
             let site = s.map.sites[i];
             let [x, z] = center(i);
             let ground = s.snapshot.remains[i];
@@ -88,6 +108,11 @@ pub fn read(eye: &Observer, s: &Session) -> Readout {
                 .filter(|_| c.exposed)
                 .map(|id| s.snapshot.ruins[id][s.map.lots[id].bay(x, z)]);
             let access = district::site_light(&s.map, &s.snapshot, i) * 100.;
+            let modern = s.snapshot.version >= 5;
+            let debris = site
+                .lot
+                .filter(|_| modern && c.exposed)
+                .map(|lot| s.snapshot.buildings[lot][s.map.lots[lot].bay(x, z)].weathering);
             let why = if c.snow > 0.1 {
                 "Snow stores water here until thaw releases it."
             } else if ruin.is_some_and(|r| r.disintegration > 0.65) {
@@ -123,7 +148,15 @@ pub fn read(eye: &Observer, s: &Session) -> Readout {
                 } else {
                     site.surface.label().into()
                 },
-                coordinate: format!("CELL {i:04}  {x:+.0}/{z:+.0} M   LIGHT {access:.0}%"),
+                coordinate: if modern && c.pool > 0. {
+                    let depths = district::Basin::new(i, &site).depths(&c, &ground);
+                    format!(
+                        "CELL {i:04}   0.5 M SAMPLE   {:.1} MM",
+                        depths[tile].max(0.)
+                    )
+                } else {
+                    format!("CELL {i:04}  {x:+.0}/{z:+.0} M   LIGHT {access:.0}%")
+                },
                 rows: [
                     ("Moisture", c.wet),
                     if let Some(r) = ruin {
@@ -133,8 +166,16 @@ pub fn read(eye: &Observer, s: &Session) -> Readout {
                     } else {
                         ("Damage", c.damage)
                     },
-                    ("Seed bank", c.seeds),
-                    if site.surface.road() {
+                    if modern && site.drain {
+                        ("Blocked grate", c.clog)
+                    } else if modern && c.groundwater > 1. {
+                        ("Aquifer", c.groundwater / district::AQUIFER_MM)
+                    } else {
+                        ("Seed bank", c.seeds)
+                    },
+                    if modern && c.cohort.deadwood > 0.01 {
+                        ("Deadwood", c.cohort.deadwood)
+                    } else if site.surface.road() {
                         ("Metal wear", c.metal)
                     } else {
                         ("Grass", c.grass)
@@ -142,25 +183,36 @@ pub fn read(eye: &Observer, s: &Session) -> Readout {
                     ("Roots", c.roots),
                 ],
                 reason: why,
-                detail: if c.snow > 0.1 {
+                detail: if let Some(w) = debris {
+                    format!(
+                        "Rubble {:.1} t   Fines {:.1} t",
+                        w.rubble_kg * 0.001,
+                        w.fines_kg * 0.001
+                    )
+                } else if modern && c.tree > 0. {
+                    format!(
+                        "{:?}   {:.0} yr   Pool {:.1} mm",
+                        c.species(&site),
+                        c.age,
+                        c.pool
+                    )
+                } else if c.snow > 0.1 {
                     format!("Snow water {:.1} mm  Pool {:.1} mm", c.snow, c.pool)
+                } else if let Some(r) = ruin {
+                    format!("Burial {:.0} mm   /   Pool {:.1} mm", r.burial_mm, c.pool)
+                } else if !site.surface.soil() && ground.loss_mm > 0.01 {
+                    format!(
+                        "Steel loss {:.2} mm   Cover {:.0} mm",
+                        ground.loss_mm, ground.cover_mm
+                    )
                 } else {
-                    if let Some(r) = ruin {
-                        format!("Burial {:.0} mm   /   Pool {:.1} mm", r.burial_mm, c.pool)
-                    } else if !site.surface.soil() && ground.loss_mm > 0.01 {
-                        format!(
-                            "Steel loss {:.2} mm   Cover {:.0} mm",
-                            ground.loss_mm, ground.cover_mm
-                        )
-                    } else {
-                        let depth = site.depth
-                            + if s.snapshot.version == district::SNAPSHOT_VERSION {
-                                ground.rooting_gain()
-                            } else {
-                                0.
-                            };
-                        format!("Pool {:.1} mm   /   Soil {:.2} m", c.pool, depth)
-                    }
+                    let depth = site.depth
+                        + if s.snapshot.version >= 4 {
+                            ground.rooting_gain()
+                        } else {
+                            0.
+                        };
+                    format!("Pool {:.1} mm   /   Soil {:.2} m", c.pool, depth)
                 },
             }
         }
@@ -199,7 +251,7 @@ fn overlay_value(lens: Lens, i: usize, site: Site, map: &District, state: &Snaps
 }
 #[derive(Default)]
 pub struct Heatmap {
-    stamp: Option<(u64, u64, Lens)>,
+    stamp: Option<(u64, u64, Lens, usize)>,
     entity: Option<Entity>,
     material: Option<Handle<StandardMaterial>>,
 }
@@ -210,9 +262,15 @@ pub fn overlay(
     mut cache: Local<Heatmap>,
     ui: Res<Interface>,
     s: Res<Session>,
+    eye: Res<Observer>,
 ) {
     let lens = if ui.hide { Lens::Off } else { ui.lens };
-    let stamp = (s.generation, s.shown / STEP, lens);
+    let focus = if lens == Lens::Moisture {
+        index(eye.pose.xyz[0], eye.pose.xyz[2])
+    } else {
+        0
+    };
+    let stamp = (s.generation, s.water_time(), lens, focus);
     if cache.stamp == Some(stamp) {
         return;
     }
@@ -235,6 +293,8 @@ pub fn overlay(
         })
         .clone();
     let mut canvas = Canvas::default();
+    let [ex, ez] = center(focus);
+    let water = s.water();
     for (id, &site) in s.map.sites.iter().enumerate() {
         let [x, z] = center(id);
         let (v, h) = overlay_value(lens, id, site, &s.map, &s.snapshot);
@@ -244,7 +304,27 @@ pub fn overlay(
         } else {
             mid.lerp(ink(0xffac45), 2. * v - 1.)
         };
-        canvas.ground(Finish::Pane, vec3(x, h + 0.113, z), 3.84, 3.84, c);
+        let cell = water[id];
+        if lens == Lens::Moisture
+            && s.snapshot.version >= 5
+            && cell.pool > 0.1
+            && (site.lot.is_none() || cell.exposed)
+            && (ex - x).abs() < 30.
+            && (ez - z).abs() < 30.
+        {
+            let depths = district::Basin::new(id, &site).depths(&cell, &s.snapshot.remains[id]);
+            for (tile, d) in depths.into_iter().enumerate() {
+                let p = vec3(
+                    x + (tile % TILES) as f32 * 0.5 - 1.75,
+                    h + 0.17,
+                    z + (tile / TILES) as f32 * 0.5 - 1.75,
+                );
+                let color = c.lerp(ink(0x7de6ff), (d * 0.08).clamp(0., 1.));
+                canvas.ground(Finish::Pane, p, 0.47, 0.47, color);
+            }
+        } else {
+            canvas.ground(Finish::Pane, vec3(x, h + 0.17, z), 3.84, 3.84, c);
+        }
     }
     let (_, mesh) = canvas.bake().pop().unwrap();
     cache.entity = Some(

@@ -14,6 +14,7 @@ mod irradiance;
 mod light;
 mod reflections;
 mod sequence;
+mod sound;
 mod world;
 use archive::Archive;
 use args::Options;
@@ -36,7 +37,11 @@ fn main() -> AppExit {
     if options.verify {
         return diagnostics::verify(&options);
     }
-    let track = match sequence::Sequence::load(options.sequence.as_deref(), options.seed) {
+    let track = match sequence::Sequence::load(
+        options.sequence.as_deref(),
+        options.seed,
+        options.climate,
+    ) {
         Ok(track) => track,
         Err(reason) => {
             eprintln!("Could not start camera sequence ({reason})");
@@ -51,14 +56,28 @@ fn main() -> AppExit {
     if options.windowed {
         settings.fullscreen = false;
     }
-    let mut history = Timeline::new(options.seed);
+    let mut history = Timeline::scenario(options.seed, options.climate);
     history.seek(options.t);
     let mut session = Session::new(history);
     session.dial.paused = options.paused;
     let (w, h) = options.size;
     let eye = camera::Observer::at(options.view);
     let ui = controls::Interface::new(&options);
-    let visual_weather = exposure::Exposure::at(options.seed, session.generation, session.shown);
+    let visual_weather = exposure::Exposure::at(
+        options.climate,
+        options.seed,
+        session.generation,
+        session.shown,
+    );
+    if let Some(path) = &options.listen {
+        return match sound::record(path, &session, &eye, &visual_weather) {
+            Ok(()) => AppExit::Success,
+            Err(e) => {
+                eprintln!("Could not write field recording ({e})");
+                AppExit::error()
+            }
+        };
+    }
     let plugins = DefaultPlugins.build();
     // Keep native surface presentation and teardown on the event-loop thread
     // for AppKit and Win32, including the final frame after a readback.
@@ -92,7 +111,12 @@ fn main() -> AppExit {
             }),
             ..default()
         }))
-        .add_plugins((light::Atmospherics, air::Air, irradiance::LocalLight))
+        .add_plugins((
+            light::Atmospherics,
+            air::Air,
+            irradiance::LocalLight,
+            sound::Environment,
+        ))
         .add_systems(Startup, (world::init, hud::init, window_icon))
         .add_systems(
             Update,

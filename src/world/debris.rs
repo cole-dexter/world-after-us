@@ -1,6 +1,7 @@
 //! A moving fragment is omitted from the settled batch. Its world-space
 //! mesh animates to the identity transform, then rejoins its block the next
 //! time the block is built. No separate simulation or extra saved history.
+mod deposit;
 use super::{
     Scene,
     mesh::{Finish::*, *},
@@ -97,6 +98,9 @@ pub(super) fn settled_fragment(
 
 pub(super) fn build(m: &mut Canvas, s: Scene, animate_from: usize) -> Vec<Piece> {
     let mut moving = Vec::new();
+    if s.state.version >= 5 {
+        deposit::build(m, s);
+    }
     for (n, f) in s
         .state
         .failures
@@ -154,23 +158,28 @@ fn geometry(m: &mut Canvas, s: Scene, p: Vec3, r: &Fragment, size: f32, i: usize
     }
     let rot = Quat::from_rotation_y(r.tilt * PI) * Quat::from_rotation_z(r.tilt * 0.68);
     m.local(p, rot, |m| {
-        m.block(
-            if i.is_multiple_of(4) { Brick } else { Stone },
-            Vec3::ZERO,
-            vec3(2.16, 1.28, 1.64) * size,
-            col,
-        );
+        if s.near() && !i.is_multiple_of(4) && size > 0.17 {
+            deposit::slab(m, key, size, col);
+        } else {
+            m.block(
+                if i.is_multiple_of(4) { Brick } else { Stone },
+                Vec3::ZERO,
+                vec3(2.16, 1.28, 1.64) * size,
+                col,
+            );
+        }
         if s.near() && size > 0.39 {
             let steel = s.state.remains[index(p.x, p.z)].loss_mm;
             let radius = 0.027 * (1. - 2. * wear) - 0.001 * steel * wear;
             if radius > 0.004 {
-                m.rod(
-                    Metal,
-                    Vec3::X * size,
-                    vec3(1.78 - wear, 0.27, 0.27) * size,
-                    radius,
-                    ink(0x814c33),
-                );
+                let bend = (0.12 + 0.32 * sample(key)) * size;
+                for z in [-0.36, 0.32] {
+                    let a = vec3(0.52, 0.05, z) * size;
+                    let b = vec3(1.53 - wear, 0.06, z) * size;
+                    let tip = b + vec3(0.16 * size, bend, z * 0.26 * size);
+                    m.rod(Oxide, a, b, radius, ink(0x814c33));
+                    m.rod(Oxide, b, tip, radius, ink(0x925936));
+                }
             }
         }
     });

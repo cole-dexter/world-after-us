@@ -4,7 +4,9 @@ Bellwater  /  A coastal district for one visitor
 Unpack the folder. Open world-after-us.exe on Windows or The World After Us.app
 on an Apple silicon Mac. On Linux, run ./world-after-us. Everything in the
 scene is embedded. There is no login, network requirement, music or scoring.
-Allow a moment for the first shaders to compile.
+Allow a moment for the first shaders to compile. For a walk in the rain
+on the default seed, open a terminal in this folder and run the executable
+with --days 34 --hours 13. Press I and follow the water to a grate.
 
 Stand on the rails, press J and wait for the street to settle. C compares
 this moment to the first afternoon. C again takes you back. For six guided
@@ -26,7 +28,10 @@ stops, press G. Enter advances, Backspace goes back, Esc ends the walk.
     O              Map layers for moisture, roots and damage. Again to clear.
     F5 / F9        Save or restore. F6 cycles through three points.
     Home           Reset the current world. N enters a different numeric seed.
-    P              Cycle graphics. Use Low on slower hardware.
+    N then C       Choose a climate, type a seed and press Enter to start over.
+                   Use the top controller button to cycle climates.
+    P              Cycle Low, Balanced, High and Ultra.
+    B              Toggle environmental sound. No music or voice.
     F11            Fullscreen. T changes text size.
     F2 / F12       Hide controls / capture PNG.
     Ctrl Q         Quit. Save a point first if you want to return.
@@ -47,7 +52,7 @@ on macOS. Screenshots go in captures inside this directory.
 
 For a smaller window, start the application with --low --windowed --size 960x540.
 A hardware graphics driver is recommended. On Linux use an X11 or XWayland
-desktop with Vulkan and libudev. Review builds lack a publisher signature and
+desktop with Vulkan, ALSA and libudev. Review builds lack a publisher signature and
 Apple notarization, so your operating system may warn or prevent opening.
 Check the ZIP checksum and provenance before you run it.
 

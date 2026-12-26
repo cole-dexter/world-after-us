@@ -1,7 +1,7 @@
 //! Geometry derives from the same immutable snapshot read by the inspector.
 //! A block compiles on the async pool. Entities own strong references only
 //! while their block (and relevant level of detail) is resident.
-mod architecture;
+pub(crate) mod architecture;
 mod botany;
 mod debris;
 mod harbour;

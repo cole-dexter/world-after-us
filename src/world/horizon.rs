@@ -23,7 +23,13 @@ pub fn coastline(m: &mut Canvas, state: &district::Snapshot) {
         .sum::<f32>()
         / (state.ruins.len().max(1) * 4) as f32;
     let mut rng = Rng(4_191);
-    m.ground(Water, vec3(0., -1.76, 0.), 1250., 1250., ink(0x30535a));
+    m.ground(
+        Water,
+        vec3(0., district::MEAN_SEA_M, 0.),
+        1250.,
+        1250.,
+        ink(0x30535a),
+    );
     m.block(
         Stone,
         vec3(0., -1.63, 0.),
@@ -61,7 +67,7 @@ pub fn coastline(m: &mut Canvas, state: &district::Snapshot) {
                         } else if grade < weathered {
                             m.tube(
                                 Stone,
-                                p - Vec3::Y * 1.9,
+                                p - Vec3::Y * 2.95,
                                 p + Vec3::Y * grade * 0.37,
                                 1.9 + grade,
                                 0.61 + grade,
@@ -84,16 +90,16 @@ pub fn coastline(m: &mut Canvas, state: &district::Snapshot) {
         m.local(vec3(bay as f32 * 19., 0., -180.), Quat::IDENTITY, |m| {
             let granite = ink(0x857b6e).lerp(ink(0x59614e), weathered);
             if arch(bay) || arch(bay - 1) {
-                m.block(Stone, vec3(-9.5, 5.64, 0.), vec3(2.94, 16., 8.91), granite);
+                m.block(Stone, vec3(-9.5, 5.24, 0.), vec3(2.94, 16.8, 8.91), granite);
             } else {
                 let hard = district::sample((bay + 147) as u64);
                 let height = 16. * (1. - weathered).powi(2) + 5.2 * hard.powi(7);
                 if height > 0.7 {
-                    let foot = vec3(-9.5, -2.36, 0.);
+                    let foot = vec3(-9.5, -3.16, 0.);
                     m.tube(
                         Stone,
                         foot,
-                        foot + vec3(0.34, height, -0.45),
+                        foot + vec3(0.34, height + 0.8, -0.45),
                         3.4,
                         1.3 + hard,
                         8,
@@ -338,7 +344,7 @@ pub fn coastline(m: &mut Canvas, state: &district::Snapshot) {
     let wear = (loss * 0.19 + weathered * 0.43).min(1.);
     m.tube(
         Stone,
-        p - Vec3::Y * 2.,
+        p - Vec3::Y * 3.12,
         p + Vec3::Y * 1.41,
         13.,
         10.,

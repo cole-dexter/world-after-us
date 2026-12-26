@@ -4,6 +4,8 @@ use super::*;
 
 pub(super) const CENTER: f32 = 1.72;
 const RECESS: f32 = 0.22;
+// Stay inside the corner pier even on the 8 m tenements.
+const ROOM: f32 = 1.03;
 
 /// Old float glass is rarely coplanar across a sash. Vary the normal a
 /// little within each sheet so reflections bend across the putty joints.
@@ -49,6 +51,22 @@ pub(super) fn glazing(
             );
         }
     }
+}
+
+fn sash_height(style: Style) -> f32 {
+    match style {
+        Style::Cinema => 0.,
+        Style::Terrace | Style::Tenement => 0.065,
+        _ => 0.19,
+    }
+}
+
+fn broken_sash(b: Bay, key: u64) -> bool {
+    sample(key ^ 507) < (b.crack * 0.75 + b.spall * 0.35 + 0.035)
+}
+
+fn furnished(wall: &Wall, key: u64) -> bool {
+    sample(key ^ 893) < 0.84 && wall.l.style != Style::Foundry && sample(key ^ 413) > wall.b.rot
 }
 
 pub(super) struct Grid {
@@ -226,7 +244,7 @@ impl Grid {
         let f = wall.front;
         let w = self.width;
         let h = self.height;
-        let broken = sample(key ^ 507) < (b.crack * 0.75 + b.spall * 0.35 + 0.035);
+        let broken = broken_sash(b, key);
         let glass = if broken {
             ink(0x252927)
         } else {
@@ -242,11 +260,7 @@ impl Grid {
 
         let near = wall.s.near();
         let pivot = p + Vec3::Z * if near { -RECESS } else { 0.032 };
-        let sash = match wall.l.style {
-            Style::Cinema => 0.,
-            Style::Terrace | Style::Tenement => 0.065,
-            _ => 0.19,
-        };
+        let sash = sash_height(wall.l.style);
         let cross = pivot + vec3(0., h * sash, 0.042);
         let frame = f.frame.lerp(f.iron, b.rot * 0.7);
         m.front(Metal, cross, w, 0.076, frame);
@@ -336,9 +350,108 @@ impl Grid {
         }
     }
 
+    /// Close street windows have interior depth cues even from below. A
+    /// metal rail survives longer than the pleated material and blind.
+    pub fn joinery(&self, m: &mut Canvas, wall: &Wall, p: Vec3, key: u64) {
+        let b = wall.b;
+        let w = self.width;
+        let h = self.height;
+        let center = p - Vec3::Z * RECESS;
+        let broken = broken_sash(b, key);
+        let paint = wall.front.frame.lerp(wall.front.iron, b.rot * 0.7);
+        // Leading faces are already drawn with each sash. Return the
+        // stiles and the underside of the rail into the glazed plane.
+        let span = Vec3::X * w;
+        let sash = sash_height(wall.l.style);
+        let rail = center + vec3(0., h * sash - 0.038, 0.021);
+        m.rect(Metal, rail, span, Vec3::Z * 0.042, paint * 0.68);
+        m.rect(
+            Metal,
+            rail + Vec3::Y * 0.076,
+            span,
+            Vec3::NEG_Z * 0.042,
+            paint,
+        );
+        if !broken {
+            for side in [-1., 1.] {
+                let edge = center + vec3(0.0295 * side, 0., 0.0245);
+                m.rect(
+                    Metal,
+                    edge,
+                    Vec3::NEG_Z * side * 0.049,
+                    Vec3::Y * h,
+                    paint * 0.81,
+                );
+            }
+        }
+        if (!furnished(wall, key) && !broken) || b.rot > 0.79 {
+            return;
+        }
+        let linen = ink(0xd3b58f).lerp(ink(0x775a46), b.damp * 0.72);
+        let metal = wall.front.iron;
+        // A pendant, lampshade or the tarnished cable that once carried it.
+        if sample(key ^ 673) > 0.43 {
+            let hook = center
+                + vec3(
+                    (sample(key ^ 287) - 0.5) * w * 0.54,
+                    h * 0.5 + 0.219,
+                    -0.762,
+                );
+            let drop = hook - Vec3::Y * (0.53 + sample(key ^ 653) * 0.32);
+            m.rect(
+                Metal,
+                (hook + drop) * 0.5,
+                Vec3::X * 0.018,
+                hook - drop,
+                metal,
+            );
+            if b.rot < 0.33 + sample(key ^ 344) * 0.42 {
+                m.tube(Stone, drop - Vec3::Y * 0.211, drop, 0.219, 0.087, 6, linen);
+                m.tube(
+                    Glass,
+                    drop - Vec3::Y * 0.273,
+                    drop - Vec3::Y * 0.158,
+                    0.046,
+                    0.064,
+                    5,
+                    linen * 0.57,
+                );
+            }
+        } else {
+            // Books left on the lower shelf. The volumes fade into the
+            // shadow, then disappear individually as the room gets damp.
+            let shelf = center + vec3(0., -h * 0.29, -0.62);
+            m.ledge(Stone, shelf, vec3(w * 0.74, 0.057, 0.26), ink(0x674a32));
+            for i in 0..6 {
+                let id = hash(key ^ (i + 1133));
+                if sample(id) < b.rot {
+                    continue;
+                }
+                let t = 0.103 * i as f32 - 0.276;
+                let height = 0.18 + 0.13 * sample(id ^ 334);
+                m.front(
+                    Stone,
+                    shelf + vec3(t, 0.027 + height * 0.5, 0.096),
+                    0.095,
+                    height,
+                    rgb(&[0x785039, 0x484738, 0x937756, 0x554638], id),
+                );
+            }
+        }
+    }
+
     fn recess(&self, m: &mut Canvas, p: Vec3, depth: f32, color: Tone) {
         let dims = points(p, Vec3::X * self.width, Vec3::Y * self.height);
-        let rear = dims.map(|q| q - Vec3::Z * depth);
+        // The reveal opens into a wider, taller room. Leave solid wall
+        // between adjacent rooms, including the two perpendicular runs
+        // of rooms where the façades turn the corner.
+        let half = self.span / (2. * self.count as f32);
+        let expand = (half - self.width * 0.5 - 0.082).min(0.46);
+        let rear = points(
+            p - Vec3::Z * depth,
+            Vec3::X * (self.width + 2. * expand),
+            Vec3::Y * (self.height + 0.75),
+        );
         m.gradient(
             Render,
             rear,
@@ -355,7 +468,7 @@ impl Grid {
     }
 
     fn shards(&self, m: &mut Canvas, p: Vec3, key: u64) {
-        self.recess(m, p, 0.68, ink(0x312d29));
+        self.recess(m, p, ROOM, ink(0x312d29));
         let w = self.width;
         let h = self.height;
         let mut rng = Rng(hash(key ^ 5021));
@@ -389,20 +502,18 @@ impl Grid {
         let w = self.width;
         let h = self.height;
         let room = sample(key ^ 893);
-        let furnished =
-            room < 0.84 && wall.l.style != Style::Foundry && sample(key ^ 413) > wall.b.rot;
-        if !furnished {
+        if !furnished(wall, key) {
             glazing(m, Glass, p, w, h, sash, glass, key);
             return;
         }
         // A deep reveal gives the curtains and contents parallax as the
         // viewer moves. Aged plaster is darkest at the back of the room.
         let plaster = rgb(&[0x766451, 0x655856, 0x586866, 0x856856], hash(key ^ 411));
-        self.recess(m, p, 0.68, plaster * 0.29);
+        self.recess(m, p, ROOM, plaster * 0.51);
         let linen = rgb(
             &[0xbda47f, 0x978a77, 0xd6caaf, 0x877469, 0x82a3a4],
             hash(key ^ 706),
-        ) * 0.71;
+        ) * (0.95 - wall.b.damp * 0.31);
         let top = p + vec3(0., h * 0.5, -0.073);
         if room < 0.33 {
             let drop = sample(key ^ 832) * h * 0.67 + 0.24;
@@ -438,7 +549,7 @@ impl Grid {
         } else {
             // Half-open inner doors and a picture on the back wall.
             let side = if sample(key ^ 326) < 0.5 { -1. } else { 1. };
-            let door = p + vec3(w * 0.23 * side, -h * 0.09, -0.66);
+            let door = p + vec3(w * 0.23 * side, -h * 0.09, 0.012 - ROOM);
             m.front(Stone, door, w * 0.43, h * 0.82, ink(0x251e19));
             m.front(
                 Stone,
@@ -447,7 +558,7 @@ impl Grid {
                 h * 0.82,
                 plaster * 0.56,
             );
-            let picture = p + vec3(-w * 0.23 * side, 0.09, -0.62);
+            let picture = p + vec3(-w * 0.23 * side, 0.09, 0.047 - ROOM);
             m.front(Stone, picture, w * 0.24, 0.49, linen * 0.53);
             m.front(
                 Stone,

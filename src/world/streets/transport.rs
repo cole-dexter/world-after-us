@@ -68,13 +68,13 @@ fn creeper(m: &mut Canvas, start: Vec3, extent: Vec3, cover: f32, key: u64) {
     }
 }
 
-pub(super) fn tram(m: &mut Canvas, age: f32, growth: f32, near: bool) {
+pub(super) fn tram(m: &mut Canvas, age: f32, growth: f32, near: bool, glazing_wear: f32) {
     let rust = ink(0x94492c);
     let enamel = ink(0x237878).lerp(rust, age * 0.71);
     let cream = ink(0xf2dbac).lerp(ink(0x907156), age * 0.73);
     let trim = ink(0xc38646).lerp(rust, age);
     let dark = ink(0x283636).lerp(ink(0x583829), age);
-    let glass = ink(0x445e66).lerp(ink(0x222d2b), age);
+    let glass = ink(0x445e66).lerp(ink(0x222d2b), glazing_wear);
     m.shade(Vec3::Y * 0.046, 4.7, 16., 0.94);
     m.block(Metal, vec3(0., 0.49, 0.), vec3(2.08, 0.64, 10.85), dark);
     for z in [-3.91, -3., 3., 3.91] {
@@ -142,7 +142,7 @@ pub(super) fn tram(m: &mut Canvas, age: f32, growth: f32, near: bool) {
                     vec3(x, 2.28, 0.002),
                     vec2(0.582, 1.05),
                     glass,
-                    age,
+                    glazing_wear,
                     0x5ab1 + (col + 1.) as u64,
                 );
                 if near {
@@ -295,7 +295,7 @@ pub(super) fn tram(m: &mut Canvas, age: f32, growth: f32, near: bool) {
                             vec3(x + dx, 2.11, 0.068),
                             vec2(0.405, 1.06),
                             glass,
-                            age,
+                            glazing_wear,
                             (j + 748) as u64,
                         );
                         if near {
@@ -313,7 +313,7 @@ pub(super) fn tram(m: &mut Canvas, age: f32, growth: f32, near: bool) {
                         vec3(x, 2.25, -0.04),
                         vec2(1.041, 1.01),
                         glass,
-                        age,
+                        glazing_wear,
                         (j + 44) as u64,
                     );
                     if near && j % 2 == 0 {
@@ -492,8 +492,16 @@ fn corrosion(m: &mut Canvas, center: Vec3, wear: f32, rng: &mut Rng) {
     );
 }
 
-pub(super) fn car(m: &mut Canvas, age: f32, growth: f32, near: bool, key: u64) {
-    car::build(m, age, growth, near, key);
+pub(super) fn car(
+    m: &mut Canvas,
+    age: f32,
+    growth: f32,
+    near: bool,
+    key: u64,
+    rubber: f32,
+    glazing: f32,
+) {
+    car::build(m, age, growth, near, key, rubber, glazing);
 }
 
 /// Once the joints let go the sheet metal folds down onto the frame.

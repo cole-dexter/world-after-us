@@ -64,9 +64,9 @@ impl Palette {
                     surface.unlit = true;
                 }
                 Glass | Pane => {
-                    surface.metallic = 0.32;
+                    surface.metallic = 0.;
                     surface.perceptual_roughness = 0.104;
-                    surface.reflectance = 0.73;
+                    surface.reflectance = 0.51;
                     if kind == Pane {
                         surface.alpha_mode = AlphaMode::Blend;
                         surface.base_color = Color::WHITE.with_alpha(0.36);

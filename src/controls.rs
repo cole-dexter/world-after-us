@@ -87,6 +87,8 @@ pub enum Action {
     Sensitivity,
     Invert,
     Motion,
+    Sound,
+    Scenario,
     Quit,
     Capture,
     None,
@@ -142,6 +144,7 @@ pub struct Interface {
     pub remaining: f32,
     pub opening: f32,
     pub seed_input: String,
+    pub scenario: district::Climate,
     pub hits: Vec<(Rect, Action)>,
     pub pointer: Option<Vec2>,
     pub ready: bool,
@@ -259,6 +262,7 @@ fn shortcuts(k: &ButtonInput<KeyCode>, mut push: impl FnMut(Action)) {
         (KeyL, Sensitivity),
         (KeyU, Invert),
         (KeyM, Motion),
+        (KeyB, Sound),
         (KeyV, NextView),
         (Enter, Next),
         (Backspace, Back),
@@ -385,6 +389,7 @@ pub fn input(
                 continue;
             }
             match event.key_code {
+                KeyC if ui.page == Page::Seed && !event.repeat => actions.push(A::Scenario),
                 Backspace => {
                     ui.seed_input.pop();
                 }
@@ -475,6 +480,7 @@ pub fn input(
             }
             A::Page(page) => {
                 ui.page = page;
+                ui.scenario = session.snapshot.climate;
                 ui.seed_input.clear();
                 ui.hide = false;
             }
@@ -598,13 +604,31 @@ pub fn input(
             }
             A::Confirm => {
                 if let Ok(seed) = ui.seed_input.parse::<u64>() {
-                    session.replace(Timeline::new(seed));
+                    session.replace(Timeline::scenario(seed, ui.scenario));
                     eye.relocate(0);
                     ui.page = Page::World;
-                    ui.toast(format!("New district   /   {seed}"));
+                    let climate = ui.scenario.label();
+                    ui.toast(format!("{climate}   /   Seed {seed}"));
                 } else {
                     ui.toast("Enter a whole number from 0 to 18446744073709551615");
                 }
+            }
+            A::Scenario => {
+                use district::Climate::*;
+                ui.scenario = match ui.scenario {
+                    Bellwater => Portland,
+                    Portland => Warm,
+                    Warm => HighWater,
+                    HighWater => Bellwater,
+                };
+            }
+            A::Sound => {
+                settings.sound = !settings.sound;
+                ui.toast(if settings.sound {
+                    "Environmental sound on"
+                } else {
+                    "Environmental sound off"
+                });
             }
             A::Graphics => {
                 settings.quality = settings.quality.next();

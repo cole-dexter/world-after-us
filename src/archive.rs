@@ -14,13 +14,18 @@ pub enum Quality {
     #[default]
     Medium,
     High,
+    Ultra,
 }
 impl Quality {
+    pub fn advanced(self) -> bool {
+        matches!(self, Self::High | Self::Ultra)
+    }
     pub fn next(self) -> Self {
         match self {
             Self::Low => Self::Medium,
             Self::Medium => Self::High,
-            Self::High => Self::Low,
+            Self::High => Self::Ultra,
+            Self::Ultra => Self::Low,
         }
     }
     pub fn name(self) -> &'static str {
@@ -28,6 +33,7 @@ impl Quality {
             Self::Low => "Low",
             Self::Medium => "Balanced",
             Self::High => "High",
+            Self::Ultra => "Ultra",
         }
     }
 }
@@ -42,6 +48,7 @@ pub struct Settings {
     pub invert_y: bool,
     pub large_text: bool,
     pub motion: bool,
+    pub sound: bool,
     pub slot: u8,
 }
 impl Default for Settings {
@@ -54,6 +61,7 @@ impl Default for Settings {
             invert_y: false,
             large_text: false,
             motion: true,
+            sound: true,
             slot: 1,
         }
     }
@@ -129,7 +137,7 @@ impl Archive {
             seed: u64,
             seconds: u64,
         }
-        match read::<Header>(&self.slot(n), 8 * 1024 * 1024) {
+        match read::<Header>(&self.slot(n), 16 * 1024 * 1024) {
             Ok(h) => format!(
                 "Year {}   /   Seed {}",
                 h.world.seconds / district::YEAR,
@@ -146,7 +154,7 @@ impl Archive {
         write(&self.slot(n), &Envelope { camera, world })
     }
     pub fn load(&self, n: u8) -> io::Result<(Timeline, Pose)> {
-        let data: Envelope = read(&self.slot(n), 8 * 1024 * 1024)?;
+        let data: Envelope = read(&self.slot(n), 16 * 1024 * 1024)?;
         if !data.camera.valid() {
             return Err(io::Error::other("Invalid camera"));
         }

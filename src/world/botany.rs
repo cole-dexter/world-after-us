@@ -1,4 +1,5 @@
 //! Reusable crown and trunk meshes, undergrowth and climbing plants.
+mod fallen;
 mod wood;
 use super::{
     Detail, Scene,
@@ -42,17 +43,34 @@ pub fn trees(m: &mut Canvas, s: Scene) -> Vec<Tree> {
             continue;
         }
         let scale = growth(c);
-        let p = root(i, site);
-        let y = sample(site.key ^ 130) * TAU;
-        let width = scale * (0.73 + sample(site.key ^ 122) * 0.54);
-        let height = scale * (0.9 + sample(site.key ^ 123) * 0.41);
+        let mut p = root(i, site);
+        p.y += super::streets::lift(s, p.x, p.z);
+        let variety = c.species(&site) as usize;
+        let key = site.key ^ (u64::from(c.cohort.generation.saturating_sub(1)) * 4553);
+        let y = sample(key ^ 130) * TAU;
+        // Suppress lateral growth in response to adjacent crowns. Very
+        // young cohorts retain the original planting silhouette.
+        let closure = if s.state.version >= 5 {
+            site.neighbors
+                .into_iter()
+                .map(|n| s.state.cells[n].tree)
+                .sum::<f32>()
+                * 0.25
+        } else {
+            0.
+        };
+        let width = scale
+            * (0.73 + sample(key ^ 122) * 0.54)
+            * (1. - 0.36 * closure - 0.18 * c.cohort.disease);
+        let height = scale * (0.9 + sample(key ^ 123) * 0.41) * (1. + 0.19 * closure);
+
         let detail = match (s.detail, scale) {
             (_, v) if v < 0.26 => Detail::Far,
             (Detail::Near, v) if v < 0.48 => Detail::Middle,
             (q, _) => q,
         };
         trees.push(Tree {
-            variety: (hash(site.key ^ 113) % SPECIES as u64) as usize,
+            variety,
             transform: Transform {
                 translation: p,
                 rotation: Quat::from_rotation_y(y),
@@ -378,7 +396,11 @@ pub fn understory(m: &mut Canvas, s: Scene) {
             continue;
         }
         let [x, z] = center(i);
-        let center = vec3(x, site.surface.height(), z);
+        let lift = super::streets::lift(s, x, z);
+        let center = vec3(x, site.surface.height() + lift, z);
+        if cell.cohort.deadwood > 0. {
+            fallen::nurse_log(m, s, i, root(i, site) + Vec3::Y * lift);
+        }
         if cell.grass < 0.03 && cell.scrub < 0.03 {
             continue;
         }
@@ -427,7 +449,7 @@ pub fn understory(m: &mut Canvas, s: Scene) {
             let shrub = rng.f() < cell.scrub * 0.28;
             let kind = if shrub {
                 1
-            } else if rng.f() < 0.13 + cell.wet * 0.21 {
+            } else if rng.f() < 0.13 + cell.wet * 0.21 + cell.cohort.deadwood * 0.39 {
                 2
             } else {
                 0

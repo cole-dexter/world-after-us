@@ -15,6 +15,12 @@ pub struct Remains {
     pub breakup: f32,
     /// Local loose cover accumulated above the original substrate, mm.
     pub cover_mm: f32,
+    /// Weathering of exposed rubber and seals, zero to one.
+    #[serde(default)]
+    pub rubber: f32,
+    /// Window assembly failure index. Glass shards can outlive their frame.
+    #[serde(default)]
+    pub glass: f32,
 }
 
 #[derive(Clone, Copy, Default, Debug, PartialEq, Serialize, Deserialize)]
@@ -50,6 +56,8 @@ impl Remains {
     pub(crate) fn valid(self) -> bool {
         (0. ..=32.).contains(&self.loss_mm)
             && (0. ..=1.).contains(&self.breakup)
+            && (0. ..=1.).contains(&self.rubber)
+            && (0. ..=1.).contains(&self.glass)
             && (0. ..=MAX_COVER_MM).contains(&self.cover_mm)
     }
 
@@ -57,6 +65,22 @@ impl Remains {
     /// admit roots into the aggregate base as well as the new loose cover.
     pub fn rooting_gain(self) -> f32 {
         self.cover_mm * 0.001 + 0.31 * self.breakup
+    }
+
+    /// Oxidation and exposure to sunlight degrade tyres and window seals.
+    /// The risk of a missing pane is conditional on frame corrosion, loss of
+    /// its gasket and impacts, rather than dissolution of the glass itself.
+    fn fittings(&mut self, site: &Site, c: &Cell, climate: Forcing) {
+        let light = site.light * (1. - 0.79 * c.tree);
+        let rubber_rate = 0.014 + 0.037 * light + 0.015 * climate.warmth;
+        self.rubber = unit(self.rubber + (1. - self.rubber) * rubber_rate / MONTHS_PER_YEAR);
+        let gasket = unit((self.rubber - 0.28) * 1.6);
+        let branches = c.tree * unit((climate.wind - 5.) / 5.).powi(2);
+        let risk = 0.0009
+            + 0.013 * branches
+            + 0.024 * c.metal * gasket
+            + gasket * (0.005 + 0.027 * climate.frost * c.wet);
+        self.glass = unit(self.glass + (1. - self.glass) * risk / MONTHS_PER_YEAR);
     }
 
     fn advance(&mut self, site: &Site, c: &Cell, climate: Forcing) {
@@ -122,9 +146,12 @@ impl Ruin {
     }
 }
 
-pub(crate) fn advance(map: &District, now: &mut Snapshot, climate: Forcing) {
-    for ((ground, c), site) in now.remains.iter_mut().zip(&now.cells).zip(&map.sites) {
+pub(crate) fn advance(map: &District, now: &mut Snapshot, climate: Forcing, sites: &[Site]) {
+    for ((ground, c), site) in now.remains.iter_mut().zip(&now.cells).zip(sites) {
         ground.advance(site, c, climate);
+        if now.version >= crate::SNAPSHOT_VERSION {
+            ground.fittings(site, c, climate);
+        }
     }
     for (id, lot) in map.lots.iter().enumerate() {
         for (k, ruin) in now.ruins[id].iter_mut().enumerate() {
@@ -141,6 +168,31 @@ pub(crate) fn advance(map: &District, now: &mut Snapshot, climate: Forcing) {
 mod tests {
     use super::*;
     use crate::{CELLS, DEFAULT_SEED, index, storage, water};
+
+    #[test]
+    fn an_open_sky_weathers_seals_and_corroded_frames_lose_glass() {
+        let base = District::new(DEFAULT_SEED).sites[0];
+        let run = |light, metal| {
+            let mut r = Remains::default();
+            for _ in 0..360 {
+                r.fittings(
+                    &Site { light, ..base },
+                    &Cell {
+                        metal,
+                        ..Default::default()
+                    },
+                    Forcing::default(),
+                );
+            }
+            r
+        };
+        let shade = run(0.15, 0.);
+        let sun = run(1., 0.);
+        let salt = run(1., 0.9);
+        assert!(sun.rubber > shade.rubber && sun.glass > shade.glass);
+        assert_eq!(sun.rubber, salt.rubber);
+        assert!(sun.glass < salt.glass && salt.valid());
+    }
 
     #[test]
     fn penetration_preserves_depth_when_partitioning_across_the_knee() {

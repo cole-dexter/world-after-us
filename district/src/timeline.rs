@@ -2,7 +2,8 @@ use crate::*;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
-pub const SNAPSHOT_VERSION: u32 = 4;
+pub const SNAPSHOT_VERSION: u32 = 5;
+const DECAY_VERSION: u32 = 4;
 const SNOW_VERSION: u32 = 3;
 const LEGACY_VERSION: u32 = 2;
 pub const CHECKPOINT: u64 = 10 * YEAR;
@@ -11,6 +12,8 @@ pub const CHECKPOINT: u64 = 10 * YEAR;
 pub struct Snapshot {
     pub version: u32,
     pub seed: u64,
+    #[serde(default)]
+    pub climate: Climate,
     pub seconds: u64,
     pub cells: Vec<Cell>,
     pub buildings: Vec<[Bay; 4]>,
@@ -26,6 +29,7 @@ impl Snapshot {
         Self {
             version: SNAPSHOT_VERSION,
             seed: map.seed,
+            climate: Climate::default(),
             seconds: 0,
             cells: map.sites.iter().map(Cell::init).collect(),
             buildings: map
@@ -42,11 +46,12 @@ impl Snapshot {
     pub fn validate(&self, map: &District) -> Result<(), &'static str> {
         if !matches!(
             self.version,
-            LEGACY_VERSION | SNOW_VERSION | SNAPSHOT_VERSION
+            LEGACY_VERSION | SNOW_VERSION | DECAY_VERSION | SNAPSHOT_VERSION
         ) {
             return Err("Unsupported snapshot version");
         }
-        if self.seed != map.seed
+        if (self.version < SNAPSHOT_VERSION && self.climate != Climate::Bellwater)
+            || self.seed != map.seed
             || self.seconds > LIMIT
             || self.cells.len() != CELLS
             || self.remains.len() != CELLS
@@ -115,7 +120,7 @@ impl Snapshot {
     }
 
     pub fn weather(&self) -> Weather {
-        weather(self.seed, self.seconds)
+        self.climate.weather(self.seed, self.seconds)
     }
 
     pub fn statistics(&self) -> Statistics {
@@ -165,22 +170,29 @@ pub struct Timeline {
     // loaded partial month is never used as an anniversary checkpoint.
     history: Vec<Option<Snapshot>>,
     transfers: Vec<f32>,
+    hydrology: Stormwater,
     previous: Vec<Cell>,
     access: Option<access::Access>,
 }
 impl Timeline {
     pub fn new(seed: u64) -> Self {
-        Self::origin(seed, SNAPSHOT_VERSION)
+        Self::scenario(seed, Climate::Bellwater)
     }
-    fn origin(seed: u64, version: u32) -> Self {
+    pub fn scenario(seed: u64, climate: Climate) -> Self {
+        Self::origin(seed, SNAPSHOT_VERSION, climate)
+    }
+    fn origin(seed: u64, version: u32, climate: Climate) -> Self {
         let map = Arc::new(District::new(seed));
         let mut now = Snapshot::fresh(&map);
         now.version = version;
+        now.climate = climate;
+        let hydrology = Stormwater::new(&map.sites);
         let access = (version >= SNOW_VERSION).then(|| access::Access::new(&map, &now.buildings));
         let mut history = vec![None; 1 + (LIMIT / CHECKPOINT) as usize];
         history[0] = Some(now.clone());
         Self {
             map,
+            hydrology,
             now,
             history,
             transfers: vec![0.; CELLS],
@@ -191,11 +203,11 @@ impl Timeline {
     pub fn load(mut snapshot: Snapshot) -> Result<Self, &'static str> {
         let version = match snapshot.version {
             1 | LEGACY_VERSION => LEGACY_VERSION,
-            SNOW_VERSION | SNAPSHOT_VERSION => snapshot.version,
+            SNOW_VERSION | DECAY_VERSION | SNAPSHOT_VERSION => snapshot.version,
             _ => return Err("Unsupported snapshot version"),
         };
         // A cold rewind must use the same hydrology as the loaded state.
-        let mut t = Self::origin(snapshot.seed, version);
+        let mut t = Self::origin(snapshot.seed, version, snapshot.climate);
         if version == LEGACY_VERSION {
             for cell in &mut snapshot.cells {
                 if cell.snow == -1. {
@@ -206,7 +218,7 @@ impl Timeline {
         // Earlier archives lack the two histories. Never infer their state
         // from the anniversary. Reconstruct them once using that revision's
         // weather and plant model, then include both in subsequent saves.
-        let reconstruct = snapshot.version < SNAPSHOT_VERSION
+        let reconstruct = snapshot.version < DECAY_VERSION
             && snapshot.remains.is_empty()
             && snapshot.ruins.is_empty();
         if reconstruct {
@@ -285,17 +297,33 @@ impl Timeline {
         }
         let start = self.now.seconds / STEP;
         let count = (target / STEP - start).min(budget as u64);
-        let forcing = if self.now.version == LEGACY_VERSION {
-            climate::legacy_forcing
-        } else {
-            climate::forcing
+        let scenario = self.now.climate;
+        let legacy = self.now.version == LEGACY_VERSION;
+        let forcing = |seed, when| {
+            if legacy {
+                climate::legacy_forcing(seed, when)
+            } else {
+                scenario.forcing(seed, when)
+            }
         };
         for tick in start..start + count {
             let met = forcing(self.map.seed, tick * STEP);
             let now = &mut self.now;
             let sites = self.access.as_ref().map_or(&self.map.sites, |a| &a.sites);
-            let feedback = (now.version == SNAPSHOT_VERSION).then_some(now.remains.as_slice());
-            water::route(sites, &mut now.cells, met, &mut self.transfers, feedback);
+            let modern = now.version >= SNAPSHOT_VERSION;
+            if modern {
+                self.hydrology.advance(
+                    sites,
+                    &mut now.cells,
+                    &mut now.remains,
+                    self.map.seed,
+                    scenario,
+                    tick * STEP,
+                );
+            } else {
+                let feedback = (now.version >= DECAY_VERSION).then_some(now.remains.as_slice());
+                water::route(sites, &mut now.cells, met, &mut self.transfers, feedback);
+            }
             for (site, cell) in sites.iter().zip(&mut now.cells) {
                 weathering(site, cell, met);
             }
@@ -317,18 +345,20 @@ impl Timeline {
                     &mut self.previous,
                     climate,
                     now.seconds / MONTH,
-                    feedback,
+                    (now.version >= DECAY_VERSION).then_some(now.remains.as_slice()),
+                    modern,
                 );
                 // A fresh collapse gets zero exposure in its first frame.
-                decay::advance(&self.map, now, climate);
+                decay::advance(&self.map, now, climate, sites);
                 let before = now.failures.len();
-                buildings_step(
+                structure::buildings_step_for(
                     &self.map,
                     &mut now.cells,
                     &mut now.buildings,
                     &mut now.failures,
                     climate,
                     now.seconds,
+                    modern,
                 );
                 if now.failures.len() != before {
                     self.refresh_access();

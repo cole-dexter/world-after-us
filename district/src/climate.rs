@@ -50,6 +50,9 @@ struct Day {
     wind: f32,
 }
 
+mod normals;
+pub use normals::{Climate, PORTLAND};
+
 fn daily(seed: u64, day: u64) -> Day {
     let key = seed ^ day.wrapping_mul(706_903);
     let summer = 0.5 + 0.5 * peak(((day % 360) as f32 - 190.) / 360.);
@@ -92,37 +95,42 @@ pub fn snow_fraction(temp_c: f32) -> f32 {
 }
 
 pub fn weather(seed: u64, seconds: u64) -> Weather {
-    let t = START + seconds;
-    let hour = (t % DAY) as f32 / 3600.;
-    let day = t / DAY;
-    let d = daily(seed, day);
-    let fraction = hour / 24.;
-    let previous = daily(seed, day - 1);
-    let blend = (fraction * 3.).min(1.);
-    let temp = temperature(previous, d, hour);
-    let rain = if hour >= d.onset && hour < d.onset + d.duration {
-        d.rain / d.duration
-    } else {
-        0.
-    };
-    let declination = crate::declination((day % 360) as f32 + fraction);
-    let height = crate::solar_direction(hour, declination)[1];
-    let cloud = previous.cloud + (d.cloud - previous.cloud) * blend;
-    Weather {
-        hour,
-        month: (t % YEAR / MONTH) as usize,
-        date: day % 30 + 1,
-        summer: d.summer,
-        cloud,
-        rain_mm_h: rain,
-        temp_c: temp,
-        wind_ms: previous.wind + (d.wind - previous.wind) * blend,
-        daylight: unit(height * 4. + 0.2),
-        sun_height: height,
-        declination,
-    }
+    Climate::Bellwater.weather(seed, seconds)
 }
 
+impl Climate {
+    pub fn weather(self, seed: u64, seconds: u64) -> Weather {
+        let t = START + seconds;
+        let hour = (t % DAY) as f32 / 3600.;
+        let day = t / DAY;
+        let d = self.day(seed, day);
+        let fraction = hour / 24.;
+        let previous = self.day(seed, day - 1);
+        let blend = (fraction * 3.).min(1.);
+        let temp = temperature(previous, d, hour);
+        let rain = if hour >= d.onset && hour < d.onset + d.duration {
+            d.rain / d.duration
+        } else {
+            0.
+        };
+        let declination = crate::declination((day % 360) as f32 + fraction);
+        let height = crate::solar_direction(hour, declination)[1];
+        let cloud = previous.cloud + (d.cloud - previous.cloud) * blend;
+        Weather {
+            hour,
+            month: (t % YEAR / MONTH) as usize,
+            date: day % 30 + 1,
+            summer: d.summer,
+            cloud,
+            rain_mm_h: rain,
+            temp_c: temp,
+            wind_ms: previous.wind + (d.wind - previous.wind) * blend,
+            daylight: unit(height * 4. + 0.2),
+            sun_height: height,
+            declination,
+        }
+    }
+}
 #[derive(Default, Clone, Copy, Debug)]
 pub struct Forcing {
     /// Liquid precipitation, water-equivalent snowfall and potential ET, mm.
@@ -178,7 +186,7 @@ impl Snow {
     // Each interval maps starting storage s to max(0, s + fall - melt).
     // Composing those functions yields max(0, s - old_melt) + remaining.
     // This is equivalent to an hourly sweep for every possible starting pack.
-    fn advance(&mut self, fall: f32, degree_days: f32) {
+    pub(crate) fn advance(&mut self, fall: f32, degree_days: f32) {
         self.snowfall += fall;
         for (pack, rate) in self.classes.iter_mut().zip(MELT_RATES) {
             let next = pack.remaining + fall - rate * degree_days;
@@ -197,13 +205,31 @@ impl Snow {
 }
 
 pub fn forcing(seed: u64, start_seconds: u64) -> Forcing {
+    Climate::Bellwater.forcing(seed, start_seconds)
+}
+
+impl Climate {
+    pub fn forcing(self, seed: u64, start_seconds: u64) -> Forcing {
+        accumulate(seed, self, start_seconds, STEP, |_, _, _, _, _| {})
+    }
+}
+
+// Emit hourly intervals split at storm edges. The water solver folds adjacent
+// intervals into events without a second, inconsistent weather generator.
+pub(crate) fn accumulate(
+    seed: u64,
+    climate: Climate,
+    start_seconds: u64,
+    duration: u64,
+    mut interval: impl FnMut(f32, f32, f32, f32, f32),
+) -> Forcing {
     let start = start_seconds + START;
-    let end = start + STEP;
+    let end = start + duration;
     let mut acc = Forcing::default();
     let mut crossings = 0;
-    let mut previous = daily(seed, start / DAY - 1);
+    let mut previous = climate.day(seed, start / DAY - 1);
     for day in start / DAY..=(end - 1) / DAY {
-        let d = daily(seed, day);
+        let d = climate.day(seed, day);
         let mut a = start.saturating_sub(day * DAY) as f32 / 3600.;
         let last = (end - day * DAY).min(DAY) as f32 / 3600.;
         acc.wind = acc.wind.max(d.wind);
@@ -231,7 +257,9 @@ pub fn forcing(seed: u64, start_seconds: u64) -> Forcing {
             acc.rain += precipitation - snow;
             acc.snow.advance(snow, dt * t.max(0.));
             let cloud = previous.cloud + (d.cloud - previous.cloud) * (mid / 8.).min(1.);
-            acc.et += dt * (0.45 + (0.16 * t).max(0.) * (1.25 - 0.58 * cloud));
+            let et = dt * (0.45 + (0.16 * t).max(0.) * (1.25 - 0.58 * cloud));
+            interval(b - a, precipitation - snow, snow, dt * t.max(0.), et);
+            acc.et += et;
             acc.growing += dt * unit((t - 4.) / 15.) / 5.;
             acc.warmth += dt * unit((t + 6.) / 25.) / 5.;
             temp = next;

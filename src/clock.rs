@@ -125,11 +125,13 @@ pub struct Session {
     worker: Worker,
     sequence: u64,
     requested: u64,
+    // Visual state only. Never saved or fed back into the solver.
+    water: Option<(u64, district::WaterView)>,
 }
 impl Session {
     pub fn new(t: Timeline) -> Self {
         let seconds = t.now.seconds;
-        Self {
+        let mut session = Self {
             map: t.map.clone(),
             snapshot: Arc::new(t.now.clone()),
             shown: seconds,
@@ -142,7 +144,44 @@ impl Session {
             worker: Worker::new(t),
             sequence: 0,
             requested: seconds,
+            water: None,
+        };
+        session.refresh_water();
+        session
+    }
+    /// Resolve individual storms during normal playback and on every pause.
+    /// Month and year scrubbing can reuse the committed, five-day states.
+    pub fn water_time(&self) -> u64 {
+        let period = if self.snapshot.version >= 5 && (self.dial.paused || self.dial.rate < 4) {
+            1800
+        } else {
+            STEP
+        };
+        self.shown / period * period
+    }
+    fn refresh_water(&mut self) {
+        let t = self.water_time();
+        if t.is_multiple_of(STEP) {
+            return;
         }
+        let (last, view) = self.water.get_or_insert_with(|| {
+            (
+                u64::MAX,
+                district::WaterView::new(&self.map, &self.snapshot),
+            )
+        });
+        if *last != t {
+            view.at(&self.map, &self.snapshot, t);
+            *last = t;
+        }
+    }
+    pub fn water(&self) -> &[district::Cell] {
+        if let Some((last, view)) = &self.water
+            && *last == self.water_time()
+        {
+            return view.cells();
+        }
+        &self.snapshot.cells
     }
     pub fn replace(&mut self, t: Timeline) {
         let next = self.generation + 1;
@@ -183,6 +222,7 @@ impl Session {
             self.snapshot.seconds
         };
         self.seeking = !same_tick;
+        self.refresh_water();
     }
 }
 
@@ -218,6 +258,27 @@ mod tests {
         d.jump(i64::MIN);
         d.tick(10.);
         assert_eq!(d.target, 0);
+    }
+
+    #[test]
+    fn storm_preview_replays_after_pause_and_save_without_advancing_the_worker() {
+        let mut history = Timeline::new(district::DEFAULT_SEED);
+        let time = DAY * 34 + 13 * 3600;
+        history.seek(time);
+        let mut session = Session::new(history);
+        let storm = session.water().to_vec();
+        assert_ne!(storm, session.snapshot.cells);
+        session.dial.select(6);
+        session.update(0.);
+        assert_eq!(session.water(), session.snapshot.cells);
+        session.dial.paused = true;
+        session.update(0.);
+        assert_eq!(session.water(), storm);
+        let saved = session.snapshot_for_save();
+        assert_eq!(saved.seconds, time);
+        assert_eq!(saved.cells, session.snapshot.cells);
+        let reopened = Session::new(Timeline::load(saved).unwrap());
+        assert_eq!(reopened.water(), storm);
     }
 
     #[test]

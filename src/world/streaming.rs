@@ -160,8 +160,14 @@ pub fn verify_meshes(map: &District, state: &Snapshot) -> usize {
     }
     let mut m = Canvas::default();
     horizon::coastline(&mut m, state);
-    harbour::build(&mut m, state);
-    n + check(&m.bake())
+    let mut afloat = Canvas::default();
+    for line in harbour::build(&mut m, &mut afloat, state) {
+        line.draw(
+            &mut m,
+            state.climate.sea_level_m(state.seconds) - district::MEAN_SEA_M,
+        );
+    }
+    n + check(&m.bake()) + check(&afloat.bake())
 }
 
 pub fn init(
@@ -193,6 +199,10 @@ pub fn init(
 struct Coast {
     stamp: Option<(u64, u64)>,
     entities: Vec<Entity>,
+    floating: Vec<Entity>,
+    lines: Vec<harbour::Mooring>,
+    rope_mesh: Option<Entity>,
+    last_mm: Option<i32>,
 }
 impl Coast {
     fn refresh(
@@ -204,22 +214,32 @@ impl Coast {
     ) {
         let month = session.snapshot.seconds / MONTH;
         let exact = !session.seeking && (session.dial.paused || session.dial.rate < 4);
+        let tide = session.snapshot.climate.sea_level_m(session.shown);
+        let offset_mm = ((tide - district::MEAN_SEA_M) * 1000.).round() as i32;
         if self.stamp.is_some_and(|(generation, previous)| {
             generation == session.generation
                 && (previous == month || (!exact && previous / 120 == month / 120))
         }) {
+            self.set_tide(offset_mm, commands, meshes, palette);
             return;
         }
         self.stamp = Some((session.generation, month));
         for id in self.entities.drain(..) {
             commands.entity(id).despawn();
         }
+        self.floating.clear();
+        self.last_mm = None;
         // Keep the breakwater's bounds separate for culling and shadows.
         let mut coast = Canvas::default();
         horizon::coastline(&mut coast, &session.snapshot);
         let mut wharf = Canvas::default();
-        harbour::build(&mut wharf, &session.snapshot);
-        for (builder, casts) in [(coast, false), (wharf, true)] {
+        let mut boats = Canvas::default();
+        self.lines = harbour::build(&mut wharf, &mut boats, &session.snapshot);
+        for (builder, casts, floating) in [
+            (coast, false, false),
+            (wharf, true, false),
+            (boats, true, true),
+        ] {
             for (finish, mesh) in builder.bake() {
                 let mut e = commands.spawn((
                     Mesh3d(meshes.add(mesh)),
@@ -228,8 +248,43 @@ impl Coast {
                 if !casts {
                     e.insert(NotShadowCaster);
                 }
+                if floating || finish == Finish::Water {
+                    self.floating.push(e.id());
+                }
                 self.entities.push(e.id());
             }
+        }
+        self.set_tide(offset_mm, commands, meshes, palette);
+    }
+
+    /// Share one translation between the sea and all launches. Only the
+    /// short lines between fixed and moving fittings need fresh vertices.
+    fn set_tide(
+        &mut self,
+        offset_mm: i32,
+        commands: &mut Commands,
+        meshes: &mut Assets<Mesh>,
+        palette: &Palette,
+    ) {
+        if self.last_mm == Some(offset_mm) {
+            return;
+        }
+        self.last_mm = Some(offset_mm);
+        let offset = offset_mm as f32 * 0.001;
+        for &id in &self.floating {
+            commands
+                .entity(id)
+                .insert(Transform::from_xyz(0., offset, 0.));
+        }
+        if let Some(id) = self.rope_mesh.take() {
+            commands.entity(id).despawn();
+        }
+        if !self.lines.is_empty() {
+            let mut cables = Canvas::default();
+            for line in &self.lines {
+                line.draw(&mut cables, offset);
+            }
+            self.rope_mesh = overlay(cables, commands, meshes, palette);
         }
     }
 }
@@ -239,6 +294,7 @@ fn lod(distance: f32, preset: Quality, previous: Option<Detail>) -> Option<Detai
         Quality::Low => (14., 48., 134.),
         Quality::Medium => (32., 88., 204.),
         Quality::High => (53., 132., 302.),
+        Quality::Ultra => (69., 165., 336.),
     };
     let keep = |d| if previous == Some(d) { 5. } else { 0. };
     if distance < near + keep(Detail::Near) {
@@ -442,7 +498,9 @@ pub fn stream(
             }
             zone.snow_stamp = Some(wet_stamp);
         }
-        if zone.wet != Some(wet_stamp) && detail != Detail::Far {
+        // Pool contours use the same projected storm as the inspector.
+        let water_stamp = (session.generation, session.water_time());
+        if zone.wet != Some(water_stamp) && detail != Detail::Far {
             if wet_budget > 0 {
                 wet_budget -= 1;
                 if let Some(e) = zone.pools.take() {
@@ -451,6 +509,7 @@ pub fn stream(
                 let mut m = Canvas::default();
                 streets::wet(
                     &mut m,
+                    session.water(),
                     Scene {
                         block: id,
                         detail,
@@ -459,7 +518,7 @@ pub fn stream(
                     },
                 );
                 zone.pools = overlay(m, &mut commands, &mut meshes, &palette);
-                zone.wet = Some(wet_stamp);
+                zone.wet = Some(water_stamp);
             } else {
                 pending += 1;
             }

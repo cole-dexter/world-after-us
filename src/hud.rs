@@ -9,7 +9,7 @@ use crate::{
     world::Stream,
 };
 use bevy::{prelude::*, text::FontSize, ui::ColorStop};
-use district::{LIMIT, MAX_YEAR, MONTHS, YEAR, weather};
+use district::{LIMIT, MAX_YEAR, MONTHS, YEAR};
 
 const PAPER: Color = Color::srgb_u8(252, 248, 226);
 const AMBER: Color = Color::srgb_u8(255, 199, 117);
@@ -251,7 +251,7 @@ impl Sheet {
         let wide = w > 1000.;
         let pad = if wide { 34. } else { 23. };
         let base = h - 82.;
-        let climate = weather(s.map.seed, s.shown);
+        let climate = s.snapshot.climate.weather(s.map.seed, s.shown);
         let year = s.shown / YEAR;
         let at_end = s.shown == LIMIT && !s.seeking;
         let season = if climate.rain_mm_h > 0. {
@@ -552,7 +552,23 @@ impl Sheet {
             Mono,
             13.,
             PALE,
-            format!("BELLWATER   /   SEED {}", s.map.seed),
+            format!(
+                "{}   /   SEED {}",
+                s.snapshot.climate.label().to_uppercase(),
+                s.map.seed
+            ),
+        );
+        self.right(
+            x + 703.,
+            y + 45.,
+            317.,
+            Mono,
+            12.,
+            PALE,
+            format!(
+                "TIDE  {:+.2} m   /   STREET DATUM",
+                s.snapshot.climate.sea_level_m(s.shown)
+            ),
         );
         let top = y + 69.;
         for (i, (page, label)) in [
@@ -736,9 +752,17 @@ impl Sheet {
                 );
                 self.row(a, y + 118., w, "Take screenshot", "F12", A::Capture);
                 self.row(a, y + 150., w, "Hide interface", "F2", A::Hide);
+                self.row(
+                    a,
+                    y + 182.,
+                    w,
+                    "Environment sound",
+                    &format!("B    {}", flag(settings.sound)),
+                    A::Sound,
+                );
                 self.left(
                     a,
-                    y + 206.,
+                    y + 225.,
                     w,
                     Body,
                     15.,
@@ -794,7 +818,7 @@ impl Sheet {
                 );
                 self.left(
                     a,
-                    y + 37.,
+                    y + 28.,
                     639.,
                     Body,
                     18.,
@@ -802,10 +826,19 @@ impl Sheet {
                     if date {
                         format!("Enter a year from 0 to {MAX_YEAR}. Your camera will stay here.")
                     } else {
-                        "Enter a whole number. Each seed starts the same city every time."
-                            .to_owned()
+                        "Type a seed. Press C to change the climate before starting.".to_owned()
                     },
                 );
+                if !date {
+                    self.row(
+                        a,
+                        y + 59.,
+                        662.,
+                        "Climate",
+                        &format!("C    {}", ui.scenario.label()),
+                        A::Scenario,
+                    );
+                }
                 self.fill(a, y + 92., 662., 55., 4., DEEP);
                 self.left(
                     a + 19.,

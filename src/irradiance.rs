@@ -1,5 +1,6 @@
 //! Sky visibility at four heights, interpolated in the material shader.
 //! Derived alongside the meshes, without touching a save or the simulation.
+mod transfer;
 use crate::{
     archive::{Quality, Settings},
     clock::Session,
@@ -31,6 +32,10 @@ pub struct SiteLight {
     // estimate after accounting for the High preset's screen-space pass.
     #[uniform(103)]
     incident: Vec4,
+    #[uniform(104)]
+    sun: Vec4,
+    #[uniform(105)]
+    winds: Vec4,
 }
 impl MaterialExtension for SiteLight {
     fn fragment_shader() -> ShaderRef {
@@ -61,6 +66,8 @@ impl SiteLight {
             optics: Vec4::new(family, 0., 0., 0.),
             sky,
             incident: Vec4::ZERO,
+            sun: Vec4::ZERO,
+            winds: Vec4::ZERO,
         }
     }
 }
@@ -78,6 +85,7 @@ impl Plugin for LocalLight {
 struct Column {
     roof: f32,
     crown: f32,
+    paint: Vec3,
 }
 
 fn columns(session: &Session) -> Vec<Column> {
@@ -93,8 +101,16 @@ fn columns(session: &Session) -> Vec<Column> {
                 session.snapshot.buildings[id][bay].levels as f32 * FLOOR_M
             });
             let tree = session.snapshot.cells[i].tree;
+            let paint = site.lot.map_or(Vec3::ZERO, |id| {
+                let l = &session.map.lots[id];
+                crate::world::architecture::reflectance(
+                    l,
+                    session.snapshot.buildings[id][l.bay(x, z)],
+                )
+            });
             Column {
                 roof,
+                paint,
                 crown: if tree > 0.18 { tree * 14. } else { 0. },
             }
         })
@@ -152,7 +168,7 @@ pub fn field(session: &Session) -> Image {
                 .map(|v| (255. * v).round() as u8)
         })
         .collect();
-    // Second half of the same 36 KiB texture. Eight steps per metre,
+    // Second band of the light atlas. Eight steps per metre,
     // normalized pond depth and a constant tint key for each building.
     for (i, col) in grid.iter().enumerate() {
         let site = &session.map.sites[i];
@@ -160,14 +176,15 @@ pub fn field(session: &Session) -> Image {
         pixels.extend([
             (col.roof * 8.).round() as u8,
             (col.crown * 8.).round() as u8,
-            (session.snapshot.cells[i].pool * 12.75).round() as u8,
+            (session.water()[i].pool * 12.75).round() as u8,
             (district::sample(key) * 255.) as u8,
         ]);
     }
+    transfer::bake(session, &grid, &mut pixels);
     let mut im = Image::new(
         Extent3d {
             width: W as u32,
-            height: 2 * H as u32,
+            height: 7 * H as u32,
             depth_or_array_layers: 1,
         },
         TextureDimension::D2,
@@ -181,7 +198,7 @@ pub fn field(session: &Session) -> Image {
 
 #[derive(Default)]
 struct State {
-    key: Option<(u64, u64, usize)>,
+    key: Option<(u64, u64, u64, usize)>,
     elapsed: f32,
     phase: f32,
 }
@@ -200,7 +217,8 @@ fn update(
 ) {
     let key = (
         session.generation,
-        session.shown / district::STEP,
+        session.shown / 900,
+        session.water_time(),
         session.snapshot.failures.len(),
     );
     state.elapsed += time.delta_secs();
@@ -228,11 +246,25 @@ fn update(
             .lerp(Vec3::new(0.54, 0.61, 0.68), air.cloud.powi(2)),
         air.daylight,
     );
-    let reflect = if settings.quality == Quality::High {
+    let reflect = if settings.quality.advanced() {
         0.38
     } else {
         1.
     };
+    let sun =
+        Vec3::from_array(district::solar_direction(air.hour, air.declination)).extend(air.cloud);
+    let winds = Vec4::new(
+        presentation.cloud_x,
+        session.map.seed as u32 as f32 % 47.
+            + ((air.hour - 12.) * std::f32::consts::PI / 12.).sin() * 1.2,
+        match settings.quality {
+            Quality::Low => 0.,
+            Quality::Medium => 1.,
+            Quality::High => 2.,
+            Quality::Ultra => 3.,
+        },
+        air.daylight,
+    );
     for id in &palette.0 {
         let Some(mat) = mats.get(id) else {
             continue;
@@ -257,12 +289,18 @@ fn update(
         } else {
             Vec4::ZERO
         };
-        let layers = if mat.base.depth_map.is_some() && settings.quality == Quality::High {
-            14.
+        let layers = if mat.base.depth_map.is_some() && settings.quality.advanced() {
+            if settings.quality == Quality::Ultra {
+                32.
+            } else {
+                14.
+            }
         } else {
             0.
         };
         if (optics != old
+            || mat.extension.sun != sun
+            || mat.extension.winds != winds
             || mat.extension.incident != light
             || changed.is_some()
             || mat.base.max_parallax_layer_count != layers)
@@ -270,6 +308,8 @@ fn update(
         {
             mat.base.max_parallax_layer_count = layers;
             mat.extension.optics = optics;
+            mat.extension.sun = sun;
+            mat.extension.winds = winds;
             mat.extension.incident = light;
             if let Some(im) = &changed {
                 mat.extension.sky = im.clone();
@@ -288,7 +328,7 @@ mod tests {
         let i = view.map.sites.iter().position(|s| s.lot.is_some()).unwrap();
         let before = field(&view).data.unwrap();
         let offset = 4 * (CELLS + i);
-        assert_eq!(before.len(), 8 * CELLS);
+        assert_eq!(before.len(), 28 * CELLS);
         assert!(before[offset] > 0);
         let id = view.map.sites[i].lot.unwrap();
         let [x, z] = center(i);
@@ -318,6 +358,7 @@ mod tests {
         grid.fill(Column {
             roof: 32.,
             crown: 0.,
+            paint: Vec3::ZERO,
         });
         for j in [0, i, W * H - 1] {
             let v = visible(&grid, j);

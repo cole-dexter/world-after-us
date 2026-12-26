@@ -14,8 +14,8 @@ import zipfile
 from render_log import check_renderer
 
 YEAR = 360 * 86400
-# First bakery loss in the "century" example at seed 1979, snapshot version 4.
-BAKERY_LOSS = 20040 * 86400
+# First bakery loss in the "century" example at seed 1979, snapshot version 5.
+BAKERY_LOSS = 27630 * 86400
 
 
 def xdo(*args):
@@ -128,7 +128,7 @@ def test(archive, results, full, collapse=False, lighting=False):
                     # A cut between views invalidates temporal history. A
                     # return to Low must also remove the deferred prepass.
                     key("F2", "photo mode", lambda e: e["hide"])
-                    for quality, view in [("Medium", 5), ("High", 1), ("Low", 6)]:
+                    for quality, view in [("Medium", 5), ("High", 1), ("Ultra", 1), ("Low", 6)]:
                         key("p", quality, lambda e: e["quality"] == quality)
                         key(str(view), f"view {view}", lambda e: e["view"] == view)
                         still("scene settled")
@@ -230,7 +230,7 @@ def test(archive, results, full, collapse=False, lighting=False):
                         "seek to year 1000",
                         lambda e: e["menu"] == "World" and e["target"] == limit,
                     )
-                    wait("millennium reached", lambda e: e["age"] == limit and not e["seeking"])
+                    wait("millennium reached", lambda e: e["age"] == limit and not e["seeking"], timeout=360)
                     end = still("millennium meshes settled")
                     assert end["paused"] and end["age"] == end["target"] == limit
                     # The changed rate proves this frame followed the playback request.
@@ -245,7 +245,7 @@ def test(archive, results, full, collapse=False, lighting=False):
                     key("F5", "save millennium", lambda e: "Saved point 3" in e["message"])
                     third = json.loads((home / "point-3.json").read_text())
                     final = third["world"]
-                    assert final["seconds"] == limit and final["version"] == 4
+                    assert final["seconds"] == limit and final["version"] == 5
                     assert len(final["remains"]) == len(final["cells"])
                     assert len(final["ruins"]) == len(final["buildings"])
                     assert any(r["loss_mm"] > 5 for r in final["remains"])
@@ -277,13 +277,16 @@ def test(archive, results, full, collapse=False, lighting=False):
                     key("Left", "large movement panel", lambda e: e["menu"] == "Explore")
                     photo("large-explore")
                 key("Escape", "close menu", lambda e: e["menu"] == "World")
+                key("b", "mute", lambda e: not e["sound"])
+                key("b", "restore sound", lambda e: e["sound"])
                 key("n", "choose seed", lambda e: e["menu"] == "Seed")
                 xdo("type", "--delay", 40, "847")
                 wait("numeric entry", lambda e: e["seed_input"] == "847")
+                key("c", "coastal climate", lambda e: e["scenario"] == "Portland")
                 if full:
                     photo("seed")
-                key("Return", "new seed", lambda e: e["seed"] == 847 and e["age"] == 0)
-                key("F9", "restore seed", lambda e: e["seed"] == 1979 and e["age"] == 100 * YEAR)
+                key("Return", "new seed", lambda e: e["seed"] == 847 and e["age"] == 0 and e["climate"] == "Portland")
+                key("F9", "restore seed", lambda e: e["climate"] == "Bellwater" and e["seed"] == 1979 and e["age"] == 100 * YEAR)
                 key("g", "guided first stop", lambda e: e["tour"] == 0)
                 key(
                     "Return",
@@ -323,6 +326,8 @@ def test(archive, results, full, collapse=False, lighting=False):
                     still("balanced settled")
                     key("p", "high preset", lambda e: e["quality"] == "High")
                     still("high settled")
+                    key("p", "ultra preset", lambda e: e["quality"] == "Ultra")
+                    still("ultra settled")
                     key("p", "low preset", lambda e: e["quality"] == "Low")
                     still("low settled")
                 saved = json.loads((home / "settings.json").read_text())

@@ -43,10 +43,20 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let day = sky.sun.w;
     let y = clamp(d.y,0.0,1.0);
     let overcast = sky.weather.x;
-    let az = d.xz / (y + 0.11);
+    let az = d.xz / (y + 0.11) * (1.0 - view.world_position.y/505.0) + view.world_position.xz/505.0;
     // A shallow marine layer with a much shorter optical path overhead.
     let haze = exp(-y*(6.8-2.7*overcast));
     var c = mix(sky.zenith.rgb,sky.horizon.rgb * 0.78,haze);
+    // Single scatter approximation. The Rayleigh phase is symmetric,
+    // marine aerosols have a much narrower forward lobe.
+    let mu = dot(d,sky.sun.xyz);
+    let rayleigh = 0.75*(1.0+mu*mu);
+    let g = 0.72;
+    let mie = (1.0-g*g)/pow(max(0.001,1.0+g*g-2.0*g*mu),1.5);
+    let depth = vec3<f32>(0.118,0.183,0.317)/max(y+0.085,0.085);
+    let path = vec3<f32>(1.0)-exp(-depth);
+    let scattered = (vec3<f32>(0.10,0.24,0.52)*rayleigh + vec3<f32>(0.072*mie)) * path;
+    c += scattered * (1.0-overcast)*day*sky.zenith.w;
     let peach = vec3<f32>(1.0,0.63,0.32);
     let dawn = sky.weather.w;
     let halo = mix(vec3<f32>(1.0,0.91,0.71), peach, dawn);
@@ -72,7 +82,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let body = mix(edge,strata,deck*thickness);
     c = mix(c, light * body * (1.47*day+0.017),coverage);
     let transmittance = (1.0-0.92*overcast*overcast)*(1.0-coverage*0.69);
-    let aureole = 0.24*backlight + 0.86*pow(cos_sun,83.0) + 5.3*pow(cos_sun,1160.0);
+    let aureole = 0.16*backlight + 0.57*pow(cos_sun,83.0) + 4.6*pow(cos_sun,1160.0);
     c += halo * (aureole + smoothstep(0.99998,0.999996,cos_sun)*22.0) * day * transmittance;
     let star_uv = 310.0*d.xz/(y+0.26);
     let sparks = smoothstep(0.995,1.0,jitter(floor(star_uv))) *

@@ -7,10 +7,29 @@ use bevy::{math::vec3, prelude::*};
 use std::f32::consts::TAU;
 
 // World sea level minus the 10 cm high local pier datum.
-const TIDE: f32 = -1.86;
+const TIDE: f32 = district::MEAN_SEA_M - 0.1;
 const FAIRLEADS: [Vec3; 2] = [vec3(-3.4, 1.18, -1.36), vec3(3.97, 1.47, -0.93)];
 
-pub fn build(m: &mut Canvas, state: &district::Snapshot) {
+/// World coordinates at mean tide. The metal cleat stays on the pier,
+/// while the spring line follows the boat fairlead through the tidal cycle.
+pub struct Mooring {
+    fixed: Vec3,
+    fairlead: Vec3,
+}
+impl Mooring {
+    pub fn draw(&self, m: &mut Canvas, offset: f32) {
+        let end = self.fairlead + Vec3::Y * offset;
+        let span = end.distance(self.fixed);
+        let rise = (end.y - self.fixed.y).abs();
+        // A shallow parabolic catenary. Less slack when the two ends
+        // separate vertically. Each segment ends at the moving fitting.
+        let sag = (0.15 * span - 0.12 * rise).clamp(0.09, 0.57);
+        m.cable(end, self.fixed, sag, 0.036, ink(0xb0996d));
+    }
+}
+
+pub fn build(m: &mut Canvas, afloat: &mut Canvas, state: &district::Snapshot) -> Vec<Mooring> {
+    let mut lines = Vec::new();
     let mut rng = Rng(95_173);
     let iron = ink(0x434a47);
     let tar = ink(0x463a30);
@@ -61,11 +80,11 @@ pub fn build(m: &mut Canvas, state: &district::Snapshot) {
                 for j in 0..=n {
                     let x = length * j as f32 / n as f32;
                     let p = vec3(x, 0., z);
-                    let foot = p - Vec3::Y * 2.11;
+                    let foot = p - Vec3::Y * 3.15;
                     let head = rng.range(0.25, 0.99);
                     let intact = x <= usable && usable > 0.5;
                     let height = if intact { head } else { head - loss * 0.82 };
-                    if height < -1.83 {
+                    if height < -2.79 {
                         continue;
                     }
                     let top = p + Vec3::Y * height;
@@ -82,6 +101,9 @@ pub fn build(m: &mut Canvas, state: &district::Snapshot) {
                         8,
                         iron,
                     );
+                    if j == 1 && i == 1 && sign > 0. {
+                        staff(m, p, decay);
+                    }
                     if j > 0 {
                         m.rod(
                             Stone,
@@ -173,19 +195,38 @@ pub fn build(m: &mut Canvas, state: &district::Snapshot) {
                     if bollard.x + 0.27 < usable {
                         cleat(m, bollard, iron, 1.64);
                         if foundering < 0.13 {
-                            m.cable(
-                                hull + list * (ring + Vec3::Y * 0.128),
-                                bollard + Vec3::Y * 0.209,
-                                0.23,
-                                0.036,
-                                ink(0xb0996d),
-                            );
+                            lines.push(Mooring {
+                                fixed: m.at(bollard + Vec3::Y * 0.209),
+                                fairlead: m.at(hull + list * (ring + Vec3::Y * 0.128)),
+                            });
                         }
                     }
                 }
-                m.local(hull, list, |m| launch(m, i, foundering));
+                afloat.local(m.at(hull), list, |m| launch(m, i, foundering));
             }
         });
+    }
+    lines
+}
+
+/// Painted decimetre staff on the harbour-facing side of a fixed pile.
+/// The yellow bar marks the original mean sea elevation in both scenarios.
+fn staff(m: &mut Canvas, p: Vec3, decay: f32) {
+    let pole = p + vec3(-0.12, TIDE, 0.282);
+    let pale = ink(0xe9dfb9).lerp(ink(0x594938), decay);
+    let red = ink(0x99351f).lerp(ink(0x43322c), decay);
+    m.block(Stone, pole + Vec3::Y * 0.36, vec3(0.247, 2.88, 0.049), pale);
+    for n in -10_i32..=17 {
+        let major = n.rem_euclid(5) == 0;
+        let width = if major { 0.23 } else { 0.124 };
+        let patch = pole + vec3(-0.115 + width * 0.5, n as f32 * 0.1, 0.026);
+        m.front(
+            Sign,
+            patch,
+            width,
+            if major { 0.064 } else { 0.039 },
+            if n == 0 { ink(0xf7b32c) } else { red },
+        );
     }
 }
 
@@ -672,5 +713,39 @@ fn quayside(m: &mut Canvas, p: Vec3, side: f32, metal: Tone, ladder: bool) {
             let h = center - Vec3::Y * (0.16 + j as f32 * 0.32);
             m.rod(Metal, h - Vec3::X * 0.34, h + Vec3::X * 0.34, 0.035, metal);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use district::{Climate, DEFAULT_SEED, District, MEAN_SEA_M, Snapshot};
+
+    #[test]
+    fn moving_fairleads_clear_both_tides_and_disappear_after_foundering() {
+        let mut state = Snapshot::fresh(&District::new(DEFAULT_SEED));
+        let mut dock = Canvas::default();
+        let mut boats = Canvas::default();
+        let lines = build(&mut dock, &mut boats, &state);
+        assert_eq!(lines.len(), 6);
+        for climate in [Climate::Bellwater, Climate::HighWater] {
+            for hour in [0, 6, 18] {
+                let sea = climate.sea_level_m(hour * 3600);
+                let rise = sea - MEAN_SEA_M;
+                let mut rope = Canvas::default();
+                for line in &lines {
+                    let fitting = line.fairlead.y + rise;
+                    assert!(line.fixed.y > sea && fitting > sea + 1.);
+                    line.draw(&mut rope, rise);
+                }
+                assert_eq!(rope.bake().len(), 1);
+            }
+        }
+        for site in &mut state.remains {
+            site.loss_mm = 3.;
+        }
+        let mut boats = Canvas::default();
+        assert!(build(&mut dock, &mut boats, &state).is_empty());
+        assert!(boats.bake().is_empty());
     }
 }

@@ -23,11 +23,11 @@ rustc -vV
 
 **Apple silicon.** Use an arm64 shell with the Xcode command-line tools, `codesign` and the native `aarch64-apple-darwin` Rust host. The Mac package includes a Finder app with a local ad hoc signature. There is no Developer ID signature or Apple notarization.
 
-**Linux x64.** Use an X11 session or XWayland, a Vulkan driver and libudev. The Ubuntu CI build uses the packages below. The second line of packages adds a software Vulkan driver and a virtual display for testing. For actual exploration use the Vulkan driver for your graphics card.
+**Linux x64.** Use an X11 session or XWayland, a Vulkan driver, ALSA and libudev. The Ubuntu CI build uses the packages below. The second line of packages adds a software Vulkan driver and a virtual display for testing. For actual exploration use the Vulkan driver for your graphics card.
 
 ```sh
 sudo apt-get update
-sudo apt-get install -y build-essential pkg-config git python3 libudev-dev libx11-dev libxi-dev libxrandr-dev libxkbcommon-x11-0 libvulkan1
+sudo apt-get install -y build-essential pkg-config git python3 libasound2-dev libudev-dev libx11-dev libxi-dev libxrandr-dev libxkbcommon-x11-0 libvulkan1
 sudo apt-get install -y mesa-vulkan-drivers xvfb xauth xdotool
 ```
 
@@ -101,7 +101,7 @@ xvfb-run -a -s "$screen" python3 scripts/desktop_test.py "$archive" dist/failure
 ```
 
 * `first_launch.py` opens the freshly extracted executable with no flags, a fresh data directory and a PATH without Rust. It captures the opening, saves a point and quits using Ctrl+Q.
-* `desktop_test.py --lighting` changes presets and camera views in one running process. It captures the harbour on Balanced, the tram on High and the bakery on Low, then quits.
+* `desktop_test.py --lighting` changes presets and camera views in one running process. It captures the harbour on Balanced, the tram on High and Ultra, then the bakery on Low, then quits.
 * `desktop_test.py --full` drives a second extraction at 800 × 450. It checks pointer capture and release, movement, flight, landmark jumps, block eviction, time travel, saved data, menus, settings, overlays, keyboard navigation, the mouse dial, all presets and exit. It writes native images, renderer logs and a per-frame trace. The display tests [check the renderer log](../scripts/render_log.py) for shader and validation failures even if the process produced a PNG and exited successfully.
 * `--collapse` starts five simulated seconds before a known transition for seed 1979 and lets the simulation cross the boundary at real time. It checks that the event count changes, fragments are in flight and then settle. The date is a regression fixture in the test, absent from the model.
 

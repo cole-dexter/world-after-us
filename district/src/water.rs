@@ -1,7 +1,12 @@
+mod storm;
+pub use storm::*;
+
 use crate::{Cell, District, Forcing, Site, Surface, unit};
 use serde::{Deserialize, Serialize};
 
 pub const SOIL_MM: f32 = 85.;
+/// Specific yield of 0.15 over a 0.8 m perched layer.
+pub const AQUIFER_MM: f32 = 120.;
 pub const POOL_MM: f32 = 64.;
 /// Defensive store ceiling far above this district's modeled winter accumulations.
 pub const SNOW_MM: f32 = 4096.;
@@ -15,12 +20,16 @@ pub struct Budget {
     pub melt: f64,
     pub evaporated: f64,
     pub exported: f64,
+    /// Dry fines exported past the storage ceiling, equivalent mm.
+    pub sediment_exported: f64,
 }
 
 pub fn storage(cells: &[Cell]) -> f64 {
     cells
         .iter()
-        .map(|c| f64::from(c.soil) + f64::from(c.pool) + f64::from(c.snow))
+        .map(|c| {
+            f64::from(c.soil) + f64::from(c.pool) + f64::from(c.snow) + f64::from(c.groundwater)
+        })
         .sum()
 }
 

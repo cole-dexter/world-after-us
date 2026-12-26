@@ -1,6 +1,7 @@
 //! Street cross sections, transit, utility wires, paving damage and street life.
 pub(super) mod fixtures;
 mod paving;
+pub(crate) use paving::lift;
 mod transport;
 use super::{
     Scene,
@@ -361,10 +362,24 @@ pub fn build(m: &mut Canvas, s: Scene) {
     }
 }
 
-pub fn wet(m: &mut Canvas, s: Scene) {
+pub fn wet(m: &mut Canvas, cells: &[district::Cell], s: Scene) {
     for &i in &s.map.chunks[s.block] {
         let site = s.map.sites[i];
-        let c = s.state.cells[i];
+        let c = cells[i];
+        if s.state.version >= 5 {
+            if c.pool > 0.18 && (site.lot.is_none() || c.exposed) {
+                let [x, z] = center(i);
+                let r = s.state.remains[i];
+                let depth = district::Basin::new(i, &site).depths(&c, &r);
+                let y = site.surface.height() + lift(s, x, z) + 0.009 + c.pool * 0.001;
+                let color = ink(0x53656a).lerp(
+                    ink(0x4b4432),
+                    (0.54 * c.litter + 0.004 * r.cover_mm).min(1.),
+                );
+                m.pool(vec3(x, y, z), depth, color);
+            }
+            continue;
+        }
         if c.pool < 4. || (site.lot.is_some() && !c.exposed) {
             continue;
         }

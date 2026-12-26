@@ -3,7 +3,7 @@
 //! The inspector and every simulation step always use the unfiltered weather.
 use crate::{archive::Settings, clock::Session};
 use bevy::prelude::*;
-use district::{Weather, weather};
+use district::{Climate, Weather};
 
 // A sub-tick optical response. Reconstruct from the same rain as the
 // district. The minimum drying rate removes a full film within eight hours.
@@ -16,14 +16,14 @@ fn film_step(mm: f32, w: Weather, hours: f32) -> f32 {
     (mm + (liquid - drying) * hours).clamp(0., FILM_MM)
 }
 
-fn road_film(seed: u64, seconds: u64) -> f32 {
+fn road_film(scenario: Climate, seed: u64, seconds: u64) -> f32 {
     let mut t = seconds.saturating_sub(8 * 3600);
     let mut mm = 0.;
     while t < seconds {
         let next = (t - t % 300 + 300).min(seconds);
         mm = film_step(
             mm,
-            weather(seed, t.midpoint(next)),
+            scenario.weather(seed, t.midpoint(next)),
             (next - t) as f32 / 3600.,
         );
         t = next;
@@ -43,11 +43,11 @@ pub struct Exposure {
 }
 
 impl Exposure {
-    pub fn at(seed: u64, generation: u64, seconds: u64) -> Self {
-        let air = weather(seed, seconds);
+    pub fn at(scenario: Climate, seed: u64, generation: u64, seconds: u64) -> Self {
+        let air = scenario.weather(seed, seconds);
         Self {
             air,
-            pavement: road_film(seed, seconds),
+            pavement: road_film(scenario, seed, seconds),
             fall: if air.month >= 7 {
                 ((1. - air.summer) * 1.67).min(1.)
             } else {
@@ -110,7 +110,12 @@ pub fn adapt(
     {
         return;
     }
-    let target = Exposure::at(session.map.seed, session.generation, session.shown);
+    let target = Exposure::at(
+        session.snapshot.climate,
+        session.map.seed,
+        session.generation,
+        session.shown,
+    );
     if rapid {
         view.track(target, time.delta_secs(), settings.motion);
     } else {
@@ -126,7 +131,7 @@ mod tests {
     use district::{DAY, DEFAULT_SEED};
     #[test]
     fn wet_sheen_lingers_after_rain_and_dries_faster_in_sun() {
-        let mut air = weather(DEFAULT_SEED, 0);
+        let mut air = district::weather(DEFAULT_SEED, 0);
         air.temp_c = -3.;
         air.rain_mm_h = 2.;
         assert_eq!(film_step(0., air, 0.5), 0.);
@@ -143,8 +148,8 @@ mod tests {
     }
     #[test]
     fn rapid_light_changes_are_bounded_and_cross_midnight() {
-        let mut scene = Exposure::at(DEFAULT_SEED, 0, 0);
-        let mut other = Exposure::at(DEFAULT_SEED, 0, DAY);
+        let mut scene = Exposure::at(Climate::default(), DEFAULT_SEED, 0, 0);
+        let mut other = Exposure::at(Climate::default(), DEFAULT_SEED, 0, DAY);
         scene.air.hour = 23.9;
         scene.air.daylight = 0.;
         other.air.hour = 0.2;

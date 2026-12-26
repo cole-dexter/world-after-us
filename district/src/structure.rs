@@ -1,8 +1,10 @@
 //! Four-column support graph and small bounded rigid fragment model.
 //! Capacities are dimensionless storytelling parameters, not stress calculations.
+mod members;
 use crate::{
     CURB_M, Cell, District, FLOOR_M, Forcing, Lot, Style, Surface, index, sample, sign, unit,
 };
+pub use members::{Deck, Weathering, mineral_kg};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -16,6 +18,8 @@ pub struct Bay {
     pub damp: f32,
     pub capacity: f32,
     pub demand: f32,
+    #[serde(default)]
+    pub weathering: Weathering,
 }
 
 impl Bay {
@@ -31,10 +35,12 @@ impl Bay {
             damp: 0.12,
             capacity: 1.,
             demand: 0.55,
+            weathering: Weathering::default(),
         }
     }
     pub fn valid(&self, lot: &Lot) -> bool {
         self.levels <= lot.floors
+            && self.weathering.valid(lot)
             && [
                 self.crack,
                 self.corrosion,
@@ -185,81 +191,30 @@ pub fn buildings_step(
     met: Forcing,
     time: u64,
 ) {
+    buildings_step_for(map, cells, buildings, failures, met, time, true);
+}
+
+pub(crate) fn buildings_step_for(
+    map: &District,
+    cells: &mut [Cell],
+    buildings: &mut [[Bay; 4]],
+    failures: &mut Vec<Failure>,
+    met: Forcing,
+    time: u64,
+    modern: bool,
+) {
     for (id, (lot, bays)) in map.lots.iter().zip(buildings.iter_mut()).enumerate() {
         let before = *bays;
+        if modern {
+            members::update(lot, bays, cells, met);
+        }
         for (k, b) in bays.iter_mut().enumerate() {
             if b.levels == 0 {
                 continue;
             }
-            let foot = cells[lot.feet[k]];
-            let roof = cells[lot.roof[k]];
-            let material = sample(lot.key ^ 733);
-            let key = lot.key ^ ((k as u64 + 1) * 43);
-            let exposure = (0.62 + 0.72 * sample(key)) * (0.14 + 0.79 * material);
-            let vine_access = 0.22 + 0.78 * sample(key ^ 714);
-            let leak = roof.damage * (0.4 + 0.6 * roof.wet);
-            b.damp = unit(
-                0.65 * b.damp
-                    + 0.35 * (foot.wet * 0.48 + leak * 0.54 + b.ivy * 0.18 + met.rain * 0.002),
-            );
-            b.ivy = unit(
-                b.ivy
-                    + (met.growing
-                        * vine_access
-                        * (0.24 * foot.scrub + 0.09 * foot.grass + 0.3 * b.ivy)
-                        * (1. - b.ivy)
-                        * (0.38 + b.damp)
-                        - 0.008 * b.ivy)
-                        / 12.,
-            );
-            let wet = b.damp;
-            let marine = 0.5 + (lot.x + 120.) / 240.;
-            let annual = exposure / 12.;
-            b.corrosion =
-                unit(b.corrosion + annual * (0.0007 + marine * wet * (0.006 + 0.016 * b.crack)));
-            b.rot = unit(b.rot + annual * (0.0016 + 0.033 * wet * met.warmth + 0.004 * b.ivy));
-            b.crack = unit(
-                b.crack
-                    + annual
-                        * (0.0014
-                            + 0.004 * foot.roots
-                            + 0.019 * met.frost * wet
-                            + 0.006 * b.corrosion
-                            + 0.002 * b.ivy
-                            + 0.004 * leak),
-            );
-            b.spall = unit(
-                b.spall
-                    + annual
-                        * unit((0.58 * b.crack + 0.42 * b.corrosion - 0.22) * 1.7)
-                        * (0.008 + 0.014 * wet + 0.02 * met.frost),
-            );
-
-            // A high column with missing ties has a larger unbraced section.
-            // Stronger neighbours can temporarily share a failing support's load.
-            let mut exposed = 0.;
-            let mut reserve = 0.;
-            for n in [before[k ^ 1], before[k ^ 2]] {
-                exposed += b.levels.saturating_sub(n.levels) as f32 / lot.floors as f32;
-                if n.levels >= b.levels {
-                    reserve += (n.capacity - n.demand).max(0.);
-                }
+            if !modern {
+                legacy(lot, k, b, &before, cells, met);
             }
-            let wood = if matches!(lot.style, Style::Market | Style::Terrace) {
-                0.28
-            } else {
-                0.15
-            };
-            b.capacity =
-                unit(1. - 0.27 * b.crack - 0.33 * b.corrosion - 0.35 * b.spall - wood * b.rot);
-            b.demand = 0.08
-                + (0.4 + 0.11 * sample(key ^ 41)) * b.levels as f32 / lot.floors as f32
-                + 0.077 * exposed
-                + 0.025 * roof.tree
-                + 0.027 * b.ivy
-                + 0.017 * unit(roof.pool / 20.)
-                + 0.00024 * met.wind.powi(2)
-                - 0.065 * reserve;
             if b.capacity < b.demand {
                 let event = Failure::fall(map, time, id, k, b.levels);
                 for f in event.rubble {
@@ -270,6 +225,9 @@ pub fn buildings_step(
                     c.damage = unit(c.damage + 0.09 * f.radius);
                     c.clog = unit(c.clog + 0.33 * f.radius);
                     c.grass *= 0.86;
+                }
+                if modern {
+                    b.weathering.drop_floor(lot, b.levels);
                 }
                 b.levels -= 1;
                 b.ivy *= 0.58;
@@ -289,4 +247,75 @@ pub fn buildings_step(
             }
         }
     }
+}
+
+// Legacy timelines retain the exact monthly operation order, including
+// reading damage from the preceding bay after a failure.
+fn legacy(lot: &Lot, k: usize, b: &mut Bay, before: &[Bay; 4], cells: &[Cell], met: Forcing) {
+    let foot = cells[lot.feet[k]];
+    let roof = cells[lot.roof[k]];
+    let material = sample(lot.key ^ 733);
+    let key = lot.key ^ ((k as u64 + 1) * 43);
+    let exposure = (0.62 + 0.72 * sample(key)) * (0.14 + 0.79 * material);
+    let vine_access = 0.22 + 0.78 * sample(key ^ 714);
+    let leak = roof.damage * (0.4 + 0.6 * roof.wet);
+    b.damp = unit(
+        0.65 * b.damp + 0.35 * (foot.wet * 0.48 + leak * 0.54 + b.ivy * 0.18 + met.rain * 0.002),
+    );
+    b.ivy = unit(
+        b.ivy
+            + (met.growing
+                * vine_access
+                * (0.24 * foot.scrub + 0.09 * foot.grass + 0.3 * b.ivy)
+                * (1. - b.ivy)
+                * (0.38 + b.damp)
+                - 0.008 * b.ivy)
+                / 12.,
+    );
+    let wet = b.damp;
+    let marine = 0.5 + (lot.x + 120.) / 240.;
+    let annual = exposure / 12.;
+    b.corrosion = unit(b.corrosion + annual * (0.0007 + marine * wet * (0.006 + 0.016 * b.crack)));
+    b.rot = unit(b.rot + annual * (0.0016 + 0.033 * wet * met.warmth + 0.004 * b.ivy));
+    b.crack = unit(
+        b.crack
+            + annual
+                * (0.0014
+                    + 0.004 * foot.roots
+                    + 0.019 * met.frost * wet
+                    + 0.006 * b.corrosion
+                    + 0.002 * b.ivy
+                    + 0.004 * leak),
+    );
+    b.spall = unit(
+        b.spall
+            + annual
+                * unit((0.58 * b.crack + 0.42 * b.corrosion - 0.22) * 1.7)
+                * (0.008 + 0.014 * wet + 0.02 * met.frost),
+    );
+
+    // A high column with missing ties has a larger unbraced section.
+    // Stronger neighbours can temporarily share a failing support's load.
+    let mut exposed = 0.;
+    let mut reserve = 0.;
+    for n in [before[k ^ 1], before[k ^ 2]] {
+        exposed += b.levels.saturating_sub(n.levels) as f32 / lot.floors as f32;
+        if n.levels >= b.levels {
+            reserve += (n.capacity - n.demand).max(0.);
+        }
+    }
+    let wood = if matches!(lot.style, Style::Market | Style::Terrace) {
+        0.28
+    } else {
+        0.15
+    };
+    b.capacity = unit(1. - 0.27 * b.crack - 0.33 * b.corrosion - 0.35 * b.spall - wood * b.rot);
+    b.demand = 0.08
+        + (0.4 + 0.11 * sample(key ^ 41)) * b.levels as f32 / lot.floors as f32
+        + 0.077 * exposed
+        + 0.025 * roof.tree
+        + 0.027 * b.ivy
+        + 0.017 * unit(roof.pool / 20.)
+        + 0.00024 * met.wind.powi(2)
+        - 0.065 * reserve;
 }

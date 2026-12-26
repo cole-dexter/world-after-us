@@ -47,6 +47,26 @@ fn earth(s: Scene, v: Vec3, original: Tone) -> Tone {
     sum * 0.25
 }
 
+/// Shared elevations on the two-metre lattice. Compress deep cover into
+/// the wearing course as well as above it; avoid burying the entire understory.
+pub(crate) fn lift(s: Scene, x: f32, z: f32) -> f32 {
+    if s.state.version < 5 {
+        return 0.;
+    }
+    let mut h = 0.;
+    for dx in [-0.5, 0.5] {
+        for dz in [-0.5, 0.5] {
+            let i = index(x + dx, z + dz);
+            let site = s.map.sites[i];
+            let r = s.state.remains[i];
+            let c = s.state.cells[i];
+            let root_lift = 0.053 * c.damage * c.roots * sample(site.key ^ 355);
+            h += 0.25 * (0.00068 * r.cover_mm + root_lift).min(0.124);
+        }
+    }
+    h
+}
+
 /// The original road and raised slab remain the physical datum. Clip
 /// half-samples at the edge of the block, not at the centre of the street.
 pub(super) fn substrate(m: &mut Canvas, s: Scene, road: Tone, concrete: Tone) {
@@ -76,14 +96,29 @@ pub(super) fn substrate(m: &mut Canvas, s: Scene, road: Tone, concrete: Tone) {
                 (z - 2.).max(bz - 30.),
             );
             let hi = vec3((x + 2.).min(bx + 30.), lo.y, (z + 2.).min(bz + 30.));
-            let corners = [lo.with_z(hi.z), hi, hi.with_z(lo.z), lo];
-            m.gradient(Road, corners, corners.map(|v| earth(s, v, base)));
+            let displacement = lift(s, x, z);
+            if s.state.version >= 5 {
+                // Split the substrate on site centres and block borders.
+                // Adjacent meshes evaluate the same shared edge positions.
+                for a in 0..((hi.x - lo.x) as usize / 2) {
+                    let u = lo.x + 2. * a as f32;
+                    for b in 0..((hi.z - lo.z) as usize / 2) {
+                        let v = lo.z + 2. * b as f32;
+                        let p = |a, b| vec3(a, lo.y + lift(s, a, b), b);
+                        let corners = [p(u, v + 2.), p(u + 2., v + 2.), p(u + 2., v), p(u, v)];
+                        m.gradient(Road, corners, corners.map(|v| earth(s, v, base)));
+                    }
+                }
+            } else {
+                let corners = [lo.with_z(hi.z), hi, hi.with_z(lo.z), lo];
+                m.gradient(Road, corners, corners.map(|v| earth(s, v, base)));
+            }
             // One deterministic owner for details on shared boundaries.
             if district::block_at(x, z) != s.block || amount < 0.055 {
                 continue;
             }
             let mut rng = Rng(hash(site.key ^ 0xa12));
-            let mut p = vec3(x, lo.y, z);
+            let mut p = vec3(x, lo.y + displacement, z);
             let count = if s.near() { 3 } else { 1 };
             for _ in 0..count {
                 let axis = rng.dir();
@@ -593,6 +628,7 @@ mod tests {
                     breakup: 0.91,
                     cover_mm: 119.,
                     loss_mm: 5.,
+                    ..Default::default()
                 },
             ),
         ] {

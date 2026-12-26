@@ -67,7 +67,11 @@ pub struct Sequence {
 }
 
 impl Sequence {
-    pub fn load(file: Option<&Path>, seed: u64) -> Result<Self, String> {
+    pub fn load(
+        file: Option<&Path>,
+        seed: u64,
+        climate: district::Climate,
+    ) -> Result<Self, String> {
         let Some(file) = file else {
             return Ok(Self::default());
         };
@@ -91,7 +95,7 @@ impl Sequence {
             .frames
             .into_iter()
             .map(|pose| {
-                let weather = Exposure::at(seed, 0, pose.seconds);
+                let weather = Exposure::at(climate, seed, 0, pose.seconds);
                 let sky = if let Some((view, mut air)) = last
                     && view == pose.view
                 {
@@ -219,9 +223,9 @@ mod tests {
             r#"{"fps":24,"frames":[{"seconds":0,"view":1,"eye":[0,2,1],"focus":[1,2,0]}]}"#,
         )
         .unwrap();
-        let seq = Sequence::load(Some(&path), 1).unwrap();
+        let seq = Sequence::load(Some(&path), 1, district::Climate::default()).unwrap();
         assert_eq!(seq.time(), Some(0.));
-        assert!(Sequence::load(Some(&path), 1).is_err());
+        assert!(Sequence::load(Some(&path), 1, district::Climate::default()).is_err());
         std::fs::remove_dir(seq.output).unwrap();
         std::fs::remove_file(path).unwrap();
     }

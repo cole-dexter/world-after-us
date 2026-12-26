@@ -28,6 +28,9 @@ pub fn read(
             actions.push(A::Page(Page::World));
         } else if matches!(ui.page, Page::Year | Page::Seed) {
             digits(pad, &mut ui.seed_input);
+            if ui.page == Page::Seed && pad.just_pressed(Pad::North) {
+                actions.push(A::Scenario);
+            }
             if pad.just_pressed(Pad::South) {
                 actions.push(A::Confirm);
             }

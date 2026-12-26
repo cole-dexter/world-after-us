@@ -16,7 +16,7 @@ use district::{LIMIT, Timeline, YEAR};
 use std::{path::PathBuf, time::Instant};
 
 pub fn verify(options: &Options) -> AppExit {
-    let mut t = Timeline::new(options.seed);
+    let mut t = Timeline::scenario(options.seed, options.climate);
     t.seek(options.t);
     let data = serde_json::to_vec(&t.now).expect("serialize model");
     let mut copy =
@@ -136,13 +136,13 @@ pub fn record(
             "focused":window.focused, "ready":ui.ready, "pending":stream.pending,
             "active":stream.active, "completed":stream.completed, "vertices":stream.vertices,
             "main_ms":timings.previous_ms, "airborne":moving.iter().len(), "failures":session.snapshot.failures.len(),"resident":stream.resident,"building":stream.tasks,"uploads":stream.uploads,
-            "age":session.shown, "target":session.dial.target, "seed":session.map.seed,
+            "age":session.shown, "target":session.dial.target, "seed":session.map.seed,"climate":session.snapshot.climate,"sound":settings.sound,
             "rate":session.dial.rate, "paused":session.dial.paused, "seeking":session.seeking,
             "pose":eye.pose, "captured":eye.captured, "view": eye.view+1, "quality":settings.quality,
             "menu":format!("{:?}",ui.page), "slot":settings.slot, "tour":ui.tour,
             "inspect":ui.inspect, "layer":ui.lens.label(), "hide":ui.hide, "motion":settings.motion,
             "fullscreen":settings.fullscreen, "large_text":settings.large_text,
-            "message":ui.message, "seed_input":ui.seed_input, "compile_ms":stream.compiled_ms
+            "message":ui.message, "scenario":ui.scenario,"seed_input":ui.seed_input, "compile_ms":stream.compiled_ms
         });
         println!("FRAME {state}");
     }
