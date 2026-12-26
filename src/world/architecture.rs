@@ -523,14 +523,13 @@ impl Wall<'_> {
             );
             if s.near() {
                 m.ledge(Stone, vec3(x, 2.32, 0.12), vec3(0.68, 0.22, 0.57), f.trim);
-                m.front(Stone, vec3(x, 1.51, 0.35), 0.38, 0.21, f.iron);
-                lettering(
-                    m,
-                    vec3(x, 1.51, 0.353),
-                    &(11 + key % 83).to_string(),
-                    0.101,
-                    cream,
-                );
+                // A pair of adjacent windows shares a pier. Number the left
+                // post of each entrance once, in order along this frontage.
+                if d < 0. {
+                    let number = 12 + (l.key % 36) * 2 + if lead { 0 } else { 2 };
+                    m.front(Stone, vec3(x, 1.51, 0.35), 0.38, 0.21, f.iron);
+                    lettering(m, vec3(x, 1.51, 0.353), &number.to_string(), 0.101, cream);
+                }
             }
         }
         let window = w * 0.5 - 1.44;

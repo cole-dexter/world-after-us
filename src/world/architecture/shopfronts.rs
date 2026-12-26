@@ -12,9 +12,9 @@ pub(super) fn display(m: &mut Canvas, wall: &Wall, x: f32, span: f32) {
             // Gold-leaf wheat ears, hand-lettered either side of the mullion.
             for d in [-1., 1.] {
                 let pt = center + vec3(d * span * 0.25, 0., 0.);
-                let title = match (wall.key & 1, d < 0.) {
-                    (0, true) => "RYE",
-                    (0, false) => "BUNS",
+                let title = match (x < 0., d < 0.) {
+                    (true, true) => "RYE",
+                    (true, false) => "BUNS",
                     (_, true) => "CAKE",
                     _ => "OATS",
                 };
@@ -108,6 +108,69 @@ pub(super) fn counter(m: &mut Canvas, wall: &Wall, x: f32, rng: &mut Rng) -> boo
                 wall.front.paint,
             );
             lettering(m, base + vec3(0., -0.28, 0.406), "BELLWATER", 0.124, flour);
+            // A shallow slatted tray under the left pane, scales under the
+            // right. The timber stain is a local proxy for food spoilage.
+            if x < 0. {
+                for z in [-0.26, 0.26] {
+                    m.block(
+                        Stone,
+                        base + vec3(0., 0.084, z),
+                        vec3(1.55, 0.117, 0.04),
+                        wood,
+                    );
+                }
+                for j in 0..6 {
+                    let x = (j as f32 - 2.5) * 0.29;
+                    m.block(
+                        Stone,
+                        base + vec3(x, 0.084, 0.),
+                        vec3(0.024, 0.136, 0.55),
+                        wood * 1.26,
+                    );
+                }
+                for j in -2..=2 {
+                    let rot = (b.rot * 18. + b.damp * 0.64).min(1.);
+                    if b.rot > 0.025 + 0.032 * rng.f() {
+                        continue;
+                    }
+                    let angle = rng.range(-0.1, 0.1);
+                    let p = base + vec3(j as f32 * 0.29, 0.159, -0.024);
+                    m.local(
+                        p,
+                        Quat::from_rotation_z(angle) * Quat::from_rotation_x(0.46),
+                        |m| {
+                            let crust =
+                                ink(0xe29a45).lerp(ink(0x625237), rot) * rng.range(0.85, 1.17);
+                            let tall = rng.range(0.38, 0.58) * (1. - rot * 0.63);
+                            let heel = Vec3::Y * -0.11;
+                            let crown = Vec3::Y * tall;
+                            m.tube(Stone, heel, Vec3::ZERO, 0.059, 0.098, 8, crust * 0.82);
+                            m.tube(Stone, Vec3::ZERO, crown, 0.098, 0.084, 8, crust);
+                            m.tube(
+                                Stone,
+                                crown,
+                                crown + Vec3::Y * 0.068,
+                                0.084,
+                                0.026,
+                                8,
+                                crust * 0.85,
+                            );
+                            for cut in 1..5 {
+                                let t = cut as f32 * 0.20;
+                                let p = vec3(0., t * tall, 0.094 - t * 0.014);
+                                m.rect(
+                                    Sign,
+                                    p,
+                                    vec3(0.125, 0.064, 0.),
+                                    vec3(-0.008, 0.017, 0.),
+                                    flour * (1. - rot * 0.77),
+                                );
+                            }
+                        },
+                    );
+                }
+                return true;
+            }
             for i in 0..3 {
                 let p = base + vec3(0.20 + i as f32 * 0.249, 0.026, -0.04);
                 let h = rng.range(0.216, 0.331);
