@@ -1,0 +1,43 @@
+THE WORLD AFTER US
+Bellwater  /  A coastal district for one visitor
+
+Unpack the folder. Open world-after-us.exe on Windows or run ./world-after-us
+on Linux. Everything in the scene is embedded. There is no login, network
+requirement, music or scoring. Allow a moment for the first shaders to compile.
+
+Stand on the rails, press J and wait for the street to settle. C compares
+this moment to the first afternoon. C again takes you back. For six guided
+stops, press G. Enter advances, Backspace goes back, Esc ends the walk.
+
+    H or Esc       Help and settings. Tab switches pages in the menu.
+    WASD           Move. Click to look, Tab to release. Or use arrow keys.
+    Shift          Move faster. Wheel or comma / period adjusts speed.
+    F              Fly or land. E rises, Q descends in flight.
+    1 to 6 or V    Landmarks. Try 2 and 4 for a rooftop or aerial view.
+    Space          Pause or resume. During a jump, stop at the current time.
+    - and +        Change speed from real time up to ten years per second.
+    Y / Shift Y    Forward or back one year.
+    ] / [          Forward or back ten years.
+    J / Shift J    Forward or back one hundred years.
+    C              Compare this view with year zero, or year 100 at the start.
+    I              Inspect the wall or ground under the crosshair.
+    O              Map layers for moisture, roots and damage. Again to clear.
+    F5 / F9        Save or restore. F6 cycles through three points.
+    Home           Reset the current world. N enters a different numeric seed.
+    P              Cycle graphics. Use Low on slower hardware.
+    F11            Fullscreen. T changes text size.
+    F2 / F12       Hide controls / capture PNG.
+    Ctrl Q         Quit. Save a point first if you want to return.
+
+Saving replaces the selected point. The app always opens at the start.
+Settings persist. Files live under world-after-us in LocalAppData on Windows,
+~/.local/share on Linux (or XDG_DATA_HOME) and ~/Library/Application Support
+on macOS. Screenshots go in captures inside this directory.
+
+For a smaller window, start the application with --low --windowed --size 960x540.
+A hardware graphics driver is recommended. On Linux use an X11 or XWayland
+desktop with Vulkan and libudev. This unsigned review build is provided for
+testing. The simulation illustrates possibilities, not a structural prediction.
+
+Source, build instructions and limitations
+https://github.com/cole-dexter/world-after-us
