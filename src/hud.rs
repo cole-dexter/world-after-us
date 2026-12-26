@@ -9,7 +9,7 @@ use crate::{
     world::Stream,
 };
 use bevy::{prelude::*, text::FontSize, ui::ColorStop};
-use district::{MAX_YEAR, MONTHS, YEAR, weather};
+use district::{LIMIT, MAX_YEAR, MONTHS, YEAR, weather};
 
 const PAPER: Color = Color::srgb_u8(252, 248, 226);
 const AMBER: Color = Color::srgb_u8(255, 199, 117);
@@ -253,6 +253,7 @@ impl Sheet {
         let base = h - 82.;
         let climate = weather(s.map.seed, s.shown);
         let year = s.shown / YEAR;
+        let at_end = s.shown == LIMIT && !s.seeking;
         let season = if climate.rain_mm_h > 0. {
             if climate.temp_c <= 0. { "Snow" } else { "Rain" }
         } else if climate.cloud > 0.61 {
@@ -379,7 +380,7 @@ impl Sheet {
                 if over { PAPER } else { AMBER },
                 "G   GUIDED WALK",
             );
-        } else if ui.tour.is_none() && !ui.inspect && wide {
+        } else if ui.tour.is_none() && !ui.inspect && (wide || at_end) {
             let over = self.hit(w * 0.5 - 166., base + 14., 332., 47., A::Page(Page::Time));
             self.center(
                 w * 0.5,
@@ -390,12 +391,14 @@ impl Sheet {
                 if over { AMBER } else { PALE },
                 if eye.captured {
                     "TAB   RELEASE MOUSE"
+                } else if at_end && wide {
+                    "SHIFT J   -100 YR    /    K   GO TO YEAR"
+                } else if at_end {
+                    "SHIFT J   -100 YR"
+                } else if s.dial.paused {
+                    "SPACE   PLAY     /    J   +100 YR"
                 } else {
-                    if s.dial.paused {
-                        "SPACE   PLAY     /    J   +100 YR"
-                    } else {
-                        "SPACE   PAUSE    /    J   +100 YR"
-                    }
+                    "SPACE   PAUSE    /    J   +100 YR"
                 },
             );
         }
@@ -1045,6 +1048,29 @@ mod tests {
         };
         for (w, h) in [(800., 450.), (960., 540.), (1280., 720.), (1920., 1080.)] {
             assert!(label_size(w, h, true) > label_size(w, h, false) * 1.1);
+        }
+    }
+
+    #[test]
+    fn final_anniversary_shows_rewind_instead_of_playback() {
+        let eye = Observer::at(0);
+        let mut s = Session::new(Timeline::new(3));
+        s.shown = LIMIT;
+        s.dial.jump(LIMIT as i64);
+        let ui = Interface {
+            moved: true,
+            ..default()
+        };
+        for (w, h) in [(800., 450.), (1280., 720.)] {
+            let mut sheet = Sheet::new(w, h, false, None);
+            sheet.scene(&ui, &eye, &s, &Stream::default());
+            let has = |part: &str| {
+                sheet.items.iter().any(
+                    |item| matches!(&item.draw, Draw::Label(_, _, _, text) if text.contains(part)),
+                )
+            };
+            assert!(has("Year 1000") && has("SHIFT J"));
+            assert!(!has("PLAY") && !has("+100 YR"));
         }
     }
 
