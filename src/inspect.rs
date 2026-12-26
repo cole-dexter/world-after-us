@@ -82,11 +82,22 @@ pub fn read(eye: &Observer, s: &Session) -> Readout {
             let c = s.snapshot.cells[i];
             let site = s.map.sites[i];
             let [x, z] = center(i);
+            let ground = s.snapshot.remains[i];
+            let ruin = site
+                .lot
+                .filter(|_| c.exposed)
+                .map(|id| s.snapshot.ruins[id][s.map.lots[id].bay(x, z)]);
             let access = district::site_light(&s.map, &s.snapshot, i) * 100.;
             let why = if c.snow > 0.1 {
                 "Snow stores water here until thaw releases it."
+            } else if ruin.is_some_and(|r| r.disintegration > 0.65) {
+                "Frost and roots split the rubble. Fine debris buries the base."
             } else if c.exposed {
                 "The roof has gone. Water now soaks into rubble."
+            } else if ground.breakup > 0.75 {
+                "Litter and fine soil collect between pieces of the old surface."
+            } else if ground.breakup > 0.15 {
+                "Water enters through connected cracks. Roots pry pieces loose."
             } else if site.drain && c.clog > 0.41 {
                 "Debris at this grate slows the escape of water."
             } else if c.pool > 9. {
@@ -103,15 +114,25 @@ pub fn read(eye: &Observer, s: &Session) -> Readout {
                 "Soil depth and nearby seed sources shape what grows."
             };
             Readout {
-                title: if c.exposed {
+                title: if ruin.is_some_and(|r| r.disintegration > 0.65) {
+                    "Buried masonry".into()
+                } else if c.exposed {
                     "Broken slab".into()
+                } else if ground.breakup > 0.75 {
+                    "Former street".into()
                 } else {
                     site.surface.label().into()
                 },
                 coordinate: format!("CELL {i:04}  {x:+.0}/{z:+.0} M   LIGHT {access:.0}%"),
                 rows: [
                     ("Moisture", c.wet),
-                    ("Damage", c.damage),
+                    if let Some(r) = ruin {
+                        ("Rubble loss", r.disintegration)
+                    } else if ground.breakup > 0.05 {
+                        ("Breakup", ground.breakup)
+                    } else {
+                        ("Damage", c.damage)
+                    },
                     ("Seed bank", c.seeds),
                     if site.surface.road() {
                         ("Metal wear", c.metal)
@@ -124,7 +145,22 @@ pub fn read(eye: &Observer, s: &Session) -> Readout {
                 detail: if c.snow > 0.1 {
                     format!("Snow water {:.1} mm  Pool {:.1} mm", c.snow, c.pool)
                 } else {
-                    format!("Pool {:.1} mm   /   Soil {:.2} m", c.pool, site.depth)
+                    if let Some(r) = ruin {
+                        format!("Burial {:.0} mm   /   Pool {:.1} mm", r.burial_mm, c.pool)
+                    } else if !site.surface.soil() && ground.loss_mm > 0.01 {
+                        format!(
+                            "Steel loss {:.2} mm   Cover {:.0} mm",
+                            ground.loss_mm, ground.cover_mm
+                        )
+                    } else {
+                        let depth = site.depth
+                            + if s.snapshot.version == district::SNAPSHOT_VERSION {
+                                ground.rooting_gain()
+                            } else {
+                                0.
+                            };
+                        format!("Pool {:.1} mm   /   Soil {:.2} m", c.pool, depth)
+                    }
                 },
             }
         }

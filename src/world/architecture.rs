@@ -5,7 +5,7 @@ mod sections;
 mod shopfronts;
 mod windows;
 use super::{
-    Scene,
+    Scene, debris,
     letters::lettering,
     mesh::{Finish::*, *},
 };
@@ -137,9 +137,7 @@ pub fn build(m: &mut Canvas, s: Scene) {
                             key: l.key ^ (k as u64 * 169 + bit as u64 * 13),
                         };
                         if b.levels == 0 {
-                            if !s.far() {
-                                wall.ruin(m);
-                            }
+                            wall.ruin(m, s.state.ruins[id][k]);
                         } else if exposed {
                             wall.facade(m, street);
                         } else if let Some(adjacent) = adjacent {
@@ -165,7 +163,7 @@ pub fn build(m: &mut Canvas, s: Scene) {
                     }
                 }
                 if b.levels > 0 {
-                    roof(m, s, l, k, b, &front, width, h);
+                    roof(m, s, l, id, k, b, &front, width, h);
                 }
             });
         }
@@ -856,55 +854,131 @@ impl Wall<'_> {
             }
         }
     }
-    fn ruin(&self, m: &mut Canvas) {
-        let mut rng = Rng(self.key);
+    fn ruin(&self, m: &mut Canvas, ruin: district::Ruin) {
+        // Keep the same foundation cuts across detail levels and ages. The
+        // weaker joints separate first, then even the original wall line is
+        // obscured by scattered chips and the local soil cover.
         for j in 0..6 {
+            let key = hash(self.key ^ (j + 357));
+            let mut rng = Rng(key);
             let x = self.w * ((j as f32 + 0.5) / 6. - 0.5);
-            let h = rng.range(0.17, 1.79);
-            if h < 0.43 {
-                continue;
-            }
-            m.block(
-                Brick,
-                vec3(x, h * 0.5, -0.07),
-                vec3(self.w / 6., h, 0.38),
-                self.front.shell,
-            );
-            if self.s.near() {
-                m.rod(
-                    Metal,
-                    vec3(x, h - 0.12, 0.),
-                    vec3(x + 0.08, h + rng.range(0.14, 0.59), 0.),
-                    0.022,
-                    self.front.iron,
+            let foot = vec3(x, 0., -0.07);
+            let world = m.at(foot);
+            let site = self.s.state.remains[district::index(world.x, world.z)];
+            let original = rng.range(0.17, 1.79);
+            let wear = (ruin.disintegration * (1. + 0.23 * site.breakup)).min(1.);
+            let burial = 0.001 * ruin.burial_mm.max(site.cover_mm * wear);
+            let exposed = original * (1. - wear).powi(2) - burial;
+            let tint = self.front.shell.lerp(ink(0x756b54), wear);
+            if original >= 0.43 && wear < rng.range(0.24, 0.53) && exposed > 0.21 {
+                if self.s.far() && exposed < 0.56 {
+                    continue;
+                }
+                let width = self.w / 6. * (1. - wear * 0.83);
+                let depth = 0.38 * (1. - wear * 0.7);
+                let mut head = points(
+                    foot + Vec3::Y * exposed,
+                    Vec3::X * width,
+                    Vec3::NEG_Z * depth,
                 );
+                let base = points(foot, Vec3::X * width, Vec3::NEG_Z * depth);
+                for corner in &mut head {
+                    corner.y *= rng.range(0.65, 1.);
+                    corner.x += wear * rng.range(-0.11, 0.11);
+                }
+                for i in 0..4 {
+                    let next = (i + 1) % 4;
+                    m.gradient(
+                        Brick,
+                        [base[i], base[next], head[next], head[i]],
+                        [tint * 0.52, tint * 0.52, tint, tint],
+                    );
+                }
+                m.quad(Stone, head, tint * 0.79);
+                let steel = 0.022 * (1. - 2. * wear) - site.loss_mm * 0.001;
+                if self.s.near() && steel > 0.004 {
+                    m.rod(
+                        Metal,
+                        foot + Vec3::Y * (exposed * 0.61),
+                        foot + vec3(0.08, exposed + rng.range(0.12, 0.49) * (1. - wear), 0.),
+                        steel,
+                        self.front.iron,
+                    );
+                }
+            } else if !self.s.far() {
+                // Occasional harder inclusions weather out of the mortar.
+                // Even these are small stones rather than standing masonry.
+                let tough = sample(key ^ 674).powi(28);
+                let size = (exposed * 0.41)
+                    .min(0.32)
+                    .max(0.158 * tough - burial * 0.095);
+                if size < 0.045 || (!self.s.near() && size < 0.19) {
+                    continue;
+                }
+                let at = foot + vec3(rng.range(-0.39, 0.39), 0., rng.range(-0.87, 0.21));
+                debris::mineral(m, at, size, key, tint);
+                if self.s.near() && size > 0.13 {
+                    let offset = vec3(0.37, 0., rng.range(-0.47, 0.27));
+                    debris::mineral(m, at + offset, size * 0.49, key ^ 433, tint * 0.85);
+                }
             }
         }
     }
 }
 
-fn roof(m: &mut Canvas, s: Scene, l: &Lot, k: usize, b: Bay, f: &Front, width: Vec3, h: f32) {
+fn roof(
+    m: &mut Canvas,
+    s: Scene,
+    l: &Lot,
+    id: usize,
+    k: usize,
+    b: Bay,
+    f: &Front,
+    width: Vec3,
+    h: f32,
+) {
     let key = hash(l.key ^ (330 + k as u64));
     let mut rng = Rng(key);
     m.local(Vec3::Y * h, Quat::IDENTITY, |m| {
         let sx = sign(k, 1);
         let sz = sign(k, 2);
         if b.levels < l.floors {
-            // A broken slab has a jagged edge and a remnant column cage.
+            // The newly opened slab has an exposed edge and a column
+            // cage. Date them from this bay's most recent floor loss.
+            let site = l.roof[k];
+            let wear = s
+                .state
+                .failures
+                .iter()
+                .rfind(|e| e.lot == id && e.bay == k)
+                .map_or(0., |e| debris::exposure(s.state, e, site));
+            let steel = 0.045 * (1. - wear * 1.68) - 0.001 * s.state.remains[site].loss_mm * wear;
             for j in 0..7 {
-                let t = j as f32 / 7. - 0.41;
-                let height = rng.range(0.18, 1.93);
-                m.block(
-                    Brick,
-                    vec3(t * l.w, height * 0.5, sz * (l.d * 0.5 - 0.19)),
-                    vec3(l.w / 7., height, 0.4),
-                    f.shell,
-                );
-                if !s.far() {
-                    let p = vec3(sx * (l.w * 0.5 - 0.22), 0., t * l.d);
-                    let q = p + vec3(rng.range(-0.2, 0.18), rng.range(0.4, 1.68), 0.);
-                    m.rod(Metal, p, q, 0.045, f.iron);
-                    m.rod(Metal, q, q + vec3(0.25, 0.27, 0.), 0.038, f.iron);
+                let t = (j as f32 + 0.5) / 7. - 0.5;
+                let height = rng.range(0.18, 1.93) * (1. - wear).powi(2);
+                let side = vec3(t * l.w, 0., sz * (l.d * 0.5 - 0.19));
+                if height > 0.29 {
+                    m.block(
+                        Brick,
+                        side + Vec3::Y * (height * 0.5),
+                        vec3(l.w / 7. * (1. - wear), height, 0.4 * (1. - wear)),
+                        f.shell,
+                    );
+                } else if height > 0.046 && s.near() {
+                    debris::mineral(m, side, height, key ^ j, f.shell);
+                }
+                // Consume the same samples irrespective of visibility.
+                let p = vec3(sx * (l.w * 0.5 - 0.22), 0., t * l.d);
+                let q = p + vec3(rng.range(-0.2, 0.18), rng.range(0.4, 1.68), 0.) * (1. - wear);
+                if !s.far() && steel > 0.005 {
+                    m.rod(Metal, p, q, steel, f.iron);
+                    m.rod(
+                        Metal,
+                        q,
+                        q + vec3(0.25, 0.27, 0.) * (1. - wear),
+                        steel * 0.85,
+                        f.iron,
+                    );
                 }
             }
         } else {
@@ -1189,4 +1263,54 @@ fn tower(m: &mut Canvas, f: &Front, far: bool) {
         vec3(1.6, 20.01, 0.),
         ink(0xb95935),
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::world::Detail;
+    use bevy::mesh::VertexAttributeValues;
+    use district::{DEFAULT_SEED, District, Snapshot};
+
+    #[test]
+    fn weathered_bays_leave_only_low_mineral_traces_at_every_detail() {
+        let map = District::new(DEFAULT_SEED);
+        let mut state = Snapshot::fresh(&map);
+        for bay in state.buildings.iter_mut().flatten() {
+            bay.levels = 0;
+        }
+        let render = |state: &Snapshot, detail| {
+            let mut canvas = Canvas::default();
+            build(
+                &mut canvas,
+                Scene {
+                    map: &map,
+                    state,
+                    block: 9,
+                    detail,
+                },
+            );
+            canvas.bake()
+        };
+        assert!(
+            render(&state, Detail::Near)
+                .iter()
+                .any(|(finish, _)| *finish == Brick)
+        );
+        for ruin in state.ruins.iter_mut().flatten() {
+            ruin.disintegration = 0.97;
+            ruin.burial_mm = 170.;
+        }
+        for detail in [Detail::Near, Detail::Middle, Detail::Far] {
+            for (finish, mesh) in render(&state, detail) {
+                assert_eq!(finish, Stone);
+                let Some(VertexAttributeValues::Float32x3(points)) =
+                    mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+                else {
+                    panic!("missing position data");
+                };
+                assert!(points.iter().all(|p| p[1] <= CURB_M + 0.14));
+            }
+        }
+    }
 }

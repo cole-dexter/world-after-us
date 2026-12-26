@@ -4,7 +4,7 @@
 use super::{
     Canvas, Finish, Scene, ink,
     mesh::Rng,
-    streets::{Fixture, fixtures},
+    streets::{Fixture, fixtures, supports_cap},
 };
 use bevy::{
     math::{vec2, vec3},
@@ -150,7 +150,7 @@ fn furniture(m: &mut Canvas, s: Scene) {
     for prop in fixtures(s.block, s.map.seed) {
         let i = index(prop.base.x, prop.base.z);
         let c = s.state.cells[i];
-        if c.snow < 0.1 {
+        if c.snow < 0.1 || !supports_cap(&prop, s) {
             continue;
         }
         let key = s.map.sites[i].key;
@@ -184,6 +184,38 @@ mod tests {
     use crate::world::Detail;
     use bevy::mesh::VertexAttributeValues;
     use district::{DEFAULT_SEED, Timeline, block_at};
+
+    #[test]
+    fn snow_caps_need_surviving_roofs_even_before_the_chassis_disappears() {
+        let mut t = Timeline::new(DEFAULT_SEED);
+        let block = block_at(0., 0.);
+        let caps = |t: &Timeline, detail| {
+            let mut canvas = Canvas::default();
+            furniture(
+                &mut canvas,
+                Scene {
+                    block,
+                    detail,
+                    map: &t.map,
+                    state: &t.now,
+                },
+            );
+            canvas.bake()
+        };
+        for prop in fixtures(block, DEFAULT_SEED) {
+            t.now.cells[index(prop.base.x, prop.base.z)].snow = 25.;
+        }
+        let levels = [Detail::Near, Detail::Middle, Detail::Far];
+        for detail in levels {
+            assert!(!caps(&t, detail).is_empty());
+        }
+        for prop in fixtures(block, DEFAULT_SEED) {
+            t.now.remains[index(prop.base.x, prop.base.z)].loss_mm = 2.55;
+        }
+        for detail in levels {
+            assert!(caps(&t, detail).is_empty());
+        }
+    }
 
     #[test]
     fn snow_tracks_storage_on_every_lod_and_leaves_rails_clear() {

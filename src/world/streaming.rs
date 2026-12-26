@@ -23,6 +23,7 @@ pub struct Crown {
 #[derive(Default, Resource)]
 pub struct Stream {
     blocks: [Resident; BLOCKS],
+    coast: Coast,
     pub pending: usize,
     pub completed: u64,
     pub compiled_ms: f64,
@@ -158,8 +159,8 @@ pub fn verify_meshes(map: &District, state: &Snapshot) -> usize {
         }
     }
     let mut m = Canvas::default();
-    horizon::coastline(&mut m);
-    harbour::build(&mut m);
+    horizon::coastline(&mut m, state);
+    harbour::build(&mut m, state);
     n + check(&m.bake())
 }
 
@@ -180,24 +181,56 @@ pub fn init(
             forest.push(parts);
         }
     }
-    let mut m = Canvas::default();
-    horizon::coastline(&mut m);
-    for (f, mesh) in m.bake() {
-        commands.spawn((
-            Mesh3d(meshes.add(mesh)),
-            MeshMaterial3d(palette.handle(f)),
-            NotShadowCaster,
-        ));
-    }
-    // The breakwater has its own bounds and is culled from street views.
-    let mut wharf = Canvas::default();
-    harbour::build(&mut wharf);
-    for (f, mesh) in wharf.bake() {
-        commands.spawn((Mesh3d(meshes.add(mesh)), MeshMaterial3d(palette.handle(f))));
-    }
     commands.insert_resource(palette);
     commands.insert_resource(Forest(forest));
     commands.init_resource::<Stream>();
+}
+
+// The distant port has no independent clock. Only refresh this low-detail
+// proxy on a new exposure bucket, or on reaching an exact saved position.
+#[derive(Default)]
+struct Coast {
+    stamp: Option<(u64, u64)>,
+    entities: Vec<Entity>,
+}
+impl Coast {
+    fn refresh(
+        &mut self,
+        session: &Session,
+        commands: &mut Commands,
+        meshes: &mut Assets<Mesh>,
+        palette: &Palette,
+    ) {
+        let month = session.snapshot.seconds / MONTH;
+        let exact = !session.seeking && (session.dial.paused || session.dial.rate < 4);
+        if self.stamp.is_some_and(|(generation, previous)| {
+            generation == session.generation
+                && (previous == month || (!exact && previous / 120 == month / 120))
+        }) {
+            return;
+        }
+        self.stamp = Some((session.generation, month));
+        for id in self.entities.drain(..) {
+            commands.entity(id).despawn();
+        }
+        // Keep the breakwater's bounds separate for culling and shadows.
+        let mut coast = Canvas::default();
+        horizon::coastline(&mut coast, &session.snapshot);
+        let mut wharf = Canvas::default();
+        harbour::build(&mut wharf, &session.snapshot);
+        for (builder, casts) in [(coast, false), (wharf, true)] {
+            for (finish, mesh) in builder.bake() {
+                let mut e = commands.spawn((
+                    Mesh3d(meshes.add(mesh)),
+                    MeshMaterial3d(palette.handle(finish)),
+                ));
+                if !casts {
+                    e.insert(NotShadowCaster);
+                }
+                self.entities.push(e.id());
+            }
+        }
+    }
 }
 
 fn lod(distance: f32, preset: Quality, previous: Option<Detail>) -> Option<Detail> {
@@ -272,6 +305,9 @@ pub fn stream(
     camera: Single<&Transform, With<Camera3d>>,
     mut stream: ResMut<Stream>,
 ) {
+    stream
+        .coast
+        .refresh(&session, &mut commands, &mut meshes, &palette);
     let pos = camera.translation;
     let mut pending = 0;
     let mut active = 0;

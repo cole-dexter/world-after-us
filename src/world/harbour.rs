@@ -1,49 +1,73 @@
-//! The old east freight quay, outside the simulated streets. Permanent scenery.
+//! The old east freight quay, outside the simulated streets. The nearest coastal sample provides a proxy for exposure.
 use super::{
     letters::lettering,
     mesh::{Finish::*, *},
 };
 use bevy::{math::vec3, prelude::*};
 
-pub fn build(m: &mut Canvas) {
+pub fn build(m: &mut Canvas, state: &district::Snapshot) {
     let mut rng = Rng(95_173);
     let iron = ink(0x434a47);
     let tar = ink(0x463a30);
     for (i, z) in [-52., -6., 28., 77.].into_iter().enumerate() {
         let width = if i == 1 { 8.4 } else { 5.4 };
         let length = [31., 51., 39., 58.][i];
+        let loss = state.remains[district::index(119.8, z)].loss_mm;
+        // The timber retreats from the exposed end. Sample all original
+        // boards, pile heads and cargo even if the tide has taken them.
+        let decay = (loss / (1.41 + i as f32 * 0.22)).min(1.);
+        let usable = length * (1. - decay * decay);
+        let iron = iron.lerp(ink(0x843b22), decay);
         m.local(vec3(119.8, 0.1, z), Quat::IDENTITY, |m| {
-            m.block(
-                Stone,
-                vec3(length * 0.5, -0.41, 0.),
-                vec3(length, 0.67, width),
-                tar,
-            );
+            if usable > 0.5 {
+                m.block(
+                    Stone,
+                    vec3(usable * 0.5, -0.41, 0.),
+                    vec3(usable, 0.67, width),
+                    tar,
+                );
+            }
             for j in 0..(length * 2.) as i32 {
                 let col = rgb(&[0x94745b, 0x796653, 0x8e785e, 0x79634e, 0x89796a], rng.0);
+                let brightness = rng.range(0.9, 1.03);
+                let x = j as f32 * 0.5 + 0.25;
+                if x > usable || brightness < 0.9 + decay * 0.048 {
+                    continue;
+                }
                 m.ground(
                     Stone,
-                    vec3(j as f32 * 0.5 + 0.25, -0.073, 0.),
+                    vec3(x, -0.073, 0.),
                     0.489,
                     width - 0.16,
-                    col * rng.range(0.9, 1.03),
+                    col * brightness * (1. - decay * 0.38),
                 );
             }
             for sign in [-1., 1.] {
                 let z = width * 0.5 * sign;
-                m.block(
-                    Stone,
-                    vec3(length * 0.5, -0.12, z),
-                    vec3(length, 0.28, 0.29),
-                    ink(0x875d42),
-                );
+                if usable > 0.5 {
+                    m.block(
+                        Stone,
+                        vec3(usable * 0.5, -0.12, z),
+                        vec3(usable, 0.28, 0.29),
+                        ink(0x875d42),
+                    );
+                }
                 let n = (length / 4.) as i32;
                 for j in 0..=n {
                     let x = length * j as f32 / n as f32;
                     let p = vec3(x, 0., z);
                     let foot = p - Vec3::Y * 2.11;
-                    let top = p + Vec3::Y * rng.range(0.25, 0.99);
+                    let head = rng.range(0.25, 0.99);
+                    let intact = x <= usable && usable > 0.5;
+                    let height = if intact { head } else { head - loss * 0.82 };
+                    if height < -1.83 {
+                        continue;
+                    }
+                    let top = p + Vec3::Y * height;
                     m.tube(Stone, foot, top, 0.28, 0.23, 8, tar);
+                    if !intact {
+                        continue;
+                    }
                     m.tube(
                         Metal,
                         top - Vec3::Y * 0.15,
@@ -82,7 +106,11 @@ pub fn build(m: &mut Canvas) {
                     rng.range(-width * 0.33, width * 0.33),
                 );
                 let h = rng.range(0.83, 1.52);
-                m.local(p, Quat::from_rotation_y(rng.range(-0.24, 0.31)), |m| {
+                let angle = rng.range(-0.24, 0.31);
+                if p.x + 1. > usable || decay > 0.28 + 0.63 * angle.abs() {
+                    continue;
+                }
+                m.local(p, Quat::from_rotation_y(angle), |m| {
                     m.block(
                         Stone,
                         Vec3::Y * (0.5 * h),
@@ -106,17 +134,18 @@ pub fn build(m: &mut Canvas) {
                     }
                 });
             }
-            if i == 1 || i == 3 {
+            if (i == 1 || i == 3) && usable > length * 0.79 + 2.4 {
                 m.local(
                     vec3(length * 0.79, 0., 0.),
                     Quat::from_rotation_y(if i == 1 { -0.82 } else { 0.37 }),
-                    crane,
+                    |m| crane(m, decay),
                 );
             }
-            if i != 2 {
+            let foundering = (loss / (0.43 + i as f32 * 0.07)).min(1.).powi(3);
+            if i != 2 && foundering < 1. {
                 m.local(
-                    vec3(length * 0.45, -1.76, width * 0.5 + 2.37),
-                    Quat::from_rotation_y(0.08),
+                    vec3(length * 0.45, -1.76 - foundering * 8.8, width * 0.5 + 2.37),
+                    Quat::from_rotation_y(0.08) * Quat::from_rotation_x(0.64 * foundering),
                     launch,
                 );
             }
@@ -124,8 +153,8 @@ pub fn build(m: &mut Canvas) {
     }
 }
 
-fn crane(m: &mut Canvas) {
-    let red = ink(0xb4542c);
+fn crane(m: &mut Canvas, decay: f32) {
+    let red = ink(0xb4542c).lerp(ink(0x684235), decay);
     let cream = ink(0xe5bc79);
     let iron = ink(0x444743);
     for sign in [-1., 1.] {

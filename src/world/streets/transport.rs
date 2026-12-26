@@ -492,3 +492,177 @@ fn corrosion(m: &mut Canvas, center: Vec3, wear: f32, rng: &mut Rng) {
 pub(super) fn car(m: &mut Canvas, age: f32, growth: f32, near: bool, key: u64) {
     car::build(m, age, growth, near, key);
 }
+
+/// Once the joints let go the sheet metal folds down onto the frame.
+/// The car and tram keep their original axle spacing. Remaining strength
+/// controls the height of the wreck and which ribs still support a roof.
+pub(super) fn shell(m: &mut Canvas, tram: bool, strength: f32, key: u64, near: bool) {
+    let (half, length, bays, rise) = if tram {
+        (1.18, 5.39, 9, 2.75)
+    } else {
+        (0.82, 1.96, 5, 1.16)
+    };
+    let strut = if tram { 0.063 } else { 0.034 };
+    let oxide = ink(0x793a1e);
+    let iron = ink(0x392921);
+    let rust = ink(0x9c5227);
+    let thickness = strut * (0.42 + 0.58 * strength);
+    let pitch = 2. * length / bays as f32;
+    let z = |i: u64| -length + pitch * i as f32;
+    m.shade(Vec3::Y * 0.043, half * 3.72, length * 2.83, 0.71 * strength);
+
+    let foot = |i: u64, side: f32| vec3(half * side, thickness, z(i));
+    let rib = |i: u64, side: f32| {
+        let mut rng = Rng(hash(key ^ (781 + i)));
+        let car_end = !tram && (i == 0 || i == bays);
+        let arch = if car_end { 0.42 } else { 1. };
+        let height = rise * arch * strength * rng.range(0.54, 1.);
+        let drop = if sample(key ^ (i + 191)) > strength {
+            0.27
+        } else {
+            1.
+        };
+        let lean = rng.range(-0.22, 0.28);
+        foot(i, side)
+            + vec3(
+                (lean - 0.16 * side) * height,
+                height * drop * (1. + side * lean),
+                rng.range(-0.21, 0.18),
+            )
+    };
+    for i in 0..=bays {
+        let mut rng = Rng(hash(key ^ (101 + i)));
+        let a = foot(i, -1.);
+        let b = foot(i, 1.);
+        let cross = rng.f() < strength || i == bays / 2;
+        // Exposed cross-members and diaphragms lie directly on the road.
+        if cross {
+            m.tube(Metal, a, b, thickness, thickness, 5, iron);
+            if i < bays && strength > 0.39 {
+                let rise = Vec3::Y * thickness;
+                m.quad(
+                    Metal,
+                    [
+                        foot(i + 1, -1.) + rise,
+                        foot(i + 1, 1.) + rise,
+                        b + rise,
+                        a + rise,
+                    ],
+                    iron * 0.83,
+                );
+            }
+        }
+        let cabin = if tram { i != bays } else { (2..4).contains(&i) };
+        let roof = strength > 0.63 && cabin;
+        for side in [-1., 1.] {
+            let mut panel = Rng(hash(key ^ (i * 2 + if side > 0. { 240 } else { 241 })));
+            let survives = panel.f();
+            let from = foot(i, side);
+            let top = rib(i, side);
+            if cross || strength > 0.45 {
+                m.tube(Metal, from, top, thickness, thickness * 0.62, 4, oxide);
+            }
+            if i == bays {
+                continue;
+            }
+            let next = foot(i + 1, side);
+            if strength > 0.3 || survives < strength {
+                m.tube(
+                    Metal,
+                    from,
+                    next,
+                    thickness * 1.42,
+                    thickness * 1.42,
+                    5,
+                    iron,
+                );
+            }
+            if roof {
+                m.tube(
+                    Metal,
+                    top,
+                    rib(i + 1, side),
+                    thickness * 0.72,
+                    thickness * 0.64,
+                    4,
+                    rust,
+                );
+            }
+            if panel.f() < strength {
+                let lip = from.lerp(top, if tram { 0.51 } else { 0.71 });
+                let torn = next.lerp(rib(i + 1, side), panel.range(0.21, 0.63));
+                // Rip the panel along the top and curl the torn edge outward.
+                let tooth = lip.lerp(torn, 0.53) + vec3(side * 0.14, -0.19 * strength, 0.);
+                let c = rgb(&[0x60402d, 0x8a4625, 0x64371e], panel.0);
+                for (u, v) in [(next, torn), (torn, tooth), (tooth, lip)] {
+                    m.tri(Metal, from, u, v, c);
+                    m.tri(Metal, from, v, u, c * 0.81);
+                }
+            }
+        }
+        if roof {
+            let a = rib(i, -1.);
+            let b = rib(i, 1.);
+            m.tube(Metal, a, b, thickness, thickness, 5, oxide);
+            if rng.f() < strength {
+                let c = rib(i + 1, 1.);
+                let d = rib(i + 1, -1.);
+                let folded = c.lerp(d, rng.range(0.21, 0.82)) - Vec3::Y * 0.155;
+                m.tri(Metal, a, folded, b, rust);
+                m.tri(Metal, a, b, folded, oxide);
+                m.tri(Metal, b, folded, c, oxide);
+                m.tri(Metal, b, c, folded, iron);
+            }
+        }
+    }
+    // Wheel centres sink as the exposed castings thin. No rubber tyres,
+    // windows, lettering, couplers or intact doors survive this stage.
+    let axles: &[f32] = if tram {
+        &[-3.91, -3., 3., 3.91]
+    } else {
+        &[-1.29, 1.32]
+    };
+    for &pos in axles {
+        let r = (if tram { 0.343 } else { 0.177 }) * strength.sqrt();
+        let axle = vec3(0., r, pos);
+        let x = half * 0.91;
+        m.tube(
+            Metal,
+            axle - Vec3::X * x,
+            axle + Vec3::X * x,
+            r * 0.33,
+            r * 0.33,
+            5,
+            iron,
+        );
+        for d in [-1., 1.] {
+            let start = axle + Vec3::X * (d * x);
+            let end = start + Vec3::X * (d * 0.13);
+            m.tube(Metal, start, end, r, r, if near { 12 } else { 8 }, oxide);
+            if near {
+                m.tube(
+                    Metal,
+                    end,
+                    end + Vec3::X * d * 0.052,
+                    r * 0.48,
+                    r * 0.41,
+                    8,
+                    iron,
+                );
+            }
+        }
+    }
+    if !tram && strength > 0.27 {
+        // The block is much heavier than the bonnet, which has slid down
+        // over it on one side.
+        let h = strength * 0.55;
+        m.block(Metal, vec3(-0.12, h * 0.5, 1.34), vec3(0.73, h, 0.53), iron);
+        let sheet = [
+            vec3(-0.73, 0.051, 1.98),
+            vec3(0.54, 0.083, 2.04),
+            vec3(0.61, h * 0.65, 1.04),
+            vec3(-0.59, h + 0.09, 0.99),
+        ];
+        m.gradient(Metal, sheet, [iron, oxide, rust, oxide]);
+    }
+}

@@ -65,13 +65,16 @@ pub fn blocked(map: &District, state: &Snapshot, x: f32, z: f32) -> bool {
             return true;
         }
     }
-    for p in streets::fixtures(block, map.seed) {
-        if (x - p.base.x).abs() < p.half.x + R && (z - p.base.z).abs() < p.half.y + R {
-            return true;
-        }
-    }
-    // The tram straddles the block boundary at x=0.
-    if x.abs() < 1.31 + R && streets::TRAMS.iter().any(|p| (z - p).abs() < 5.73 + R) {
+    // A tram straddles the x=0 boundary. Sample the same prop (and the
+    // same weathered frame) even when approaching from the western block.
+    let hits = |id| {
+        streets::fixtures(id, map.seed).iter().any(|p| {
+            (x - p.base.x).abs() < p.half.x + R
+                && (z - p.base.z).abs() < p.half.y + R
+                && streets::solid(p, map, state)
+        })
+    };
+    if hits(block) || (x < 0. && x > -1.31 - R && hits(block_at(0., z))) {
         return true;
     }
     let i = index(x, z);
@@ -87,9 +90,80 @@ pub fn blocked(map: &District, state: &Snapshot, x: f32, z: f32) -> bool {
         .filter(|e| map.lots[e.lot].block == block)
         .any(|e| {
             e.rubble.iter().any(|piece| {
-                piece.radius > 0.37
-                    && piece.p[1] < 1.
-                    && (piece.p[0] - x).hypot(piece.p[2] - z) < piece.radius + R
+                if piece.radius <= 0.37
+                    || (piece.p[0] - x).abs() >= piece.radius + R
+                    || (piece.p[2] - z).abs() >= piece.radius + R
+                {
+                    return false;
+                }
+                debris::settled_fragment(state, e, piece).is_some_and(|(p, radius)| {
+                    radius > 0.37 && p.y < 1. && (p.x - x).hypot(p.z - z) < radius + R
+                })
             })
         })
+}
+
+#[cfg(test)]
+mod decay_tests {
+    use super::*;
+    use district::{BLOCKS, DEFAULT_SEED, LIMIT, Timeline, index};
+
+    #[test]
+    fn both_sides_of_tram_and_parked_car_clear_as_their_frames_fail() {
+        let mut t = Timeline::new(DEFAULT_SEED);
+        for (x, z) in [(0., -9.8), (4.64, 11.72)] {
+            for offset in [-0.24, 0.24] {
+                assert!(blocked(&t.map, &t.now, x + offset, z));
+            }
+            let wear = &mut t.now.remains[index(x, z)];
+            wear.loss_mm = 9.;
+            wear.cover_mm = 230.;
+            for offset in [-0.24, 0.24] {
+                assert!(!blocked(&t.map, &t.now, x + offset, z));
+            }
+        }
+    }
+
+    #[test]
+    fn millennium_keeps_the_history_but_releases_the_street() {
+        let mut t = Timeline::new(DEFAULT_SEED);
+        t.seek(LIMIT);
+        let mut vehicles = 0;
+        for block in 0..BLOCKS {
+            for prop in streets::fixtures(block, DEFAULT_SEED) {
+                if matches!(prop.what, streets::Fixture::Car | streets::Fixture::Tram) {
+                    vehicles += 1;
+                    assert!(!streets::solid(&prop, &t.map, &t.now));
+                }
+            }
+        }
+        let road: Vec<_> = t
+            .map
+            .sites
+            .iter()
+            .zip(&t.now.remains)
+            .filter(|(s, _)| s.surface.road())
+            .collect();
+        let broken = road.iter().filter(|(_, r)| r.breakup > 0.95).count();
+        let obstructions = t
+            .now
+            .failures
+            .iter()
+            .flat_map(|e| {
+                e.rubble
+                    .iter()
+                    .filter_map(|f| debris::settled_fragment(&t.now, e, f))
+            })
+            .filter(|(_, r)| *r > 0.37)
+            .count();
+        println!(
+            "{vehicles} retired vehicles, {broken}/{} road cells over 95% fragmented, {obstructions} large fragments",
+            road.len()
+        );
+        assert!(vehicles > 20);
+        assert!(broken * 100 > road.len() * 95);
+        assert_eq!(t.now.statistics().standing, 0);
+        assert!(t.now.failures.len() > 1000);
+        assert_eq!(obstructions, 0);
+    }
 }

@@ -32,7 +32,7 @@ pub fn water_step(
     met: Forcing,
     incoming: &mut [f32],
 ) -> Budget {
-    route(&district.sites, cells, met, incoming)
+    route(&district.sites, cells, met, incoming, None)
 }
 
 pub(crate) fn route(
@@ -40,6 +40,7 @@ pub(crate) fn route(
     cells: &mut [Cell],
     met: Forcing,
     incoming: &mut [f32],
+    remains: Option<&[crate::Remains]>,
 ) -> Budget {
     let mut b = Budget {
         rain: f64::from(met.rain) * cells.len() as f64,
@@ -55,7 +56,11 @@ pub(crate) fn route(
         } else if roof {
             0.035 + c.damage * 0.4
         } else {
-            0.12 + c.damage * 0.62 + c.roots * 0.19
+            let cracked = 0.12 + c.damage * 0.62 + c.roots * 0.19;
+            // As the bound surface is lost, infiltration approaches that of
+            // open soil. Actual intake is still limited by available storage.
+            let open = remains.map_or(0., |r| r[i].breakup);
+            cracked + (1. - cracked) * open
         };
         let mut water = c.pool + met.rain;
         if c.snow > 0. || met.snow.snowfall > 0. {

@@ -16,9 +16,9 @@ The images below show the **development build**. [Compare the two versions from 
 
 Walk a fictional harbor district in the first afternoon after everyone has gone. Fly above the clock tower or keep a camera fixed on one street for a thousand years. There is no protagonist, score or emergency. The only thing to do is look, leave time running, and look again.
 
-![A century later the rail bed is a meadow, the buildings are open and trees fill the gaps](docs/images/tideway-century.png)
+![A century later the rail bed is a meadow, the buildings are open and trees fill the gaps](docs/images/decay/tideway-100.png)
 
-*Same camera, same seed, same spring afternoon, one hundred years apart. Both images came from the native desktop window.* [Winter and close-up views](docs/COMPARISON.md)
+*Same camera, same seed, same spring afternoon, one hundred years apart. Both images came from the native desktop window.* [Continue to years 300 and 1,000](docs/DECAY.md) · [Winter and close-up views](docs/COMPARISON.md)
 
 ## Take a first walk
 
@@ -66,10 +66,13 @@ The program remembers settings and the selected save slot. Each new launch begin
 
 The default seed, **1979**, places 66 buildings in 20 blocks between the breakwater and the viaduct. Rain moves across 4,636 sample sites. Roots open the paving and litter can clog drains. Water, salt, freezing and vegetation affect the materials in four connected bays per building. A corner can lose a floor when the remaining supports no longer carry its load. The new opening admits rain and changes the support available next door. The same history drives walls, vines, puddles, rubble and the inspector.
 
-New worlds track snow water, melt and temperature crossings. A roof that loses a floor can let more light reach a nearby garden. Press **I** and point at the ground to read annual light access and check how much water the snow holds. Older saves keep their original model when replayed. Start a new world to use the revised weather and sunlight calculations.
+In the development build, rusted car bodies fold onto their frames, old paving breaks into islands and collapsed masonry settles beneath fine debris. Try **K** at years **100**, **300** and **1000**. Use **I** over the road or the former footprint of a building to inspect local steel loss, breakup and burial.
 
-The model is an illustration of interacting processes. Its coefficients cannot predict real structural failures. Most rooms are glimpses through shop windows and exposed sections. Walking uses simplified collision footprints, while flight can pass through geometry. The district ends at the seawall. The distant skyline is scenery.
+New worlds track snow, temperature crossings, changing light and the extra infiltration and rooting depth opened by fragmented surfaces. Earlier saves reconstruct the missing exposure history once. The first load can take a while. Use a separate slot to keep a copy for your older executable.
 
+This is an illustrative model. Its coefficients cannot predict real structural failures or material lifetimes. Most rooms are glimpses through shop windows and exposed sections. Walking uses simplified collision footprints. Flight can pass through geometry. The district ends at the seawall. The skyline uses the island's weathering as a proxy.
+
+* [What survives a thousand years](docs/DECAY.md) shows the same street through time, local measurements and the assumptions behind them.
 * [Field notes and model limits](docs/MODEL.md) explain the interactions and how to observe them.
 * [Architecture](docs/ARCHITECTURE.md) describes the worker, deterministic checkpoints, block streaming, shadows and GPU effects.
 * [Measured performance](docs/BENCHMARKS.md) separates model throughput, main-world updates and software-rendered frame time.

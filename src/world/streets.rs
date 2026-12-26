@@ -1,4 +1,5 @@
 //! Street cross sections, transit, utility wires, paving damage and street life.
+pub(super) mod fixtures;
 mod paving;
 mod transport;
 use super::{
@@ -123,6 +124,17 @@ pub fn fixtures(block: usize, seed: u64) -> Vec<Prop> {
     }
     list
 }
+
+/// Only the standing structure or a substantial vehicle chassis obstructs a
+/// walker. This uses the same site and section as all three render levels.
+pub fn solid(prop: &Prop, map: &district::District, state: &district::Snapshot) -> bool {
+    fixtures::condition(prop.what, prop.base, map, state).blocks(prop.what)
+}
+
+pub(super) fn supports_cap(prop: &Prop, s: Scene) -> bool {
+    fixtures::condition(prop.what, prop.base, s.map, s.state).standing()
+}
+
 pub fn build(m: &mut Canvas, s: Scene) {
     let [bx, bz] = block_center(s.block);
     let key = hash(s.map.seed ^ s.block as u64);
@@ -137,6 +149,7 @@ pub fn build(m: &mut Canvas, s: Scene) {
         concrete * if s.near() { 0.37 } else { 0.73 },
     );
     m.ground(Stone, vec3(bx, C + 0.002, bz), 40., 40., ink(0x6c7543));
+    paving::substrate(m, s, road, concrete);
     for j in 0_u64..4 {
         m.local(
             vec3(bx, 0., bz),
@@ -163,20 +176,9 @@ pub fn build(m: &mut Canvas, s: Scene) {
                     let rust = ink(0x60564a).lerp(ink(0x6c3822), ground.metal);
                     for sign in [-1., 1.] {
                         let z = 30. + sign * 0.79;
-                        m.ground(Stone, vec3(0., 0.015, z), 60., 0.29, ink(0x282624));
-                        m.block(Metal, vec3(0., 0.019, z), vec3(60., 0.035, 0.132), rust);
-                        m.ground(
-                            Metal,
-                            vec3(0., 0.038, z + sign * 0.021),
-                            60.,
-                            0.052,
-                            ink(0xb4afa2).lerp(rust, ground.metal),
-                        );
-                        if s.near() {
-                            paving::track(m, s, z, sign, side_key ^ sign.to_bits() as u64);
-                        }
+                        paving::track(m, s, z, sign, side_key ^ sign.to_bits() as u64, rust);
                     }
-                    if !s.far() && ground.metal < 0.84 {
+                    if !s.far() && paving::wired(m, s, 0.) {
                         for x in [-17., 17.] {
                             m.cable(
                                 vec3(x, 5.8, 23.27),
@@ -193,7 +195,10 @@ pub fn build(m: &mut Canvas, s: Scene) {
                                 ink(0x262b27),
                             );
                         }
-                        for (a, b) in [(-30., -17.), (-17., 17.), (17., 30.)] {
+                        for (a, b, next) in [(-30., -17., -60.), (-17., 17., 0.), (17., 30., 60.)] {
+                            if next != 0. && !paving::wired(m, s, next) {
+                                continue;
+                            }
                             m.cable(
                                 vec3(a, 5.13, 30.),
                                 vec3(b, 5.13, 30.),
@@ -204,10 +209,13 @@ pub fn build(m: &mut Canvas, s: Scene) {
                         }
                     }
                 }
+                paving::bank(m, s, side_key);
                 if s.near() {
                     paving::walk(m, s, j.is_multiple_of(2), side_key, concrete, road);
                 } else {
-                    m.ground(Road, vec3(0., 0.009, 24.32), 48., 0.49, road * 0.47);
+                    if paving::visible(m, s, vec3(0., 0., 24.32), 0.16) {
+                        m.ground(Road, vec3(0., 0.009, 24.32), 48., 0.49, road * 0.47);
+                    }
                     if !s.far() {
                         let mut rng = Rng(side_key);
                         for i in 0..24 {
@@ -215,6 +223,14 @@ pub fn build(m: &mut Canvas, s: Scene) {
                             let height = rng.range(-0.045, 0.096) * ground.damage;
                             let shift = rng.range(-0.11, 0.1) * ground.damage;
                             let tint = concrete * rng.range(0.81, 1.13);
+                            if !paving::visible(
+                                m,
+                                s,
+                                vec3(p, 0., 23.8),
+                                sample(side_key ^ i) * 0.87,
+                            ) {
+                                continue;
+                            }
                             m.block(
                                 Stone,
                                 vec3(p, C * 0.5 + height + 0.012, 23.91 + shift),
@@ -226,6 +242,9 @@ pub fn build(m: &mut Canvas, s: Scene) {
                 }
                 if !s.far() {
                     for x in [-18.8, 18.8] {
+                        if !paving::visible(m, s, vec3(x, 0., 27.57), 0.32) {
+                            continue;
+                        }
                         m.tube(
                             Metal,
                             vec3(x, 0., 27.57),
@@ -247,7 +266,7 @@ pub fn build(m: &mut Canvas, s: Scene) {
                     }
                     for x in [-22.68, 22.68] {
                         let p = vec3(x, C, 22.6);
-                        traffic(m, p, ground.metal, s.near());
+                        traffic(m, p, s);
                     }
                 }
             },
@@ -258,7 +277,7 @@ pub fn build(m: &mut Canvas, s: Scene) {
         let c = &s.state.cells[i];
         let [x, z] = center(i);
         let p = vec3(x, site.surface.height() + 0.032, z);
-        if site.surface == Surface::Planter {
+        if site.surface == Surface::Planter && paving::visible(m, s, p, 0.35) {
             m.ground(Stone, p, 1.46, 1.46, ink(0x554634));
             if s.near() {
                 for a in 0..4 {
@@ -276,7 +295,7 @@ pub fn build(m: &mut Canvas, s: Scene) {
         if s.far() || site.surface == Surface::Roof {
             continue;
         }
-        if site.drain {
+        if site.drain && paving::visible(m, s, p, 0.29) {
             let axis = if (x - bx).abs() >= (z - bz).abs() {
                 FRAC_PI_2
             } else {
@@ -305,7 +324,10 @@ pub fn build(m: &mut Canvas, s: Scene) {
                 }
             });
         }
-        if (c.damage > 0.047 || site.key % 17 == 1) && !site.surface.soil() {
+        if (c.damage > 0.047 || site.key % 17 == 1)
+            && !site.surface.soil()
+            && paving::visible(m, s, p, 0.28 + 0.53 * sample(site.key ^ 763))
+        {
             let mut rng = Rng(site.key ^ 261);
             let center = p + rng.dir() * rng.range(0., 1.86) - Vec3::Y * 0.008;
             let crack = ink(0x302f2b);
@@ -341,26 +363,7 @@ pub fn build(m: &mut Canvas, s: Scene) {
         }
     }
     for prop in fixtures(s.block, s.map.seed) {
-        let i = index(prop.base.x, prop.base.z);
-        let cell = s.state.cells[i];
-        let age = cell.metal;
-        let growth = (cell.grass + 0.41 * cell.scrub + 0.25 * cell.litter).min(1.) * age;
-        let key = s.map.sites[i].key;
-        if s.far() && !matches!(prop.what, Fixture::Tram | Fixture::Car) {
-            continue;
-        }
-        m.local(prop.base, Quat::from_rotation_y(prop.angle), |m| {
-            use Fixture::*;
-            match prop.what {
-                Tram => transport::tram(m, age, growth, s.near()),
-                Car => transport::car(m, age, growth, s.near(), key),
-                Post => lamp(m, age, s.near(), key),
-                Bench => bench(m, age),
-                Shelter => shelter(m, age),
-                _ if s.near() => small(m, prop.what, age, key),
-                _ => {}
-            }
-        });
+        fixtures::draw(m, s, &prop);
     }
 }
 
@@ -446,7 +449,17 @@ fn lamp(m: &mut Canvas, age: f32, near: bool, key: u64) {
         }
     });
 }
-fn traffic(m: &mut Canvas, p: Vec3, age: f32, near: bool) {
+fn traffic(m: &mut Canvas, p: Vec3, s: Scene) {
+    let world = m.at(p);
+    let condition = fixtures::condition(Fixture::Post, world, s.map, s.state);
+    if !condition.standing() {
+        m.local(p, Quat::IDENTITY, |m| {
+            condition.wreckage(m, Fixture::Post, s.near())
+        });
+        return;
+    }
+    let age = s.state.cells[index(world.x, world.z)].metal;
+    let near = s.near();
     let dark = ink(0x303633).lerp(ink(0x824931), age);
     m.local(p, Quat::from_rotation_z(age.powi(4) * 0.31), |m| {
         m.tube(Metal, Vec3::ZERO, Vec3::Y * 3.89, 0.084, 0.063, 7, dark);

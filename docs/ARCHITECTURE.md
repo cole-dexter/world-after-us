@@ -39,6 +39,8 @@ The [timeline](../district/src/timeline.rs) retains ten-year checkpoints. A rewi
 
 The reported batch count measures resident block meshes. It excludes shared tree instances, water, snow, horizon, sky, user interface, shadows and extra render passes. Use a GPU frame debugger to measure actual draw submissions on a specific driver.
 
+The [material history](../district/src/decay.rs) adds one three-float record per cell and two floats per bay to each snapshot. It updates on the monthly clock. Renderer and collision queries use the same vehicle-frame and settled-fragment rules. The off-grid [coastline](../src/world/horizon.rs) and [freight docks](../src/world/harbour.rs) use nearby steel loss and district-wide structural damage. Their meshes have a separate cache keyed by world generation and month. Fast seeks can reuse a decade, then resolve the exact month when paused.
+
 ## Window lifecycle
 
 [The native entry point](../src/main.rs) keeps rendering on the event-loop thread on macOS and Windows. This lets the graphics surface shut down on the same thread after a screenshot or a quit request. Linux uses Bevy’s pipelined renderer. All three keep the simulation worker, asynchronous mesh generation and multithreaded ECS. The systems that apply user input, time, camera and geometry are explicitly ordered, so a screenshot request reads the current pose.

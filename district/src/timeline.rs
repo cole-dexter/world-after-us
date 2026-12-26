@@ -2,7 +2,8 @@ use crate::*;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
-pub const SNAPSHOT_VERSION: u32 = 3;
+pub const SNAPSHOT_VERSION: u32 = 4;
+const SNOW_VERSION: u32 = 3;
 const LEGACY_VERSION: u32 = 2;
 pub const CHECKPOINT: u64 = 10 * YEAR;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -14,6 +15,10 @@ pub struct Snapshot {
     pub cells: Vec<Cell>,
     pub buildings: Vec<[Bay; 4]>,
     pub failures: Vec<Failure>,
+    #[serde(default)]
+    pub remains: Vec<Remains>,
+    #[serde(default)]
+    pub ruins: Vec<[Ruin; 4]>,
 }
 
 impl Snapshot {
@@ -29,22 +34,30 @@ impl Snapshot {
                 .map(|l| std::array::from_fn(|k| Bay::new(l, k)))
                 .collect(),
             failures: Vec::new(),
+            remains: vec![Remains::default(); CELLS],
+            ruins: vec![[Ruin::default(); 4]; map.lots.len()],
         }
     }
 
     pub fn validate(&self, map: &District) -> Result<(), &'static str> {
-        if !matches!(self.version, LEGACY_VERSION | SNAPSHOT_VERSION) {
+        if !matches!(
+            self.version,
+            LEGACY_VERSION | SNOW_VERSION | SNAPSHOT_VERSION
+        ) {
             return Err("Unsupported snapshot version");
         }
         if self.seed != map.seed
             || self.seconds > LIMIT
             || self.cells.len() != CELLS
+            || self.remains.len() != CELLS
+            || self.ruins.len() != map.lots.len()
             || self.buildings.len() != map.lots.len()
             || self.failures.len() > map.lots.len() * 32
         {
             return Err("Invalid snapshot dimensions");
         }
-        if !self.cells.iter().all(Cell::valid)
+        if !self.remains.iter().all(|r| r.valid())
+            || !self.cells.iter().all(Cell::valid)
             || (self.version == LEGACY_VERSION && self.cells.iter().any(|c| c.snow != 0.))
         {
             return Err("Invalid ground state");
@@ -78,13 +91,18 @@ impl Snapshot {
             for frag in f.rubble {
                 if !frag.p.iter().all(|d| d.abs() < 200.)
                     || !(0. ..=1.).contains(&frag.radius)
-                    || frag.tilt.abs() > 1.
+                    || !(-1. ..=1.).contains(&frag.tilt)
                 {
                     return Err("Invalid debris");
                 }
             }
         }
         for (id, bays) in self.buildings.iter().enumerate() {
+            for (k, ruin) in self.ruins[id].iter().enumerate() {
+                if !ruin.valid() || (bays[k].levels > 0 && *ruin != Ruin::default()) {
+                    return Err("Invalid ruin state");
+                }
+            }
             if !bays
                 .iter()
                 .enumerate()
@@ -158,8 +176,7 @@ impl Timeline {
         let map = Arc::new(District::new(seed));
         let mut now = Snapshot::fresh(&map);
         now.version = version;
-        let access =
-            (version == SNAPSHOT_VERSION).then(|| access::Access::new(&map, &now.buildings));
+        let access = (version >= SNOW_VERSION).then(|| access::Access::new(&map, &now.buildings));
         let mut history = vec![None; 1 + (LIMIT / CHECKPOINT) as usize];
         history[0] = Some(now.clone());
         Self {
@@ -174,7 +191,7 @@ impl Timeline {
     pub fn load(mut snapshot: Snapshot) -> Result<Self, &'static str> {
         let version = match snapshot.version {
             1 | LEGACY_VERSION => LEGACY_VERSION,
-            SNAPSHOT_VERSION => SNAPSHOT_VERSION,
+            SNOW_VERSION | SNAPSHOT_VERSION => snapshot.version,
             _ => return Err("Unsupported snapshot version"),
         };
         // A cold rewind must use the same hydrology as the loaded state.
@@ -185,6 +202,16 @@ impl Timeline {
                     cell.snow = 0.;
                 }
             }
+        }
+        // Earlier archives lack the two histories. Never infer their state
+        // from the anniversary. Reconstruct them once using that revision's
+        // weather and plant model, then include both in subsequent saves.
+        let reconstruct = snapshot.version < SNAPSHOT_VERSION
+            && snapshot.remains.is_empty()
+            && snapshot.ruins.is_empty();
+        if reconstruct {
+            snapshot.remains.clone_from(&t.now.remains);
+            snapshot.ruins.clone_from(&t.now.ruins);
         }
         if snapshot.version == 1 {
             // Only the metal field was absent in the first review builds.
@@ -202,12 +229,22 @@ impl Timeline {
             for (cell, actual) in snapshot.cells.iter_mut().zip(&t.now.cells) {
                 cell.metal = actual.metal;
             }
+            if reconstruct {
+                snapshot.remains.clone_from(&t.now.remains);
+                snapshot.ruins.clone_from(&t.now.ruins);
+            }
             if snapshot != t.now {
                 return Err("Version-one history differs from replay");
             }
             return Ok(t);
         }
         snapshot.validate(&t.map)?;
+        if reconstruct {
+            t.seek(snapshot.seconds);
+            snapshot.remains = t.now.remains;
+            snapshot.ruins = t.now.ruins;
+            snapshot.validate(&t.map)?;
+        }
         t.now = snapshot;
         t.refresh_access();
         t.remember();
@@ -257,7 +294,8 @@ impl Timeline {
             let met = forcing(self.map.seed, tick * STEP);
             let now = &mut self.now;
             let sites = self.access.as_ref().map_or(&self.map.sites, |a| &a.sites);
-            water::route(sites, &mut now.cells, met, &mut self.transfers);
+            let feedback = (now.version == SNAPSHOT_VERSION).then_some(now.remains.as_slice());
+            water::route(sites, &mut now.cells, met, &mut self.transfers, feedback);
             for (site, cell) in sites.iter().zip(&mut now.cells) {
                 weathering(site, cell, met);
             }
@@ -273,13 +311,16 @@ impl Timeline {
                     climate.warmth += part.warmth / 6.;
                     climate.wind = climate.wind.max(part.wind);
                 }
-                succession(
+                ecology::recruit(
                     sites,
                     &mut now.cells,
                     &mut self.previous,
                     climate,
                     now.seconds / MONTH,
+                    feedback,
                 );
+                // A fresh collapse gets zero exposure in its first frame.
+                decay::advance(&self.map, now, climate);
                 let before = now.failures.len();
                 buildings_step(
                     &self.map,

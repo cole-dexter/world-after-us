@@ -22,7 +22,7 @@ stops, press G. Enter advances, Backspace goes back, Esc ends the walk.
     ] / [          Forward or back ten years.
     J / Shift J    Forward or back one hundred years.
     C              Compare this view with year zero, or year 100 at the start.
-    I              Inspect the wall or ground under the crosshair.
+    I              Inspect the wall or ground for breakup, steel loss and burial.
     O              Map layers for moisture, roots and damage. Again to clear.
     F5 / F9        Save or restore. F6 cycles through three points.
     Home           Reset the current world. N enters a different numeric seed.
@@ -52,6 +52,10 @@ Apple notarization, so your operating system may warn or prevent opening.
 Check the ZIP checksum and provenance before you run it.
 
 This simulation illustrates possible changes. It cannot predict real failures.
+
+Try years 100, 300 and 1000 on Tideway. In older saves, the first load
+replays the missing material history and may take a while. Save to a new
+slot to keep the original usable in older versions.
 
 Source, build instructions and limitations
 https://github.com/cole-dexter/world-after-us

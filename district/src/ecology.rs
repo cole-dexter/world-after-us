@@ -133,6 +133,17 @@ pub fn succession(
     met: Forcing,
     month: u64,
 ) {
+    recruit(sites, cells, previous, met, month, None);
+}
+
+pub(crate) fn recruit(
+    sites: &[Site],
+    cells: &mut [Cell],
+    previous: &mut Vec<Cell>,
+    met: Forcing,
+    month: u64,
+    remains: Option<&[crate::Remains]>,
+) {
     previous.clear();
     previous.extend_from_slice(cells);
     for (i, (s, c)) in sites.iter().zip(cells.iter_mut()).enumerate() {
@@ -160,6 +171,7 @@ pub fn succession(
             } + (sample(s.key ^ 14) - 0.5) * 0.22;
             unit((old.damage - barrier) * 2.25 + old.litter * 0.42 + roots * 0.25)
         };
+        let depth = s.depth + remains.map_or(0., |r| r[i].rooting_gain());
         let light = s.light * (1. - shade);
         let water = unit(c.wet * 2.6 + 0.09);
         let inundated = unit((c.pool - 25.) / 38.);
@@ -191,13 +203,13 @@ pub fn succession(
             let spacing = unit(1. - 4.2 * shade);
             let rate =
                 c.seeds * soil * (c.scrub + 0.06 * c.grass) * spring * light * spacing.powi(3);
-            if !roof && s.depth > 0.68 && soil > 0.35 && sample(key ^ 3) < rate * 0.021 {
+            if !roof && depth > 0.68 && soil > 0.35 && sample(key ^ 3) < rate * 0.021 {
                 c.tree = 0.034;
                 c.age = 0.;
             }
         } else {
             c.age += 1. / 12.;
-            let ceiling = (0.54 + 0.46 * sample(s.key ^ 5)) * (0.7 + light * 0.3) * s.depth.min(1.);
+            let ceiling = (0.54 + 0.46 * sample(s.key ^ 5)) * (0.7 + light * 0.3) * depth.min(1.);
             let increment = spring * (0.048 + 0.042 * light) * (1. - c.tree / ceiling);
             c.tree = unit(c.tree + (increment - 0.017 * c.tree * inundated) / 12.);
             let senescence = unit((c.age - 62. - sample(s.key ^ 12) * 68.) / 32.);

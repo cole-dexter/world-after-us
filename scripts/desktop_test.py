@@ -13,7 +13,7 @@ import time
 import zipfile
 
 YEAR = 360 * 86400
-# First bakery loss in the "century" example at seed 1979, snapshot version 3.
+# First bakery loss in the "century" example at seed 1979, snapshot version 4.
 BAKERY_LOSS = 20040 * 86400
 
 
@@ -229,7 +229,12 @@ def test(archive, results, full, collapse=False):
                     key("F6", "third save slot", lambda e: e["slot"] == 3)
                     key("F5", "save millennium", lambda e: "Saved point 3" in e["message"])
                     third = json.loads((home / "point-3.json").read_text())
-                    assert third["world"]["seconds"] == limit
+                    final = third["world"]
+                    assert final["seconds"] == limit and final["version"] == 4
+                    assert len(final["remains"]) == len(final["cells"])
+                    assert len(final["ruins"]) == len(final["buildings"])
+                    assert any(r["loss_mm"] > 5 for r in final["remains"])
+                    assert any(r["burial_mm"] > 100 for bays in final["ruins"] for r in bays)
                     key("k", "earlier anniversary", lambda e: e["menu"] == "Year")
                     xdo("type", "--delay", 35, "23")
                     wait("enter year", lambda e: e["seed_input"] == "23")

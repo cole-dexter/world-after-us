@@ -404,3 +404,41 @@ fn version_one_history_migrates_without_refreshing_the_street() {
     json["cells"][42]["wet"] = 0.999.into();
     assert!(Timeline::load(serde_json::from_value(json).unwrap()).is_err());
 }
+
+#[test]
+fn pre_decay_saves_reconstruct_their_local_exposure_once() {
+    for version in [2, 3] {
+        let mut origin = Snapshot::fresh(&District::new(DEFAULT_SEED));
+        origin.version = version;
+        let mut old = Timeline::load(origin).unwrap();
+        old.seek(93 * YEAR + DAY + 42);
+        let mut archive = serde_json::to_value(&old.now).unwrap();
+        for field in ["remains", "ruins"] {
+            archive.as_object_mut().unwrap().remove(field);
+        }
+        let mut reconstructed = Timeline::load(serde_json::from_value(archive).unwrap()).unwrap();
+        assert!(reconstructed.now == old.now);
+        assert!(old.now.ruins.iter().flatten().any(|r| r.burial_mm > 0.));
+        old.seek(95 * YEAR);
+        reconstructed.seek(0);
+        reconstructed.seek(95 * YEAR);
+        assert!(old.now == reconstructed.now);
+    }
+}
+
+#[test]
+fn exposure_history_must_be_complete_and_physically_bounded() {
+    let fresh = Snapshot::fresh(&District::new(DEFAULT_SEED));
+    let reject = |edit: fn(&mut Snapshot)| {
+        let mut bad = fresh.clone();
+        edit(&mut bad);
+        assert!(Timeline::load(bad).is_err());
+    };
+    reject(|s| s.remains.clear());
+    reject(|s| s.ruins.clear());
+    reject(|s| s.remains[0].cover_mm = -1.);
+    reject(|s| s.remains[1].breakup = 1.1);
+    reject(|s| s.remains[1].loss_mm = f32::NAN);
+    reject(|s| s.ruins[0][2].disintegration = 0.2); // Standing bay
+    reject(|s| s.ruins[0][1].burial_mm = f32::INFINITY);
+}

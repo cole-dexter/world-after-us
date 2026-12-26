@@ -4,7 +4,24 @@ use super::mesh::{Finish::*, *};
 use bevy::{math::vec3, prelude::*};
 use std::f32::consts::{FRAC_PI_2, TAU};
 
-pub fn coastline(m: &mut Canvas) {
+// Off-grid scenery uses the nearest shoreline's steel loss and district
+// damage as proxies. No independent simulation or calendar cutoffs.
+pub fn coastline(m: &mut Canvas, state: &district::Snapshot) {
+    let steel = |x, z| state.remains[district::index(x, z)].loss_mm;
+    let floors: usize = state
+        .buildings
+        .iter()
+        .flatten()
+        .map(|b| b.levels as usize)
+        .sum();
+    let lost = state.failures.len() as f32 / (floors + state.failures.len()).max(1) as f32;
+    let weathered = state
+        .ruins
+        .iter()
+        .flatten()
+        .map(|r| r.disintegration)
+        .sum::<f32>()
+        / (state.ruins.len().max(1) * 4) as f32;
     let mut rng = Rng(4_191);
     m.ground(Water, vec3(0., -1.76, 0.), 1250., 1250., ink(0x497b86));
     m.block(
@@ -19,12 +36,39 @@ pub fn coastline(m: &mut Canvas) {
                 vec3(x * sign, 0., z * sign),
                 Quat::from_rotation_y(angle),
                 |m| {
-                    m.block(Stone, Vec3::ZERO, vec3(0.78, 0.64, len), ink(0xafa68f));
+                    let cap = 0.64 * (1. - weathered).powi(2);
+                    if cap > 0.04 {
+                        m.block(
+                            Stone,
+                            Vec3::ZERO,
+                            vec3(0.78, cap, len),
+                            ink(0xafa68f).lerp(ink(0x555d42), weathered),
+                        );
+                    }
                     for j in 0..(len as i32 / 6) {
                         let p = Vec3::Z * (j as f32 * 6. - len * 0.5);
-                        m.tube(Metal, p, p + Vec3::Y * 1.13, 0.099, 0.074, 5, ink(0x484a40));
-                        let q = p + Vec3::Y;
-                        m.rod(Metal, q, q + Vec3::Z * 6., 0.054, ink(0x484a40));
+                        let a = m.at(p);
+                        let corrosion = steel(a.x, a.z);
+                        let key = u64::from(a.x.to_bits()) << 32 | u64::from(a.z.to_bits());
+                        let grade = district::sample(key);
+                        let rust = ink(0x484a40).lerp(ink(0x824125), corrosion.min(1.));
+                        if corrosion < 1.2 + 1.4 * grade {
+                            m.tube(Metal, p, p + Vec3::Y * 1.13, 0.099, 0.074, 5, rust);
+                            let q = p + Vec3::Y;
+                            if corrosion < 0.32 + 0.74 * grade {
+                                m.rod(Metal, q, q + Vec3::Z * 6., 0.054, rust);
+                            }
+                        } else if grade < weathered {
+                            m.tube(
+                                Stone,
+                                p - Vec3::Y * 1.9,
+                                p + Vec3::Y * grade * 0.37,
+                                1.9 + grade,
+                                0.61 + grade,
+                                8,
+                                ink(0x666650),
+                            );
+                        }
                     }
                 },
             );
@@ -32,10 +76,34 @@ pub fn coastline(m: &mut Canvas) {
     }
 
     // Compression arches built from paired stone voussoirs.
+    let arch = |bay: i32| {
+        steel(bay as f32 * 19., -180.) + lost * 0.81
+            < 1.45 + district::sample((bay + 15) as u64) * 2.4
+    };
     for bay in -10..=10 {
         m.local(vec3(bay as f32 * 19., 0., -180.), Quat::IDENTITY, |m| {
-            let granite = ink(0x857b6e);
-            m.block(Stone, vec3(-9.5, 5.64, 0.), vec3(2.94, 16., 8.91), granite);
+            let granite = ink(0x857b6e).lerp(ink(0x59614e), weathered);
+            if arch(bay) || arch(bay - 1) {
+                m.block(Stone, vec3(-9.5, 5.64, 0.), vec3(2.94, 16., 8.91), granite);
+            } else {
+                let hard = district::sample((bay + 147) as u64);
+                let height = 16. * (1. - weathered).powi(2) + 5.2 * hard.powi(7);
+                if height > 0.7 {
+                    let foot = vec3(-9.5, -2.36, 0.);
+                    m.tube(
+                        Stone,
+                        foot,
+                        foot + vec3(0.34, height, -0.45),
+                        3.4,
+                        1.3 + hard,
+                        8,
+                        granite,
+                    );
+                }
+            }
+            if !arch(bay) {
+                return;
+            }
             m.block(Stone, vec3(0., 15.6, 0.), vec3(19., 2.83, 8.4), granite);
             m.block(
                 Metal,
@@ -95,14 +163,16 @@ pub fn coastline(m: &mut Canvas) {
             Stone,
             vec3(0., -1., 246. * side),
             vec3(505., 4.8, 112.),
-            ink(0x645949),
+            ink(0x645949).lerp(ink(0x485842), lost),
         );
-        m.block(
-            Stone,
-            vec3(0., 1.46, 190.7 * side),
-            vec3(502., 0.42, 1.9),
-            ink(0xaf9b79),
-        );
+        if weathered < 0.67 {
+            m.block(
+                Stone,
+                vec3(0., 1.46 - weathered * 0.42, 190.7 * side),
+                vec3(502., 0.42, 1.9),
+                ink(0xaf9b79),
+            );
+        }
         for n in 0..42 {
             let x = -231. + (n % 21) as f32 * 23.1 + rng.range(-3., 3.);
             let z = (209. + (n / 21) as f32 * 39. + rng.range(-3., 5.)) * side;
@@ -110,7 +180,51 @@ pub fn coastline(m: &mut Canvas) {
             let depth = rng.range(16., 25.);
             let h = rng.range(11., 27.) + if n >= 21 { rng.range(6., 27.) } else { 0. };
             let wall = rgb(&[0x998275, 0x967762, 0x88716c, 0x879294, 0x75736d], rng.0);
+            // Reserve the original stack draw even where the mill fell.
+            let key = rng.0;
+            let stack = if n % 6 == 0 { rng.range(11., 22.) } else { 0. };
+            let erosion = (lost * (0.62 + 0.72 * district::sample(key))
+                + weathered * 0.48
+                + steel(x, z) * 0.042)
+                .min(1.);
+            let h = h * (1. - erosion);
+            let wall = wall.lerp(ink(0x625d4c), erosion);
             m.facing(vec3(x, 1.4, z), Vec3::NEG_Z * side, |m| {
+                if h < 3.5 {
+                    let height = h + 1.5 * (1. - weathered);
+                    if height > 0.17 {
+                        m.tube(
+                            Stone,
+                            Vec3::ZERO,
+                            Vec3::Y * height,
+                            width * 0.51,
+                            width * 0.28,
+                            7,
+                            wall,
+                        );
+                    }
+                    // A separate stream keeps the original headlands and
+                    // surviving mill locations fixed as the canopy fills in.
+                    let mut crowns = Rng(district::hash(key ^ 0xabc5));
+                    for _ in 0..5 {
+                        let foot = vec3(crowns.range(-10., 10.), -0.8, crowns.range(-8., 13.));
+                        let rise = crowns.range(5., 18.) * (0.35 + weathered * 0.65);
+                        let broad = crowns.range(4., 8.);
+                        let waist = foot + Vec3::Y * rise * 0.6;
+                        let tint = rgb(&[0x394c3e, 0x4b6248, 0x566948, 0x586c5c], crowns.0);
+                        m.tube(Stone, foot, waist, broad * 0.72, broad, 7, tint * 0.75);
+                        m.tube(
+                            Stone,
+                            waist,
+                            foot + vec3(1., rise, 0.),
+                            broad,
+                            broad * 0.37,
+                            8,
+                            tint,
+                        );
+                    }
+                    return;
+                }
                 m.block(Stone, Vec3::Y * h * 0.5, vec3(width, h, depth), wall);
                 m.block(
                     Stone,
@@ -137,12 +251,15 @@ pub fn coastline(m: &mut Canvas) {
                         wall,
                     );
                 }
+                if erosion > 0.22 {
+                    return;
+                }
                 let peak = Vec3::Y * h;
                 match n % 6 {
                     0 => {
                         // Mill stack with two bands at the rim.
                         let p = peak + Vec3::X * width * 0.27;
-                        let stack = rng.range(11., 22.);
+
                         m.tube(Stone, p, p + Vec3::Y * stack, 2.24, 1.31, 9, ink(0x905546));
                         for dy in [stack - 2., stack] {
                             m.tube(
@@ -217,6 +334,8 @@ pub fn coastline(m: &mut Canvas) {
         }
     }
     let p = vec3(188., 0., -98.);
+    let loss = steel(p.x, p.z);
+    let wear = (loss * 0.19 + weathered * 0.43).min(1.);
     m.tube(
         Stone,
         p - Vec3::Y * 2.,
@@ -224,9 +343,10 @@ pub fn coastline(m: &mut Canvas) {
         13.,
         10.,
         13,
-        ink(0x686055),
+        ink(0x686055).lerp(ink(0x596043), wear),
     );
-    for i in 0..4 {
+    let courses = (4. * (1. - wear)).ceil() as i32;
+    for i in 0..courses {
         let y = i as f32 * 5. + 1.4;
         let r = 5.22 - 0.67 * i as f32;
         m.tube(
@@ -236,8 +356,11 @@ pub fn coastline(m: &mut Canvas) {
             r,
             r - 0.67,
             18,
-            ink(if i % 2 == 0 { 0xd5cbac } else { 0xaa4e36 }),
+            ink(if i % 2 == 0 { 0xd5cbac } else { 0xaa4e36 }).lerp(ink(0x766e57), wear),
         );
+    }
+    if courses < 4 || loss > 0.9 {
+        return;
     }
     m.tube(
         Metal,

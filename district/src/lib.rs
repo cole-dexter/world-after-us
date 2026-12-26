@@ -3,6 +3,7 @@
 
 mod access;
 mod climate;
+mod decay;
 mod ecology;
 mod map;
 mod solar;
@@ -12,6 +13,7 @@ mod water;
 
 pub use access::site_light;
 pub use climate::*;
+pub use decay::*;
 pub use ecology::*;
 pub use map::*;
 pub use solar::*;

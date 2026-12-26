@@ -1,6 +1,10 @@
 # Measuring Bellwater
 
-## A thousand years
+## Continuing decay after collapse
+
+A local Linux release run of the century example on the four-vCPU workspace reached year 1,000 in 22.266 seconds. It rewound to year 53 plus one month and 1,337 seconds in 53.141 ms. The final snapshot serialized to 2,328,294 bytes. The measurements exclude rendering. See the [material history by year](DECAY.md#reproduce-the-default-run) for seed 1979. These model timings vary with concurrent loads.
+
+## A thousand years in the previous model
 
 One local Linux release run of `cargo run --locked --release -p district --example century` reached year 500 in 8.490 seconds and year 1,000 in 15.381 seconds. Rewinding to year 53 plus one month and 1,337 seconds took 34.9 ms. Returning to the final checkpoint restored an identical snapshot. The timeline held 101 checkpoints and the last snapshot took 2,019,552 bytes in JSON. These timings exclude rendering and loading the application.
 

@@ -69,7 +69,7 @@ fn midwinter_save_rewinds_with_snow_and_rejects_invalid_packs() {
     let at = DAY * 235 + 913;
     t.seek(at);
     let winter = t.now.clone();
-    assert_eq!(winter.version, 3);
+    assert_eq!(winter.version, SNAPSHOT_VERSION);
     assert!(winter.cells.iter().any(|c| c.snow > 0.));
     let mut data = serde_json::to_value(&winter).unwrap();
     let mut cold = Timeline::load(serde_json::from_value(data.clone()).unwrap()).unwrap();
