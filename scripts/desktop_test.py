@@ -162,6 +162,8 @@ def test(archive, results, full, collapse=False):
                 if full:
                     returned = still("return LOD settled")
                     assert returned["active"] == initial["active"]
+                    assert returned["resident"] == initial["resident"]
+                    assert returned["vertices"] == initial["vertices"]
                 key("F5", "save point 1", lambda e: "Saved point 1" in e["message"])
                 point = json.loads((home / "point-1.json").read_text())
                 assert point["world"]["seconds"] == 0
@@ -220,6 +222,10 @@ def test(archive, results, full, collapse=False):
                 key("m", "motion off", lambda e: not e["motion"])
                 if full:
                     photo("options")
+                    key("Left", "large time panel", lambda e: e["menu"] == "Time")
+                    photo("large-time")
+                    key("Left", "large movement panel", lambda e: e["menu"] == "Explore")
+                    photo("large-explore")
                 key("Escape", "close menu", lambda e: e["menu"] == "World")
                 key("n", "choose seed", lambda e: e["menu"] == "Seed")
                 xdo("type", "--delay", 40, "847")

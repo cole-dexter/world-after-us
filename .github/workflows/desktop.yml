@@ -99,6 +99,13 @@ jobs:
         run: |
           export XDG_RUNTIME_DIR="$(mktemp -d)"
           xvfb-run -a -s "-screen 0 1920x1080x24 -nolisten tcp" python3 scripts/desktop_test.py dist/*.zip dist/session --full
+      - name: Cross a local support failure and check that debris settles
+        if: runner.os == 'Linux'
+        env:
+          WGPU_BACKEND: ${{ matrix.backend }}
+        run: |
+          export XDG_RUNTIME_DIR="$(mktemp -d)"
+          xvfb-run -a -s "-screen 0 1920x1080x24 -nolisten tcp" python3 scripts/desktop_test.py dist/*.zip dist/failure --collapse
       - name: Upload the portable ZIP directly
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

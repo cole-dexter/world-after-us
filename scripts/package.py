@@ -86,7 +86,10 @@ def check_display(executable, path, env):
             stderr=subprocess.STDOUT,
         ) as proc:
             try:
-                proc.wait(timeout=360 if os.name == "nt" else 180)
+                # The hosted Windows software adapter can spend several
+                # minutes rendering a capture and closing the window.
+                warp = os.name == "nt" and env.get("WGPU_FORCE_FALLBACK_ADAPTER") == "1"
+                proc.wait(timeout=600 if warp else 180)
             except subprocess.TimeoutExpired:
                 if sys.platform == "darwin":
                     # Limit the sample to this test's own process, and report
