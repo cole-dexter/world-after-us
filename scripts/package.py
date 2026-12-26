@@ -1,9 +1,12 @@
 """Assemble a portable build, checksum it and run the binary from a fresh extraction."""
+
 import argparse
 import hashlib
 import os
 from pathlib import Path
+import plistlib
 import shutil
+import struct
 import subprocess
 import tempfile
 import zipfile
@@ -32,6 +35,41 @@ def command(*args):
     return subprocess.check_output(args, cwd=ROOT, text=True).strip()
 
 
+def mac_bundle(root, src, version, native):
+    bundle = root / "The World After Us.app"
+    contents = bundle / "Contents"
+    exe = contents / "MacOS" / src.name
+    exe.parent.mkdir(parents=True)
+    shutil.copy2(src, exe)
+    icon = contents / "Resources" / "Bellwater.icns"
+    icon.parent.mkdir()
+    png = (ROOT / "assets" / "bellwater.png").read_bytes()
+    assert struct.unpack(">II", png[16:24]) == (256, 256)
+    icon.write_bytes(struct.pack(">4sI4sI", b"icns", len(png) + 16, b"ic08", len(png) + 8) + png)
+    (contents / "Info.plist").write_bytes(
+        plistlib.dumps(
+            {
+                "CFBundleDisplayName": "The World After Us",
+                "CFBundleName": "The World After Us",
+                "CFBundleIdentifier": "com.coledexter.worldafterus",
+                "CFBundleIconFile": icon.name,
+                "CFBundleExecutable": exe.name,
+                "CFBundleVersion": version,
+                "CFBundleShortVersionString": version,
+                "CFBundlePackageType": "APPL",
+                "CFBundleInfoDictionaryVersion": "6.0",
+                "NSHighResolutionCapable": True,
+            }
+        )
+    )
+    if native:
+        # No developer identity, Apple service or credentials. Ad hoc only.
+        subprocess.run(
+            ["codesign", "--force", "--timestamp=none", "--sign", "-", bundle], check=True
+        )
+    return exe
+
+
 def package(args):
     fonts.check()
     rust = command("rustc", "-vV")
@@ -52,8 +90,11 @@ def package(args):
     with tempfile.TemporaryDirectory() as folder:
         root = Path(folder) / tag
         root.mkdir()
-        exe = root / binary
-        shutil.copy2(src, exe)
+        if "apple" in target:
+            exe = mac_bundle(root, src, version, target == host)
+        else:
+            exe = root / binary
+            shutil.copy2(src, exe)
         if "linux" in target:
             subprocess.run(["strip", "--strip-unneeded", exe], check=True)
         if "windows-gnu" in target:
@@ -65,16 +106,19 @@ def package(args):
         shutil.copy2(doc / "COPYRIGHT-library.html", root)
         for item in ["MIT.txt", "Apache-2.0.txt"]:
             shutil.copy2(doc / "licenses" / item, root / ("Rust-" + item))
-        build = f"The World After Us {version}\n{target}\n{revision}\n{rust}\n\n{sha256(exe)}  {binary}\n"
+        build = f"The World After Us {version}\n{target}\n{revision}\n{rust}\n\n{sha256(exe)}  {exe.relative_to(root).as_posix()}\n"
         (root / "BUILD.txt").write_bytes(build.encode())
         if "windows" in target:
             (root / "Start in Low.cmd").write_bytes(
-                b'@echo off\r\nstart "" "%~dp0world-after-us.exe" --low --windowed --size 960x540\r\n')
-        files = sorted(root.iterdir())
+                b'@echo off\r\nstart "" "%~dp0world-after-us.exe" --low --windowed --size 960x540\r\n'
+            )
+        files = sorted(p for p in root.rglob("*") if p.is_file())
         with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as z:
             for path in files:
                 # Make packaging of the same binary independent of mtimes and umask.
-                info = zipfile.ZipInfo(f"{tag}/{path.name}", (2026, 1, 1, 0, 0, 0))
+                info = zipfile.ZipInfo(
+                    f"{tag}/{path.relative_to(root).as_posix()}", (2026, 1, 1, 0, 0, 0)
+                )
                 info.create_system = 3
                 info.external_attr = (0o100755 if path == exe else 0o100644) << 16
                 info.compress_type = zipfile.ZIP_DEFLATED
@@ -85,19 +129,29 @@ def package(args):
         print(f"Executable / {exe.stat().st_size} bytes / {sha256(exe)}")
         with zipfile.ZipFile(archive) as z:
             z.extractall(Path(folder) / "unpacked")
-        restored = Path(folder) / "unpacked" / tag / binary
+        restored = Path(folder) / "unpacked" / tag / exe.relative_to(root)
         restored.chmod(0o755)
         if sha256(restored) != sha256(exe):
             raise RuntimeError("Incorrect extracted binary")
         if target == host:
+            if "apple" in target:
+                subprocess.run(
+                    ["codesign", "--verify", "--strict", restored.parents[2]], check=True
+                )
             clean = dict(os.environ, WORLD_AFTER_US_HOME=str(Path(folder) / "visitor"))
-            subprocess.run([restored, "--verify"], cwd=restored.parent, env=clean,
-                           check=True, timeout=120)
+            subprocess.run(
+                [restored, "--verify"], cwd=restored.parent, env=clean, check=True, timeout=120
+            )
             print("Extracted executable passed --verify")
             if args.display_test:
                 path = out / "bellwater.png"
-                subprocess.run([restored, "--low", "--size", "800x450", "--capture", path],
-                               cwd=restored.parent, env=clean, check=True, timeout=180)
+                subprocess.run(
+                    [restored, "--low", "--size", "800x450", "--capture", path],
+                    cwd=restored.parent,
+                    env=clean,
+                    check=True,
+                    timeout=180,
+                )
                 if not path.read_bytes().startswith(b"\x89PNG") or path.stat().st_size < 30_000:
                     raise RuntimeError("Empty or missing window readback")
                 print("Extracted executable rendered a window and saved a PNG")

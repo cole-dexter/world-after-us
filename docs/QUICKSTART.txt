@@ -1,9 +1,10 @@
 THE WORLD AFTER US
 Bellwater  /  A coastal district for one visitor
 
-Unpack the folder. Open world-after-us.exe on Windows or run ./world-after-us
-on Linux. Everything in the scene is embedded. There is no login, network
-requirement, music or scoring. Allow a moment for the first shaders to compile.
+Unpack the folder. Open world-after-us.exe on Windows or The World After Us.app
+on an Apple silicon Mac. On Linux, run ./world-after-us. Everything in the
+scene is embedded. There is no login, network requirement, music or scoring.
+Allow a moment for the first shaders to compile.
 
 Stand on the rails, press J and wait for the street to settle. C compares
 this moment to the first afternoon. C again takes you back. For six guided
@@ -37,8 +38,11 @@ on macOS. Screenshots go in captures inside this directory.
 
 For a smaller window, start the application with --low --windowed --size 960x540.
 A hardware graphics driver is recommended. On Linux use an X11 or XWayland
-desktop with Vulkan and libudev. This unsigned review build is provided for
-testing. The simulation illustrates possibilities, not a structural prediction.
+desktop with Vulkan and libudev. Review builds lack a publisher signature and
+Apple notarization, so your operating system may warn or prevent opening.
+Check the ZIP checksum and provenance before you run it.
+
+This simulation illustrates possible changes. It cannot predict real failures.
 
 Source, build instructions and limitations
 https://github.com/cole-dexter/world-after-us

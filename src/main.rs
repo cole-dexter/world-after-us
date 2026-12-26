@@ -71,7 +71,7 @@ fn main() -> AppExit {
             ..default()
         }))
         .add_plugins((light::Atmospherics, air::Air))
-        .add_systems(Startup, (world::init, hud::init))
+        .add_systems(Startup, (world::init, hud::init, window_icon))
         .add_systems(
             Update,
             (
@@ -86,4 +86,22 @@ fn main() -> AppExit {
                 .chain(),
         )
         .run()
+}
+
+// Window handles live on the main thread. The emblem is embedded so a shortcut
+// or a file manager can launch the application from any working directory.
+fn window_icon(_main: bevy::ecs::system::NonSendMarker) {
+    let image = ::image::load_from_memory_with_format(
+        include_bytes!("../assets/bellwater.png"),
+        ::image::ImageFormat::Png,
+    )
+    .expect("embedded emblem")
+    .into_rgba8();
+    let (w, h) = image.dimensions();
+    let icon = ::winit::window::Icon::from_rgba(image.into_raw(), w, h).expect("RGBA icon");
+    bevy::winit::WINIT_WINDOWS.with_borrow(|windows| {
+        for window in windows.windows.values() {
+            window.set_window_icon(Some(icon.clone()));
+        }
+    });
 }
