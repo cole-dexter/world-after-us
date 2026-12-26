@@ -10,17 +10,19 @@
 
 ## Explore Bellwater
 
-The images below show the **development build**. [Compare sunlight, rain and the waterfront](docs/LIGHTING.md) or [see the v0.1.0 gallery](docs/GALLERY.md). The downloads and walkthrough above are for v0.1.0, which stops at year 500.
+The images below show the **development build**. [Compare the new scanned materials](docs/SCANS.md) or [see the v0.1.0 gallery](docs/GALLERY.md). The downloads and walkthrough above are for v0.1.0, which stops at year 500.
 
-![Sun falling across the tram tracks and the bakery on Tideway](docs/images/light/spring.png)
+![Sun falling across the tram tracks and the bakery on Tideway](docs/images/scans/tideway.png)
 
 Walk a fictional harbor district in the first afternoon after everyone has gone. Fly above the clock tower or keep a camera fixed on one street for a thousand years. There is no protagonist, score or emergency. The only thing to do is look, leave time running, and look again.
 
-![A century later the rail bed is a meadow, the buildings are open and trees fill the gaps](docs/images/light/century.png)
+![Eighty years later, rain glints through the ferns between the rails](docs/images/scans/tideway-80.png)
 
-*Same camera, same seed, same spring afternoon, one hundred years apart. Both images came from the native desktop window.* [See the same street at year 1,000](docs/images/light/forest.png) · [Follow the stages of decay](docs/DECAY.md) · [Winter and close-up views](docs/COMPARISON.md)
+*Same camera, same seed, same spring afternoon, eighty years apart. Both images came from the native desktop window.* [See the earlier lighting study and year 1,000](docs/LIGHTING.md) · [Follow the stages of decay](docs/DECAY.md) · [Winter and close-up views](docs/COMPARISON.md)
 
-In the [development build](docs/BUILD.md), press **P** to switch from **Balanced** to **High** for soft shadows, contact shadows, volumetric fog and screen-space reflections. [View a full HD capture](docs/images/light/shadows.png).
+Near the ochre car, look for pitting in the paint and wear across the tyre tread. On the cinema wall, rain darkens the cracked plaster. After the trees take root, watch for fallen branches among the ferns. [See the CC0 scans and photographs behind these surfaces](docs/CREDITS.md#photographic-material-sources).
+
+In the [development build](docs/BUILD.md), press **P** to switch from **Balanced** to **High** for depth in the mortar joints, soft shadows, volumetric fog and screen-space reflections. [View a full HD capture](docs/images/scans/high.png).
 
 ## Take a first walk
 
