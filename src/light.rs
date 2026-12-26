@@ -73,7 +73,7 @@ fn setup(
             far: 1050.,
             ..default()
         }),
-        Tonemapping::TonyMcMapface,
+        Tonemapping::SomewhatBoringDisplayTransform,
         ColorGrading {
             global: ColorGradingGlobal {
                 post_saturation: 1.19,
