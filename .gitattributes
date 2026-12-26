@@ -8,3 +8,6 @@ assets/fonts/* -text
 assets/fonts/*-OFL.txt -whitespace
 
 *.jpg binary
+# Poly Haven glTF files and buffers are pinned byte for byte.
+assets/scans/objects/**/*.gltf -text
+assets/scans/objects/**/*.bin binary

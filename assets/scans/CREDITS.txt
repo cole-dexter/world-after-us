@@ -16,5 +16,24 @@ https://polyhaven.com/a/forest_leaves_02
 Kloofendal 48d Partly Cloudy (Pure Sky)  /  Greg Zaal, Jarod Guest
 https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky
 
-Surface colors and normal strength are adjusted by the renderer. The
-upper hemisphere of the HDR panorama supplies a moving cloud mask.
+Worn Cracked Plaster  /  Amal Kumar
+https://polyhaven.com/a/worn_cracked_plaster
+Stone Brick Wall 001  /  Dimitrios Savva, Rico Cilliers
+https://polyhaven.com/a/stone_brick_wall_001
+Plaster Brick 01  /  Rob Tuytel
+https://polyhaven.com/a/plaster_brick_01
+Green Metal Rust  /  Rob Tuytel
+https://polyhaven.com/a/green_metal_rust
+Rusty Metal 02  /  Rob Tuytel
+https://polyhaven.com/a/rusty_metal_02
+Old Tyre  /  MP
+https://polyhaven.com/a/old_tyre
+Dry Branches Medium 01  /  Rico Cilliers
+https://polyhaven.com/a/dry_branches_medium_01
+
+The renderer tints the surface maps and repacks height, normal and
+roughness data. The upper hemisphere of the HDR panorama supplies a
+moving cloud mask. The two glTF exports retain the original geometry,
+UV coordinates and textures. The game fits the tyres to its own rims
+and places individual branches from the set in litter-rich cells.
+The separate foliage notice lists the sources for plant cutouts.

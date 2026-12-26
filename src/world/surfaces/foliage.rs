@@ -1,12 +1,63 @@
-//! Two small atlases drawn at startup. Each crown tile is a shoot, with
-//! the stem at bottom centre. Branches fan out from actual limb tips.
+//! At startup, resample leaves, pine shoots, grass and fronds from CC0
+//! model textures. The same two atlases supply every tree and understory
+//! mesh, so a new specimen doesn't mean an extra draw per tree.
 use super::super::mesh::Rng;
-use super::image;
-use bevy::{math::vec2, prelude::*};
+use super::{image, jpeg};
+use bevy::{
+    math::{vec2, vec3},
+    prelude::*,
+};
 use std::f32::consts::TAU;
 
 const TILE: usize = 512;
 const SIDE: usize = TILE * 2;
+const SOURCE: usize = 1024;
+
+struct Sheet {
+    rgb: Vec<u8>,
+    alpha: Vec<u8>,
+}
+
+macro_rules! sheet {
+    ($name:literal) => {{
+        let read = |bytes: &[u8]| jpeg(bytes, SOURCE, SOURCE);
+        Sheet {
+            rgb: read(include_bytes!(concat!(
+                "../../../assets/scans/foliage/",
+                $name,
+                "_diff_1k.jpg"
+            ))),
+            alpha: read(include_bytes!(concat!(
+                "../../../assets/scans/foliage/",
+                $name,
+                "_alpha_1k.jpg"
+            ))),
+        }
+    }};
+}
+
+/// Crops avoid unrelated UV islands, including opaque padding. Anchor
+/// the petiole at the stem even when the leaf is asymmetric.
+struct Specimen<'a> {
+    sheet: &'a Sheet,
+    origin: Vec2,
+    span: Vec2,
+    offset: f32,
+    reference: Vec3,
+}
+
+impl Sheet {
+    fn specimen(&self, bounds: [u32; 4], root: f32, reference: Vec3) -> Specimen<'_> {
+        let [left, top, right, bottom] = bounds.map(|v| v as f32);
+        Specimen {
+            sheet: self,
+            origin: vec2(left, bottom),
+            span: vec2(right - left, top - bottom),
+            offset: (root - left) / (right - left),
+            reference,
+        }
+    }
+}
 
 struct Brush {
     pixels: Vec<u8>,
@@ -18,16 +69,87 @@ fn perp(v: Vec2) -> Vec2 {
 }
 
 impl Brush {
-    /// Tapered segments for stalks and blades. A leaf has a pointed tip,
-    /// asymmetric halves, a pale central vein and faint branching veins.
-    fn stroke(&mut self, a: Vec2, b: Vec2, base: f32, end: f32, tone: f32, leaf: bool) {
+    fn select(&mut self, slot: usize) {
+        self.origin = UVec2::new((slot % 2) as u32, (slot / 2) as u32) * TILE as u32;
+    }
+
+    fn paint(&mut self, x: u32, y: u32, color: Vec3, opacity: f32) {
+        let i = (((y + self.origin.y) as usize) * SIDE + (x + self.origin.x) as usize) * 4;
+        let alpha = (opacity * 255.) as u8;
+        if alpha == 0 || (alpha < self.pixels[i + 3] && alpha < 146) {
+            return;
+        }
+        self.pixels[i..i + 4].copy_from_slice(&[
+            color.x as u8,
+            color.y as u8,
+            color.z as u8,
+            alpha,
+        ]);
+    }
+
+    /// Project from stem to tip. Signed width mirrors the individual
+    /// leaflet. Average four premultiplied samples per texel to avoid
+    /// pulling black borders into needles and serrated leaf edges.
+    fn stamp(&mut self, leaf: &Specimen, a: Vec2, b: Vec2, width: f32, tone: f32) {
+        let d = b - a;
+        if d.length_squared() < 0.0001 {
+            return;
+        }
+        let x_axis = perp(d.normalize()) * width;
+        let base = a - x_axis * leaf.offset;
+        let top = base + d;
+        let lo = (base.min(top) + x_axis.min(Vec2::ZERO))
+            .max(Vec2::splat(3.))
+            .as_uvec2();
+        let hi = (base.max(top) + x_axis.max(Vec2::ZERO))
+            .ceil()
+            .min(Vec2::splat(TILE as f32 - 3.))
+            .as_uvec2();
+        let u = x_axis / x_axis.length_squared();
+        let v = d / d.length_squared();
+        let du = vec2(u.x, v.x) * 0.25;
+        let dv = vec2(u.y, v.y) * 0.25;
+        for y in lo.y..hi.y {
+            for x in lo.x..hi.x {
+                let delta = vec2(x as f32 + 0.5, y as f32 + 0.5) - base;
+                let uv = vec2(delta.dot(u), delta.dot(v));
+                let mut rgb = Vec3::ZERO;
+                let mut alpha = 0.;
+                for p in [uv - du - dv, uv + du - dv, uv - du + dv, uv + du + dv] {
+                    if p.min_element() < 0. || p.max_element() >= 1. {
+                        continue;
+                    }
+                    let at = (leaf.origin + p * leaf.span).as_uvec2();
+                    let i = (at.y as usize * SOURCE + at.x as usize) * 3;
+                    let mask = leaf.sheet.alpha[i] as f32 / 255.;
+                    let c = &leaf.sheet.rgb[i..];
+                    alpha += mask;
+                    rgb += vec3(c[0] as f32, c[1] as f32, c[2] as f32) * mask;
+                }
+                // Ignore weak JPEG ringing in the black matte. Since RGB
+                // survives the mip reduction, leave those texels neutral.
+                if alpha < 0.44 {
+                    continue;
+                }
+                // The vertex palette supplies chlorophyll and autumn
+                // colour. Retain local veins, weathering and hue shifts.
+                let local = rgb / alpha - leaf.reference;
+                let luma = local.dot(vec3(0.21, 0.72, 0.07));
+                let relief = Vec3::splat(luma).lerp(local, 0.63);
+                let tint = vec3(1.01, 1., 0.92) * tone + relief * 2.05;
+                self.paint(x, y, tint, alpha * 0.25);
+            }
+        }
+    }
+
+    fn stem(&mut self, a: Vec2, b: Vec2, r: f32, shade: f32) {
         let span = b - a;
         let len = span.length();
         if len < 0.01 {
             return;
         }
         let along = span / len;
-        let margin = Vec2::splat(base.max(end) + 1.);
+        let margin = Vec2::splat(r + 1.);
         let lo = (a.min(b) - margin).max(Vec2::splat(3.)).as_uvec2();
         let hi = (a.max(b) + margin)
             .min(Vec2::splat(TILE as f32 - 3.))
@@ -39,62 +161,34 @@ impl Brush {
                 if !(0. ..=1.).contains(&u) {
                     continue;
                 }
-                let width = if leaf {
-                    let blade = u * (1. - u) * (4.4 - u);
-                    let tooth = 0.96 + 0.045 * (u * 13.).fract();
-                    base * (blade * 0.7 + blade.sqrt() * 0.3) * tooth
-                } else {
-                    base + (end - base) * u
-                };
+                let width = r.lerp((r * 0.47).max(0.75), u);
                 let dist = delta.dot(perp(along));
-                let alpha = width + 0.7 - dist.abs();
-                if alpha <= 0. {
-                    continue;
-                }
-                let w = dist / width.max(0.9);
-                let (shade, warm) = if leaf {
-                    let rib = ((u - w.abs() * 0.24 + 1.) * 6.).fract();
-                    let vein = if dist.abs() < 0.82 {
-                        0.22
-                    } else if rib < 0.14 {
-                        0.067
-                    } else {
-                        0.
-                    };
-                    (0.86 + 0.23 * u + vein - w * 0.26 - 0.08 * w.abs(), u * 0.14)
-                } else {
-                    (0.97 - 0.19 * w + u * 0.074, 0.056)
-                };
-                let value = tone * shade;
-                let i = (((y + self.origin.y) as usize) * SIDE + (x + self.origin.x) as usize) * 4;
-                let opacity = (alpha * 255.) as u8;
-                if opacity < self.pixels[i + 3] && opacity < 146 {
-                    continue;
-                }
-                self.pixels[i..i + 4].copy_from_slice(&[
-                    (value * (0.95 + warm)) as u8,
-                    value as u8,
-                    (value * (1. - warm)) as u8,
-                    opacity,
-                ]);
+                let color = vec3(1.15, 0.93, 0.75) * shade * (1. - 0.19 * dist / width);
+                self.paint(x, y, color, width + 0.7 - dist.abs());
             }
         }
     }
 
-    fn stem(&mut self, a: Vec2, b: Vec2, r: f32, shade: f32) {
-        self.stroke(a, b, r, (r * 0.47).max(0.75), shade, false);
-    }
-
-    /// Alternating leaf pairs, with smaller leaves on the growing tip.
-    fn twig(&mut self, rng: &mut Rng, a: Vec2, b: Vec2, slot: usize, light: f32) {
+    fn twig(
+        &mut self,
+        rng: &mut Rng,
+        a: Vec2,
+        b: Vec2,
+        slot: usize,
+        light: f32,
+        samples: &[Specimen],
+    ) {
         self.stem(a, b, 1.45, light * 0.57);
         let dir = (b - a).normalize_or_zero();
+        if slot == 2 {
+            self.stamp(&samples[0], a, b + dir * 46., 51., light);
+            return;
+        }
         let (leaves, len, width) = match slot {
-            1 => (10, 38., 5.1),
-            2 => (18, 26., 2.34),
-            3 => (7, 31., 8.6),
-            4 => (10, 29., 9.6), // denser ground shrubs and ivy
-            _ => (7, 34., 8.3),
+            1 => (10, 43., 13.),
+            3 => (7, 39., 23.),
+            4 => (8, 34., 23.),
+            _ => (7, 41., 20.),
         };
         for j in 0..leaves {
             let t = (j as f32 + rng.range(0.17, 0.87)) / leaves as f32;
@@ -104,20 +198,13 @@ impl Brush {
             let d = dir * rotate.cos() + perp(dir) * rotate.sin();
             let size = (1.13 - 0.24 * t) * rng.range(0.72, 1.18);
             let q = p + d * len * size;
-            // Keep flecks of light on individual leaves rather than
-            // bleaching a whole spray when a neighbouring branch is bright.
-            let tone = light * (0.71 + 0.64 * rng.f().powi(2));
-            if slot == 2 {
-                self.stroke(p, q, width * size, 0.34, tone, false);
-            } else {
-                self.stroke(p, q, width * size, 0., tone, true);
-            }
+            let tone = light * (0.73 + 0.59 * rng.f().powi(2));
+            self.stamp(&samples[j % samples.len()], p, q, width * size * side, tone);
         }
     }
-
     /// Four branching habits, with narrower drooping willow blades and
     /// dense combs of evergreen needles alongside two broadleaf varieties.
-    fn shoot(&mut self, rng: &mut Rng, slot: usize) {
+    fn shoot(&mut self, rng: &mut Rng, slot: usize, samples: &[Specimen]) {
         let root = vec2(256., 507.);
         let tip = vec2(rng.range(211., 306.), 64.);
         let curve = rng.range(-35., 35.);
@@ -148,78 +235,88 @@ impl Brush {
                 let sign = if k % 2 == 0 { -1. } else { 1. };
                 let end = (start + vec2(side * rng.range(21., 76.), sign * rng.range(24., 68.)))
                     .clamp(Vec2::splat(44.), Vec2::splat(468.));
-                self.twig(rng, start, end, slot, light * (0.91 + t * 0.19));
+                self.twig(rng, start, end, slot, light * (0.91 + t * 0.19), samples);
             }
         }
-        self.twig(rng, point(0.83), tip, slot, 232.);
+        self.twig(rng, point(0.83), tip, slot, 232., samples);
     }
 
     fn meadow(&mut self, rng: &mut Rng) {
-        // Swept blades. Tall culms bear alternating spikelets. Broad
-        // foreground blades shade the darker stems behind them.
-        for j in 0..106 {
-            let a = vec2(rng.range(93., 419.), 508.);
-            let seed = j % 12 == 0;
-            let h = if seed {
-                rng.range(330., 423.)
-            } else {
-                rng.range(86., 398.)
-            };
-            let lean = (a.x - 256.) * 0.54 + rng.range(-114., 114.);
-            let w = if seed { 1.68 } else { rng.range(1.73, 4.9) };
-            let light = if seed { 241. } else { rng.range(142., 236.) };
-            let mut p = a;
-            for k in 1..=7 {
-                let t = k as f32 / 7.;
-                let z = if seed { 0. } else { 0.28 * t * t };
-                let q = vec2((a.x + lean * t * t).clamp(9., 503.), a.y - h * t * (1. - z));
-                let radius = |u: f32| w * (1. - u * u * 0.95);
-                self.stroke(
-                    p,
-                    q + (q - p).normalize_or_zero(),
-                    radius(t - 1. / 7.),
-                    radius(t),
-                    light * (0.57 + t * 0.51),
-                    false,
-                );
-                p = q;
-            }
-            if seed {
-                let dir = vec2(lean * 0.41, -h).normalize();
-                self.stem(p, p + dir * 52., 1.36, light);
-                for i in 0..10 {
-                    let node = p + dir * (i as f32 * 5.);
-                    let spike = perp(dir) * if i % 2 == 0 { 8. } else { -8. };
-                    self.stroke(node, node + dir * 15. + spike, 2.64, 0., light, true);
-                }
-            }
+        self.select(0);
+        let grass = sheet!("grass_medium_01");
+        let tufts = [
+            grass.specimen([192, 759, 497, 905], 336., vec3(78., 86., 37.)),
+            grass.specimen([601, 771, 813, 878], 710., vec3(82., 86., 42.)),
+        ];
+        // Tall blades sit behind two shorter, outward-leaning clumps.
+        for (index, (x, lean, height, width, tone)) in [
+            (241., -6., 367., 425., 165.),
+            (182., -44., 229., 278., 199.),
+            (331., 22., 206., -298., 189.),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            self.stamp(
+                &tufts[index % 2],
+                vec2(x, 506.),
+                vec2(x + lean, 506. - height),
+                width,
+                tone,
+            );
+        }
+        // The panicle at the top right of the source grows from a
+        // stalk which emerges near its left edge. Mirror some culms.
+        let plume = grass.specimen([935, 16, 1008, 222], 947., vec3(114., 115., 89.));
+        for i in 0..8 {
+            let p = vec2(rng.range(110., 399.), 506.);
+            let tip = p + vec2(rng.range(-72., 72.), rng.range(-477., -355.));
+            let neck = p.lerp(tip, rng.range(0.59, 0.72));
+            self.stem(p, neck, 1.51, 172.);
+            let width = rng.range(44., 66.) * if i % 2 == 0 { 1. } else { -1. };
+            self.stamp(&plume, neck, tip, width, 219.);
         }
     }
 
     fn fern(&mut self, rng: &mut Rng) {
-        for j in 0..9 {
-            let x = j as f32 / 4. - 1.;
-            let a = vec2(255., 506.);
-            let width = 209. * x;
-            let height = (1. - 0.52 * x.abs()) * rng.range(388., 482.);
-            let mut prev = a;
-            for i in 1..=14 {
-                let t = i as f32 / 14.;
-                let b = a + vec2(
-                    width * t,
-                    -height * t * (1.22 - 0.32 * t - 0.32 * t * x.abs()),
-                );
-                self.stem(prev, b, 3.1 - t * 1.64, 139. + 82. * t);
-                let dir = (b - prev).normalize();
-                prev = b;
-                if i <= 2 {
-                    continue;
-                }
-                for side in [-1., 1.] {
-                    let len = (1.18 - t) * 53.;
-                    let q = b + (perp(dir) * side + dir * 0.84) * len;
-                    self.stroke(b, q, 9.6 - 3.3 * t, 0., rng.range(156., 240.), true);
-                }
+        self.select(2);
+        let fern = sheet!("fern_02");
+        let fronds = [
+            fern.specimen([85, 108, 245, 972], 172., vec3(66., 80., 31.)),
+            fern.specimen([314, 20, 474, 784], 418., vec3(72., 87., 36.)),
+            fern.specimen([517, 517, 653, 990], 591., vec3(76., 96., 26.)),
+        ];
+        for j in 0..11 {
+            let x = j as f32 / 5. - 1.;
+            let root = vec2(255. + x * 28., 506.);
+            let h = (1. - 0.63 * x.abs()) * rng.range(364., 465.);
+            let tip = root + vec2(186. * x, -h);
+            let width = rng.range(71., 104.) * if j % 2 == 0 { 1. } else { -1. };
+            let light = rng.range(159., 229.);
+            self.stamp(&fronds[j % 3], root, tip, width, light);
+        }
+    }
+
+    fn shrub(&mut self, rng: &mut Rng, bush: bool, samples: &[Specimen]) {
+        self.select(if bush { 1 } else { 3 });
+        let root = if bush {
+            vec2(256., 503.)
+        } else {
+            Vec2::splat(256.)
+        };
+        for j in 0..19 {
+            let (s, c) = (TAU * j as f32 / 19.).sin_cos();
+            let b = if bush {
+                vec2(rng.range(87., 425.), rng.range(63., 344.))
+            } else {
+                root + vec2(c, s) * rng.range(116., 200.)
+            };
+            self.stem(root, b, 2.74, 119.);
+            for k in 1..=5 {
+                let p = root.lerp(b, k as f32 / 5.);
+                let (s, c) = rng.range(0., TAU).sin_cos();
+                let q = (p + vec2(c, s) * 79.).clamp(Vec2::splat(52.), Vec2::splat(460.));
+                self.twig(rng, p, q, 4, 184., samples);
             }
         }
     }
@@ -231,40 +328,35 @@ pub(super) fn foliage(tree: bool) -> Image {
         origin: UVec2::ZERO,
     };
     let mut rng = Rng(948);
-    for slot in 0..4 {
-        brush.origin = UVec2::new((slot % 2) as u32, (slot / 2) as u32) * TILE as u32;
-        if tree {
-            brush.shoot(&mut rng, slot);
-        } else {
-            match slot {
-                0 => brush.meadow(&mut rng),
-                2 => brush.fern(&mut rng),
-                _ => {
-                    let bush = slot == 1;
-                    let root = if bush {
-                        vec2(256., 503.)
-                    } else {
-                        Vec2::splat(256.)
-                    };
-                    for j in 0..19 {
-                        let (s, c) = (TAU * j as f32 / 19.).sin_cos();
-                        let b = if bush {
-                            vec2(rng.range(87., 425.), rng.range(63., 344.))
-                        } else {
-                            root + vec2(c, s) * rng.range(116., 200.)
-                        };
-                        brush.stem(root, b, 2.74, 119.);
-                        for k in 1..=5 {
-                            let p = root.lerp(b, k as f32 / 5.);
-                            let (s, c) = rng.range(0., TAU).sin_cos();
-                            let q =
-                                (p + vec2(c, s) * 79.).clamp(Vec2::splat(52.), Vec2::splat(460.));
-                            brush.twig(&mut rng, p, q, 4, 184.);
-                        }
-                    }
-                }
+    let shrub = sheet!("shrub_01");
+    let heart = [
+        shrub.specimen([434, 0, 711, 373], 602., vec3(110., 137., 57.)),
+        shrub.specimen([55, 76, 208, 306], 144., vec3(155., 147., 57.)),
+    ];
+    if tree {
+        {
+            let tree = sheet!("island_tree_01_leaves");
+            let blades = [
+                tree.specimen([15, 16, 156, 410], 96., vec3(84., 99., 32.)),
+                tree.specimen([163, 16, 350, 401], 282., vec3(66., 81., 24.)),
+                tree.specimen([520, 40, 673, 371], 610., vec3(83., 93., 28.)),
+            ];
+            for slot in [0, 1] {
+                brush.select(slot);
+                brush.shoot(&mut rng, slot, &blades);
             }
         }
+        let pine = sheet!("pine_tree_01_twig");
+        let twig = pine.specimen([31, 38, 228, 350], 136., vec3(81., 80., 53.));
+        brush.select(2);
+        brush.shoot(&mut rng, 2, &[twig]);
+        brush.select(3);
+        brush.shoot(&mut rng, 3, &heart);
+    } else {
+        brush.meadow(&mut rng);
+        brush.shrub(&mut rng, true, &heart);
+        brush.fern(&mut rng);
+        brush.shrub(&mut rng, false, &heart);
     }
     image(SIDE, brush.pixels, false, true)
 }

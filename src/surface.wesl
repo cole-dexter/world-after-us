@@ -177,6 +177,15 @@ fn respond(pbr: ptr<function, PbrInput>) {
         let patina = grain(wall*3.3)*0.7 + grain(wall*18.7)*0.3;
         (*pbr).material.perceptual_roughness += (patina-0.57)*0.35;
         tint *= 0.82 + patina * 0.35;
+    } else if family == 8.0 {
+        // Road grime dulls the skirt. StandardMaterial supplies the clear coat.
+        let grime = (1.0-smoothstep(0.12,0.74,p.y)) * grain(wall*12.4);
+        tint *= mix(vec3<f32>(1.0),vec3<f32>(0.62,0.52,0.44),grime);
+        (*pbr).material.perceptual_roughness += grime*0.31 - film*0.08;
+        mirror = (0.39+film*0.23)*(1.0-grime);
+    } else if family == 9.0 {
+        tint *= 1.0-film*0.28;
+        (*pbr).material.perceptual_roughness *= 1.0-film*0.27;
     }
     if mirror>0.055 && detail>0.0 {
         let dir = reflect(-(*pbr).V, (*pbr).N);

@@ -1,6 +1,7 @@
 //! Small mesh writer for the district's architectural vocabulary. Coordinates
 //! are local to the current frame. One indexed mesh per material per batch,
 //! including all the tiny parts (no entity or draw per window or brick).
+mod objects;
 use bevy::{
     asset::RenderAssetUsages,
     math::{Affine3A, vec2, vec3},
@@ -29,10 +30,17 @@ pub enum Finish {
     Sign,
     Bark,
     Snow,
+    Render,
+    Ashlar,
+    Spall,
+    Enamel,
+    Oxide,
+    Rubber,
+    Deadwood,
 }
-pub const FINISHES: [Finish; 16] = [
+pub const FINISHES: [Finish; 23] = [
     Stone, Brick, Road, Metal, Glass, Water, Pane, Shade, Leaf, Herb, Moss, Pond, Evergreen, Sign,
-    Bark, Snow,
+    Bark, Snow, Render, Ashlar, Spall, Enamel, Oxide, Rubber, Deadwood,
 ];
 use Finish::*;
 
@@ -120,6 +128,10 @@ impl Canvas {
         }
         let scale = match f {
             Brick => 1.44,
+            Ashlar => 2.5,
+            Spall => 2.7,
+            Render => 1.8,
+            Enamel | Oxide => 1.,
             Bark => 1.,
             Stone => 2.,
             Road => 2.08,

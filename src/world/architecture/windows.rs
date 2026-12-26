@@ -81,6 +81,58 @@ impl Grid {
         self.span * ((i as f32 + 0.5) / self.count as f32 - 0.5)
     }
 
+    /// Painted louvres sit proud of the damp backing. Hinges loosen and
+    /// individual slats disappear before the frame loses its purchase.
+    pub fn shutters(&self, m: &mut Canvas, wall: &Wall, p: Vec3, key: u64) {
+        let rot = wall.b.rot;
+        for side in [-1., 1.] {
+            let id = hash(key ^ if side > 0. { 79 } else { 122 });
+            if rot > 0.41 + 0.47 * sample(id) {
+                continue;
+            }
+            let angle = 0.04 + sample(id ^ 391).powi(5) * (0.56 + rot * 0.95);
+            let hinge = p + vec3((self.width * 0.5 + 0.073) * side, 0., 0.082);
+            let paint = wall.front.paint.lerp(ink(0x866347), rot * 0.65);
+            for y in [-0.61, 0.61] {
+                m.ledge(
+                    Metal,
+                    hinge + vec3(0., y, -0.039),
+                    vec3(0.063, 0.089, 0.105),
+                    wall.front.iron,
+                );
+            }
+            m.local(hinge, Quat::from_rotation_y(-side * angle), |m| {
+                let center = Vec3::X * (side * 0.204);
+                m.block(Stone, center, vec3(0.408, self.height, 0.06), paint * 0.48);
+                for dir in [-1., 1.] {
+                    let stile = center + vec3(dir * 0.179, 0., 0.034);
+                    m.front(Stone, stile, 0.05, self.height, paint * 1.14);
+                }
+                for j in 0..14 {
+                    if rot * 0.59 > sample(id ^ (j + 144)) + 0.012 {
+                        continue;
+                    }
+                    let y = (j as f32 - 6.5) * 0.126;
+                    let at = center + vec3(0., y, 0.056);
+                    m.gradient(
+                        Stone,
+                        points(at, Vec3::X * 0.31, vec3(0., 0.106, -0.048)),
+                        [paint * 1.28, paint * 1.28, paint * 0.82, paint * 0.82],
+                    );
+                }
+                for y in [-0.87, 0., 0.87] {
+                    m.front(
+                        Stone,
+                        center + vec3(0., y, 0.084),
+                        0.396,
+                        0.079,
+                        paint * 1.31,
+                    );
+                }
+            });
+        }
+    }
+
     // Cracks and patches must stay on masonry even when seen from the side.
     pub fn solid(&self, p: Vec3, radius: Vec3) -> bool {
         p.y - radius.y > self.base
@@ -119,6 +171,11 @@ impl Grid {
         } else {
             0.94
         };
+        let low = if floor == 0. {
+            masonry::plinth(m, wall)
+        } else {
+            floor
+        };
         band(
             m,
             -edge,
@@ -134,7 +191,7 @@ impl Grid {
             let mut rng = Rng(hash(wall.key ^ (floor as u64 * 77 + i)));
             let wet = grime * rng.range(0.35, 0.84);
             band(m, left, right, bot, head, [0.98, 0.85, 0.79, 0.89]);
-            band(m, left, right, floor, bot, [foot, foot, 0.85, 0.98]);
+            band(m, left, right, low, bot, [foot, foot, 0.85, 0.98]);
             left = x + self.width * 0.5;
             // Rain runs down from either end of the sill. Concentrate it
             // into two unequal streaks and feather them towards the ground.
@@ -142,19 +199,12 @@ impl Grid {
             let z = left - rng.range(0.05, 0.23);
             let dark = (0.46 - 0.48 * wet).max(0.12);
             let light = 0.68 - 0.18 * wet;
-            band(
-                m,
-                right,
-                a,
-                floor,
-                bot,
-                [foot, foot - 0.29 * wet, dark, 0.5],
-            );
+            band(m, right, a, low, bot, [foot, foot - 0.29 * wet, dark, 0.5]);
             band(
                 m,
                 a,
                 z,
-                floor,
+                low,
                 bot,
                 [foot - 0.14 * wet, foot, light, light * 0.9],
             );
@@ -162,13 +212,13 @@ impl Grid {
                 m,
                 z,
                 left,
-                floor,
+                low,
                 bot,
                 [foot, foot - 0.23 * wet, dark, light * 0.54],
             );
         }
         band(m, left, edge, bot, head, [0.98, 0.73, 0.65, 0.84]);
-        band(m, left, edge, floor, bot, [foot, foot * 0.72, 0.73, 0.98]);
+        band(m, left, edge, low, bot, [foot, foot * 0.72, 0.73, 0.98]);
     }
 
     pub fn draw(&self, m: &mut Canvas, wall: &Wall, p: Vec3, key: u64) {
@@ -290,14 +340,14 @@ impl Grid {
         let dims = points(p, Vec3::X * self.width, Vec3::Y * self.height);
         let rear = dims.map(|q| q - Vec3::Z * depth);
         m.gradient(
-            Stone,
+            Render,
             rear,
             [color * 0.51, color * 0.71, color, color * 1.24],
         );
         for i in 0..4 {
             let j = (i + 1) % 4;
             m.gradient(
-                Stone,
+                Render,
                 [dims[i], dims[j], rear[j], rear[i]],
                 [color * 1.82, color * 1.51, color * 0.4, color * 0.57],
             );
@@ -416,6 +466,47 @@ mod tests {
     use super::*;
     use crate::world::Detail;
     use district::{DEFAULT_SEED, Timeline};
+
+    #[test]
+    fn terrace_shutters_lose_slats_and_frames_to_rot() {
+        let history = Timeline::new(DEFAULT_SEED);
+        let (index, l) = history
+            .map
+            .lots
+            .iter()
+            .enumerate()
+            .find(|(_, l)| l.style == Style::Terrace)
+            .unwrap();
+        let count = |rot| {
+            let mut b = history.now.buildings[index][0];
+            b.rot = rot;
+            let front = Front::new(l, b);
+            let wall = Wall {
+                l,
+                b,
+                front: &front,
+                w: l.w,
+                key: l.key,
+                s: Scene {
+                    block: l.block,
+                    detail: Detail::Near,
+                    map: &history.map,
+                    state: &history.now,
+                },
+            };
+            let grid = Grid::new(&wall, F);
+            let mut m = Canvas::default();
+            grid.shutters(&mut m, &wall, Vec3::ZERO, l.key);
+            m.bake()
+                .iter()
+                .map(|(_, mesh)| mesh.count_vertices())
+                .sum::<usize>()
+        };
+        let fresh = count(0.);
+        assert!(fresh <= 280);
+        assert!((1..fresh).contains(&count(0.40)));
+        assert_eq!(count(1.), 0);
+    }
 
     #[test]
     fn damage_keeps_clear_of_openings_and_each_window_has_a_bounded_cost() {

@@ -2,7 +2,7 @@
 
 A portable ZIP already contains everything the program reads from this project. [Quick start](QUICKSTART.txt) is also included inside the ZIP. The instructions below are for building, testing or recording from source.
 
-Surface maps and typefaces are embedded in the executable. The packager runs [offline map verification](CREDITS.md#photographic-material-sources). Reproducing the sky conversion from the original HDR also uses FFmpeg and ImageMagick.
+Surface maps, plant samples, glTFs and typefaces are embedded in the executable. The packager runs [offline map verification](CREDITS.md#photographic-material-sources). Reproducing the sky conversion from the original HDR also uses FFmpeg and ImageMagick.
 
 ## Requirements
 
@@ -39,6 +39,7 @@ Run from the repository root. On platforms where the interpreter is named `pytho
 rustup toolchain install 1.101.0 --profile minimal --component rustfmt,clippy
 rustc -vV
 python3 scripts/fonts.py
+python3 scripts/scans.py
 cargo fmt --all --check
 cargo build --release --locked
 cargo test --workspace --release --locked

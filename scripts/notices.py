@@ -55,7 +55,8 @@ def generate(meta):
 
     for p in sorted((ROOT / "assets" / "fonts").glob("*-OFL.txt")):
         lines.append(f"{p.name.split('-')[0]} / SIL Open Font License 1.1  {add(p)}")
-    lines += ["", (ROOT / "assets" / "scans" / "CREDITS.txt").read_text(encoding="utf-8")]
+    for source in ("CREDITS.txt", "foliage/CREDITS.txt"):
+        lines += ["", (ROOT / "assets" / "scans" / source).read_text(encoding="utf-8")]
     lines += ["", "Rust packages", ""]
     for p in packages:
         name = p["name"]

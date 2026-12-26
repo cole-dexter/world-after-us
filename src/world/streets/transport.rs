@@ -477,14 +477,17 @@ fn lamp(m: &mut Canvas, center: Vec3, r: f32, chrome: Tone) {
 fn corrosion(m: &mut Canvas, center: Vec3, wear: f32, rng: &mut Rng) {
     let size = rng.range(0.008, 0.046) * wear;
     let offset = |x, y| center + vec3(x, y, 0.) * size;
-    let tint = rgb(&[0x934823, 0x592e1d, 0x48291a, 0xb65e29], rng.0);
+    let tint = rgb(&[0xffe0bc, 0xe2dad7, 0xbab7b4, 0xfddfb7], rng.0);
     let a = offset(-0.91, 0.14);
     let b = offset(rng.range(-0.66, 0.57), -rng.range(0.65, 2.8));
     let c = offset(rng.range(0.44, 1.26), 0.24);
     let d = offset(-0.21, rng.range(0.37, 1.17));
-    m.gradient(
-        Stone,
-        [a, b, c, d],
+    let p = [a, b, c, d];
+    m.square(
+        Oxide,
+        p,
+        [Vec3::Z; 4],
+        p.map(|v| vec2(v.x, -v.y)),
         [tint * 0.61, tint * 1.32, tint, tint * 0.45],
     );
 }
@@ -503,9 +506,11 @@ pub(super) fn shell(m: &mut Canvas, tram: bool, strength: f32, key: u64, near: b
         (0.82, 1.96, 5, 1.16)
     };
     let strut = if tram { 0.063 } else { 0.034 };
-    let oxide = ink(0x793a1e);
-    let iron = ink(0x392921);
-    let rust = ink(0x9c5227);
+    // The scan supplies the oxide hue. Darken recessed iron and brighten
+    // broken edges without tinting them a second time.
+    let oxide = Vec3::splat(0.74);
+    let iron = Vec3::splat(0.34);
+    let rust = Vec3::splat(0.97);
     let thickness = strut * (0.42 + 0.58 * strength);
     let pitch = 2. * length / bays as f32;
     let z = |i: u64| -length + pitch * i as f32;
@@ -537,11 +542,11 @@ pub(super) fn shell(m: &mut Canvas, tram: bool, strength: f32, key: u64, near: b
         let cross = rng.f() < strength || i == bays / 2;
         // Exposed cross-members and diaphragms lie directly on the road.
         if cross {
-            m.tube(Metal, a, b, thickness, thickness, 5, iron);
+            m.tube(Oxide, a, b, thickness, thickness, 5, iron);
             if i < bays && strength > 0.39 {
                 let rise = Vec3::Y * thickness;
                 m.quad(
-                    Metal,
+                    Oxide,
                     [
                         foot(i + 1, -1.) + rise,
                         foot(i + 1, 1.) + rise,
@@ -560,7 +565,7 @@ pub(super) fn shell(m: &mut Canvas, tram: bool, strength: f32, key: u64, near: b
             let from = foot(i, side);
             let top = rib(i, side);
             if cross || strength > 0.45 {
-                m.tube(Metal, from, top, thickness, thickness * 0.62, 4, oxide);
+                m.tube(Oxide, from, top, thickness, thickness * 0.62, 4, oxide);
             }
             if i == bays {
                 continue;
@@ -568,7 +573,7 @@ pub(super) fn shell(m: &mut Canvas, tram: bool, strength: f32, key: u64, near: b
             let next = foot(i + 1, side);
             if strength > 0.3 || survives < strength {
                 m.tube(
-                    Metal,
+                    Oxide,
                     from,
                     next,
                     thickness * 1.42,
@@ -579,7 +584,7 @@ pub(super) fn shell(m: &mut Canvas, tram: bool, strength: f32, key: u64, near: b
             }
             if roof {
                 m.tube(
-                    Metal,
+                    Oxide,
                     top,
                     rib(i + 1, side),
                     thickness * 0.72,
@@ -593,25 +598,25 @@ pub(super) fn shell(m: &mut Canvas, tram: bool, strength: f32, key: u64, near: b
                 let torn = next.lerp(rib(i + 1, side), panel.range(0.21, 0.63));
                 // Rip the panel along the top and curl the torn edge outward.
                 let tooth = lip.lerp(torn, 0.53) + vec3(side * 0.14, -0.19 * strength, 0.);
-                let c = rgb(&[0x60402d, 0x8a4625, 0x64371e], panel.0);
+                let c = Vec3::splat(panel.range(0.54, 0.99));
                 for (u, v) in [(next, torn), (torn, tooth), (tooth, lip)] {
-                    m.tri(Metal, from, u, v, c);
-                    m.tri(Metal, from, v, u, c * 0.81);
+                    m.tri(Oxide, from, u, v, c);
+                    m.tri(Oxide, from, v, u, c * 0.81);
                 }
             }
         }
         if roof {
             let a = rib(i, -1.);
             let b = rib(i, 1.);
-            m.tube(Metal, a, b, thickness, thickness, 5, oxide);
+            m.tube(Oxide, a, b, thickness, thickness, 5, oxide);
             if rng.f() < strength {
                 let c = rib(i + 1, 1.);
                 let d = rib(i + 1, -1.);
                 let folded = c.lerp(d, rng.range(0.21, 0.82)) - Vec3::Y * 0.155;
-                m.tri(Metal, a, folded, b, rust);
-                m.tri(Metal, a, b, folded, oxide);
-                m.tri(Metal, b, folded, c, oxide);
-                m.tri(Metal, b, c, folded, iron);
+                m.tri(Oxide, a, folded, b, rust);
+                m.tri(Oxide, a, b, folded, oxide);
+                m.tri(Oxide, b, folded, c, oxide);
+                m.tri(Oxide, b, c, folded, iron);
             }
         }
     }
@@ -627,7 +632,7 @@ pub(super) fn shell(m: &mut Canvas, tram: bool, strength: f32, key: u64, near: b
         let axle = vec3(0., r, pos);
         let x = half * 0.91;
         m.tube(
-            Metal,
+            Oxide,
             axle - Vec3::X * x,
             axle + Vec3::X * x,
             r * 0.33,
@@ -638,10 +643,10 @@ pub(super) fn shell(m: &mut Canvas, tram: bool, strength: f32, key: u64, near: b
         for d in [-1., 1.] {
             let start = axle + Vec3::X * (d * x);
             let end = start + Vec3::X * (d * 0.13);
-            m.tube(Metal, start, end, r, r, if near { 12 } else { 8 }, oxide);
+            m.tube(Oxide, start, end, r, r, if near { 12 } else { 8 }, oxide);
             if near {
                 m.tube(
-                    Metal,
+                    Oxide,
                     end,
                     end + Vec3::X * d * 0.052,
                     r * 0.48,
@@ -656,13 +661,13 @@ pub(super) fn shell(m: &mut Canvas, tram: bool, strength: f32, key: u64, near: b
         // The block is much heavier than the bonnet, which has slid down
         // over it on one side.
         let h = strength * 0.55;
-        m.block(Metal, vec3(-0.12, h * 0.5, 1.34), vec3(0.73, h, 0.53), iron);
+        m.block(Oxide, vec3(-0.12, h * 0.5, 1.34), vec3(0.73, h, 0.53), iron);
         let sheet = [
             vec3(-0.73, 0.051, 1.98),
             vec3(0.54, 0.083, 2.04),
             vec3(0.61, h * 0.65, 1.04),
             vec3(-0.59, h + 0.09, 0.99),
         ];
-        m.gradient(Metal, sheet, [iron, oxide, rust, oxide]);
+        m.gradient(Oxide, sheet, [iron, oxide, rust, oxide]);
     }
 }

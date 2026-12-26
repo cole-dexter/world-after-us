@@ -1,0 +1,223 @@
+//! Only the two bundled glTFs are read. Keep the artists' UV seams and
+//! split normals. Each asset is decoded once across all block workers.
+use super::*;
+use bevy::mesh::VertexAttributeValues;
+use serde_json::Value;
+use std::sync::LazyLock;
+
+macro_rules! object {
+    ($name:literal) => {
+        parts(
+            include_bytes!(concat!(
+                "../../../assets/scans/objects/",
+                $name,
+                "/",
+                $name,
+                "_1k.gltf"
+            )),
+            include_bytes!(concat!(
+                "../../../assets/scans/objects/",
+                $name,
+                "/",
+                $name,
+                ".bin"
+            )),
+        )
+    };
+}
+static TYRE: LazyLock<Vec<Part>> = LazyLock::new(|| object!("old_tyre"));
+static BRANCHES: LazyLock<Vec<Part>> = LazyLock::new(|| object!("dry_branches_medium_01"));
+
+struct Part {
+    positions: Vec<[f32; 3]>,
+    normals: Vec<[f32; 3]>,
+    tangents: Vec<[f32; 4]>,
+    uv: Vec<[f32; 2]>,
+    indices: Vec<u16>,
+    floor: f32,
+}
+
+// Each source has one unskinned, indexed primitive per mesh. No external
+// paths or user input. Node translations only lay out the collection for
+// preview. The simulation supplies positions in the district.
+fn parts(metadata: &[u8], binary: &[u8]) -> Vec<Part> {
+    let gltf: Value = serde_json::from_slice(metadata).expect("embedded glTF");
+    let index = |v: &Value| v.as_u64().unwrap() as usize;
+    assert_eq!(index(&gltf["buffers"][0]["byteLength"]), binary.len());
+    let attribute = |id: &Value, kind: &str, component: u32, stride: usize| {
+        let a = &gltf["accessors"][index(id)];
+        let view = &gltf["bufferViews"][index(&a["bufferView"])];
+        assert_eq!(a["type"], kind);
+        assert_eq!(a["componentType"], component);
+        assert_eq!(view["buffer"], 0);
+        assert!(view["byteStride"].is_null() && a["byteOffset"].as_u64().unwrap_or(0) == 0);
+        let start = index(&view["byteOffset"]);
+        let size = index(&view["byteLength"]);
+        assert_eq!(size, index(&a["count"]) * stride);
+        &binary[start..start + size]
+    };
+    fn floats<const N: usize>(data: &[u8]) -> Vec<[f32; N]> {
+        data.as_chunks::<4>()
+            .0
+            .as_chunks::<N>()
+            .0
+            .iter()
+            .map(|p| std::array::from_fn(|i| f32::from_le_bytes(p[i])))
+            .collect()
+    }
+    gltf["meshes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| {
+            let prim = &item["primitives"][0];
+            let attr = &prim["attributes"];
+            let positions = floats::<3>(attribute(&attr["POSITION"], "VEC3", 5126, 12));
+            let normals = floats::<3>(attribute(&attr["NORMAL"], "VEC3", 5126, 12));
+            let uv = floats::<2>(attribute(&attr["TEXCOORD_0"], "VEC2", 5126, 8));
+            let indices: Vec<u16> = attribute(&prim["indices"], "SCALAR", 5123, 2)
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .copied()
+                .map(u16::from_le_bytes)
+                .collect();
+            assert_eq!(positions.len(), normals.len());
+            assert_eq!(positions.len(), uv.len());
+            assert!(indices.iter().all(|&i| usize::from(i) < positions.len()));
+            let mut mesh = Mesh::new(
+                PrimitiveTopology::TriangleList,
+                RenderAssetUsages::MAIN_WORLD,
+            )
+            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions.clone())
+            .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals.clone())
+            .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv.clone())
+            .with_inserted_indices(Indices::U16(indices.clone()));
+            mesh.generate_tangents().expect("scan tangent space");
+            let Some(VertexAttributeValues::Float32x4(tangents)) =
+                mesh.attribute(Mesh::ATTRIBUTE_TANGENT)
+            else {
+                unreachable!()
+            };
+            let floor = positions.iter().map(|p| p[1]).fold(f32::INFINITY, f32::min);
+            Part {
+                positions,
+                normals,
+                uv,
+                indices,
+                tangents: tangents.clone(),
+                floor,
+            }
+        })
+        .collect()
+}
+
+impl Canvas {
+    fn object(&mut self, kind: Finish, part: &Part, origin: Vec3, scale: Vec3, shade: f32) {
+        let batch = &mut self.batches[kind as usize];
+        let base = batch.positions.len() as u32;
+        let color = Vec3::splat(shade).extend(1.).to_array();
+        for i in 0..part.positions.len() {
+            let p = origin + Vec3::from_array(part.positions[i]) * scale;
+            let n = Vec3::from_array(part.normals[i]) / scale;
+            let t = Vec4::from_array(part.tangents[i]);
+            let tangent = self
+                .frame
+                .transform_vector3(t.truncate() * scale)
+                .normalize_or_zero();
+            batch
+                .positions
+                .push(self.frame.transform_point3(p).to_array());
+            batch.normals.push(
+                self.frame
+                    .transform_vector3(n)
+                    .normalize_or_zero()
+                    .to_array(),
+            );
+            batch.tangents.push(tangent.extend(t.w).to_array());
+            batch.uv.push(part.uv[i]);
+            batch.colors.push(color);
+        }
+        batch
+            .indices
+            .extend(part.indices.iter().map(|&i| base + u32::from(i)));
+    }
+
+    /// The donor tyre has a 600 mm outside diameter and a 165 mm section.
+    /// Its axle follows local Z. The rim and brake assembly are built to fit.
+    pub fn tyre(&mut self, center: Vec3, radius: f32, width: f32, shade: f32) {
+        self.object(
+            Rubber,
+            &TYRE[0],
+            center,
+            vec3(radius / 0.3, radius / 0.3, width / 0.165),
+            shade,
+        );
+    }
+
+    /// Select a small subset of litter-rich cells. A persistent site key
+    /// keeps position, shape and orientation stable across reloads.
+    pub fn deadwood(&mut self, center: Vec3, key: u64, litter: f32, wet: f32) {
+        let mut rng = Rng(key ^ 0x42af_335c);
+        let threshold = rng.range(0.17, 7.5);
+        if litter <= threshold {
+            return;
+        }
+        let part = &BRANCHES[(district::hash(key ^ 739) % 3) as usize];
+        let scale = rng.range(0.69, 1.26);
+        let point = center + rng.dir() * rng.range(0.52, 1.17);
+        let yaw = rng.range(0., TAU);
+        // Bury the lowest knots as the litter layer thins.
+        let fraction = ((litter - threshold) * 8.).min(1.);
+        let h = 0.024 - part.floor * scale * (2. * fraction - 1.);
+        self.local(point, Quat::from_rotation_y(yaw), |m| {
+            m.object(
+                Deadwood,
+                part,
+                Vec3::Y * h,
+                Vec3::splat(scale),
+                1.05 - 0.37 * wet,
+            );
+            m.shade(Vec3::Y * 0.037, 0.42 * scale, 1.56 * scale, 0.64 * fraction);
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn embedded_meshes_preserve_authored_uvs_and_tangent_spaces() {
+        assert_eq!(TYRE.len(), 1);
+        assert_eq!(BRANCHES.len(), 3);
+        assert_eq!(TYRE[0].indices.len() / 3, 2880);
+        assert_eq!(
+            BRANCHES.iter().map(|p| p.indices.len() / 3).sum::<usize>(),
+            16803
+        );
+        for part in TYRE.iter().chain(BRANCHES.iter()) {
+            assert!(part.uv.iter().flatten().all(|v| v.is_finite()));
+            assert!(
+                part.tangents
+                    .iter()
+                    .all(|t| t.iter().all(|v| v.is_finite()) && t[3].abs() == 1.)
+            );
+            assert!(part.positions.iter().flatten().all(|p| p.abs() < 1.));
+            assert!(part.floor < 0.);
+        }
+    }
+    #[test]
+    fn branch_placement_depends_on_litter_and_is_bounded() {
+        let count = |amount| {
+            let mut m = Canvas::default();
+            for key in 0..128 {
+                m.deadwood(Vec3::ZERO, key, amount, 0.45);
+            }
+            m.batches[Deadwood as usize].positions.len()
+        };
+        assert_eq!(count(0.), 0);
+        let full = count(1.);
+        assert!(full > 0 && full < 128 * 4252 / 4);
+        assert_eq!(count(1.), full);
+    }
+}

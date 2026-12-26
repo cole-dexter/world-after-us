@@ -46,13 +46,15 @@ impl SiteLight {
     pub fn new(kind: Finish, sky: Handle<Image>) -> Self {
         use Finish::*;
         let family = match kind {
-            Stone | Brick => 1.,
+            Stone | Brick | Render | Ashlar | Spall => 1.,
             Road => 2.,
             Glass | Pane => 3.,
             Water => 4.,
             Pond => 5.,
             Herb | Leaf | Evergreen => 6.,
             Metal => 7.,
+            Enamel => 8.,
+            Oxide | Rubber | Deadwood => 9.,
             _ => 0.,
         };
         Self {
@@ -243,21 +245,30 @@ fn update(
         } else {
             old.x.abs()
         };
-        if (1. ..=5.).contains(&optics.x.abs()) {
+        if (1. ..=5.).contains(&optics.x.abs()) || optics.x.abs() >= 8. {
             optics.y = presentation.pavement;
             optics.z = rain;
             if matches!(optics.x, 4. | 5.) || (optics.x == 2. && rain > 0.) {
                 optics.w = state.phase;
             }
         }
-        let light = if (2. ..=5.).contains(&optics.x) {
+        let light = if (2. ..=5.).contains(&optics.x) || optics.x == 8. {
             incident.extend(reflect)
         } else {
             Vec4::ZERO
         };
-        if (optics != old || mat.extension.incident != light || changed.is_some())
+        let layers = if mat.base.depth_map.is_some() && settings.quality == Quality::High {
+            14.
+        } else {
+            0.
+        };
+        if (optics != old
+            || mat.extension.incident != light
+            || changed.is_some()
+            || mat.base.max_parallax_layer_count != layers)
             && let Some(mut mat) = mats.get_mut(id)
         {
+            mat.base.max_parallax_layer_count = layers;
             mat.extension.optics = optics;
             mat.extension.incident = light;
             if let Some(im) = &changed {

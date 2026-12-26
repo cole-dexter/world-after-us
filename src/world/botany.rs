@@ -415,6 +415,9 @@ pub fn understory(m: &mut Canvas, s: Scene) {
         if s.far() {
             continue;
         }
+        if s.near() && !pit {
+            m.deadwood(center, site.key, cell.litter, cell.wet);
+        }
         let count = if s.near() { 64. } else { 12. };
         for n in 0..(count * strength) as usize {
             // Give each tuft its own random stream, so new flowers never

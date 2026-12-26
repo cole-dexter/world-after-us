@@ -6,11 +6,19 @@ impl Wall<'_> {
     pub(super) fn party(&self, m: &mut Canvas, other: u8) {
         let h = self.b.levels as f32 * F;
         let brick = self.front.shell * 0.65;
+        // When the building next door loses its final storey, expose the
+        // weathered masonry down to the former skirting. The green tide mark
+        // in this particular survey belongs only on the ground floor.
+        let foot = if other == 0 {
+            masonry::exposed_base(m, self, -0.015)
+        } else {
+            0.
+        };
         m.front(
-            self.front.material,
-            vec3(0., h * 0.5, -0.015),
+            Brick,
+            vec3(0., (foot + h) * 0.5, -0.015),
             self.w,
-            h,
+            h - foot,
             brick,
         );
         if self.s.far() {
@@ -33,12 +41,16 @@ impl Wall<'_> {
                 let strip = (b - a) / 5.;
                 for j in 0..5 {
                     let h = top - rng.range(0., 0.94) * self.b.crack;
+                    let tint = plaster * rng.range(0.98, 1.02);
+                    if level == 0 {
+                        continue;
+                    }
                     m.front(
-                        Stone,
+                        Render,
                         vec3(a + strip * (j as f32 + 0.5), y + 0.16 + h * 0.5, 0.01),
                         strip,
                         h,
-                        plaster * rng.range(0.98, 1.02),
+                        tint,
                     );
                 }
             }
@@ -105,7 +117,18 @@ impl Wall<'_> {
             let reach = 1.82;
             // A shallow return behind a broken edge. The floor is visible
             // from above and the underside is visible from the pavement.
-            m.front(Stone, vec3(0., y + F * 0.5, -reach), w, F, plaster * 0.59);
+            let foot = if n == 0 {
+                masonry::exposed_base(m, self, -reach)
+            } else {
+                0.
+            };
+            m.front(
+                Render,
+                vec3(0., y + (F + foot) * 0.5, -reach),
+                w,
+                F - foot,
+                plaster * 0.59,
+            );
             m.ground(
                 Stone,
                 vec3(0., y + 0.08, -reach * 0.5),

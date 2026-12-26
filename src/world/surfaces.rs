@@ -73,7 +73,18 @@ impl Palette {
                         surface.cull_mode = None;
                     }
                 }
-                Stone | Road | Bark | Brick | Moss => {
+                Rubber | Deadwood => object_material(kind, &mut surface, images),
+                Stone | Road | Bark | Brick | Moss | Render | Ashlar | Spall | Enamel | Oxide => {
+                    if let Some((depth, scale)) = masonry_depth(kind) {
+                        surface.depth_map = Some(images.add(depth));
+                        surface.parallax_depth_scale = scale;
+                        surface.max_parallax_layer_count = 0.;
+                    }
+                    if kind == Enamel {
+                        surface.clearcoat = 0.61;
+                        surface.clearcoat_perceptual_roughness = 0.18;
+                        surface.metallic = 0.23;
+                    }
                     if kind == Moss {
                         surface.alpha_mode = AlphaMode::Mask(0.46);
                         surface.reflectance = 0.18;
@@ -285,6 +296,9 @@ pub(crate) fn jpeg(input: &[u8], width: usize, height: usize) -> Vec<u8> {
     }
 }
 
+mod relief;
+use relief::{masonry_depth, object_material};
+
 fn scan(kind: Finish) -> [Image; 3] {
     const S: usize = 1024;
     macro_rules! maps {
@@ -299,6 +313,11 @@ fn scan(kind: Finish) -> [Image; 3] {
         };
     }
     let (albedo, normals, roughness, contrast, strength) = match kind {
+        Render => maps!("worn_cracked_plaster", 0.93, 0.88),
+        Ashlar => maps!("stone_brick_wall_001", 2.15, 1.17),
+        Spall => maps!("plaster_brick_01", 1.0, 1.12),
+        Enamel => maps!("green_metal_rust", 3.1, 0.42),
+        Oxide => maps!("rusty_metal_02", 1.0, 1.13),
         Moss => maps!("forest_leaves_02", 1.48, 0.94),
         Road => maps!("asphalt_01", 3.61, 1.25),
         Brick => maps!("brick_wall_005", 1.19, 0.96),
@@ -324,7 +343,14 @@ fn scan(kind: Finish) -> [Image; 3] {
     for i in (0..diffuse.len()).step_by(3) {
         let local = rgb(&diffuse[i..]) - means;
         let luma = local.dot(vec3(0.21, 0.72, 0.07));
-        let tint = Vec3::splat(luma).lerp(local, 0.5) * contrast + Vec3::splat(217.);
+        let tint = match kind {
+            // Preserve the moss line and exposed brick colour.
+            Spall => rgb(&diffuse[i..]) * vec3(1.31, 1.32, 1.56) + Vec3::splat(17.),
+            Oxide => rgb(&diffuse[i..]) * vec3(0.83, 0.66, 0.71),
+            // Keep the original scratches and streaks on a neutral base.
+            Enamel => Vec3::splat(234. + luma * contrast),
+            _ => Vec3::splat(luma).lerp(local, 0.5) * contrast + Vec3::splat(217.),
+        };
         let mut alpha = 255;
         if let Some(im) = &mask {
             let x = i / 3 % S;
@@ -337,12 +363,13 @@ fn scan(kind: Finish) -> [Image; 3] {
         let n = (n.normalize_or_zero() + Vec3::ONE) * 127.5;
         relief.extend([n.x as u8, n.y as u8, n.z as u8, 255]);
         // glTF convention. G is perceptual roughness, B is metallic.
-        let r = if kind == Stone {
-            rough[i].saturating_add(48)
-        } else {
-            rough[i]
+        let r = match kind {
+            Stone => rough[i].saturating_add(48),
+            Enamel => rough[i].saturating_sub(45).max(50),
+            Oxide => rough[i].saturating_add(84),
+            _ => rough[i],
         };
-        response.extend([255, r, 0, 255]);
+        response.extend([255, r, if kind == Enamel { 255 } else { 0 }, 255]);
     }
     [
         image(S, color, false, kind == Moss),

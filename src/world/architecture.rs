@@ -1,5 +1,6 @@
 //! Party walls, four independent structural bays, shop interiors, street fronts
 //! and roof silhouettes. Every detail is local to a wall, with +Z looking out.
+mod masonry;
 mod rooftops;
 mod sections;
 mod shopfronts;
@@ -60,10 +61,10 @@ impl Front {
             }
         };
         let shell = ink(wall).lerp(ink(0x75644e), b.spall * 0.61 + b.crack * 0.18);
-        let material = if matches!(lot.style, Tenement | Foundry) {
-            Brick
-        } else {
-            Stone
+        let material = match lot.style {
+            Tenement | Foundry => Brick,
+            Exchange | Arcade => Ashlar,
+            Cinema | Terrace | Market | Hotel => Render,
         };
         let paint = ink(paint).lerp(ink(0x8e795e), b.rot * 0.72);
         let iron = ink(0x304147).lerp(ink(0x964828), b.corrosion);
@@ -196,12 +197,17 @@ impl Wall<'_> {
         let base = if store { F } else { 0. };
         if h > base && !near {
             let top = f.shell * (1.02 - 0.12 * b.spall);
+            let foot = if store {
+                base
+            } else {
+                masonry::plinth(m, self)
+            };
             m.gradient(
                 f.material,
                 points(
-                    vec3(0., (h + base) * 0.5, 0.),
+                    vec3(0., (h + foot) * 0.5, 0.),
                     Vec3::X * w,
-                    Vec3::Y * (h - base),
+                    Vec3::Y * (h - foot),
                 ),
                 [f.shell * 0.62, f.shell * 0.62, top, top],
             );
@@ -238,7 +244,6 @@ impl Wall<'_> {
         }
         let windows = windows::Grid::new(self, base);
         let ww = windows.width;
-        let wh = windows.height;
         for floor in u8::from(store)..b.levels {
             let y = F * floor as f32;
             if !far && floor != 0 {
@@ -272,13 +277,7 @@ impl Wall<'_> {
                     self.balcony(m, x, y - 1.22, ww + 0.88, k);
                 }
                 if near && street && l.style == Style::Terrace && col != 1 {
-                    for dir in [-1., 1.] {
-                        let p = vec3(x + (ww * 0.5 + 0.29) * dir, y, 0.076);
-                        m.ledge(Stone, p, vec3(0.4, wh, 0.13), f.paint);
-                        for dy in [-0.61, 0., 0.61] {
-                            m.front(Stone, p + vec3(0., dy, 0.078), 0.35, 0.067, f.paint * 1.55);
-                        }
-                    }
+                    windows.shutters(m, self, vec3(x, y, 0.), k);
                 }
             }
         }
@@ -286,14 +285,7 @@ impl Wall<'_> {
             return;
         }
         if matches!(l.style, Style::Cinema | Style::Exchange | Style::Arcade) {
-            for side in [-1., 1.] {
-                m.ledge(
-                    Stone,
-                    vec3(side * (w * 0.5 - 0.19), h * 0.5, 0.12),
-                    vec3(0.32, h, 0.36),
-                    f.trim,
-                );
-            }
+            masonry::piers(m, self, base, h);
         }
         if l.style == Style::Cinema && h > base {
             shopfronts::fluting(m, self, base, h);
@@ -374,6 +366,7 @@ impl Wall<'_> {
             );
         }
         if self.s.near() {
+            masonry::corbels(m, self, x, y, w, key);
             for side in [-1., 1.] {
                 let edge = vec3(x + side * w * 0.5, y + 0.5, 0.);
                 for j in 1..5 {
@@ -460,7 +453,7 @@ impl Wall<'_> {
         for d in sides {
             let x = d * (w * 0.5 - 0.32);
             m.block(
-                Stone,
+                Ashlar,
                 vec3(x, 1.31, -0.47),
                 vec3(0.57, 2.62, 1.58),
                 f.trim * 0.84,
@@ -488,7 +481,7 @@ impl Wall<'_> {
         if !s.near() {
             m.front(Glass, vec3(0., 1.25, 0.01), w - 0.55, 2.51, ink(0x354748));
         } else {
-            m.front(Stone, vec3(0., 1.3, -1.88), w, 2.6, ink(0x514033));
+            m.front(Render, vec3(0., 1.3, -1.88), w, 2.6, ink(0x514033));
             m.ground(Stone, vec3(0., 0.057, -0.77), w - 0.6, 2.02, f.trim * 0.41);
             m.rect(
                 Stone,
@@ -704,7 +697,19 @@ impl Wall<'_> {
                 }
             }
             if !label.is_empty() {
-                lettering(m, vec3(0., 3., 0.434), label, 0.411, cream);
+                // The signwriter's dark offset survives after the gold wears away.
+                let p = vec3(0., 3., 0.434);
+                if s.near() {
+                    lettering(
+                        m,
+                        p + vec3(0.021, -0.023, -0.008),
+                        label,
+                        0.411,
+                        f.paint * 0.28,
+                    );
+                }
+                let face = cream.lerp(f.paint, (b.rot * 0.78 + b.damp * 0.14).min(1.));
+                lettering(m, p, label, 0.411, face);
             }
             if (key % 5 < 3 || f.store == "BAKERY" || l.style == Style::Market) && b.rot < 0.7 {
                 shopfronts::awning(m, self);
@@ -1211,7 +1216,7 @@ fn roof(
 fn tower(m: &mut Canvas, f: &Front, far: bool) {
     let patina = ink(0x47817b);
     let limestone = f.trim;
-    m.block(Stone, Vec3::Y * 4.66, vec3(6.1, 9.32, 6.1), f.shell);
+    m.block(Ashlar, Vec3::Y * 4.66, vec3(6.1, 9.32, 6.1), f.shell);
     for y in [0.58, 2.28, 8.77, 9.41] {
         m.block(Stone, Vec3::Y * y, vec3(6.65, 0.39, 6.65), limestone);
     }

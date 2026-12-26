@@ -7,6 +7,8 @@ import tempfile
 import urllib.request
 from pathlib import Path
 
+import foliage
+
 ROOT = Path(__file__).resolve().parents[1] / "assets" / "scans"
 CDN = "https://dl.polyhaven.org/file/ph-assets/"
 SKY = "kloofendal_48d_partly_cloudy_puresky"
@@ -43,27 +45,50 @@ def hemisphere():
         return dst.read_bytes()
 
 
+def sources():
+    """Map each checked-in path to an exact Poly Haven file location."""
+    walls = {"brick_wall_005", "stone_brick_wall_001", "worn_cracked_plaster",
+             "plaster_brick_01"}
+    surfaces = walls | {"asphalt_01", "bark_brown_01", "concrete_floor_02",
+                        "forest_leaves_02", "green_metal_rust", "rusty_metal_02"}
+    for asset in sorted(surfaces):
+        for channel in ("diff", "nor_gl", "rough", "disp"):
+            if channel == "disp" and asset not in walls:
+                continue
+            name = f"{asset}_{channel}_1k.jpg"
+            original = name.replace("leaves_02_diff_", "leaves_02_diffuse_")
+            yield name, f"Textures/jpg/1k/{asset}/{original}"
+    for asset, size in (("old_tyre", "4k"), ("dry_branches_medium_01", "8k")):
+        folder = f"objects/{asset}/"
+        # The 1K exports refer to the original, resolution-independent buffer.
+        yield folder + asset + ".bin", f"Models/gltf/{size}/{asset}/{asset}.bin"
+        yield folder + asset + "_1k.gltf", f"Models/gltf/1k/{asset}/{asset}_1k.gltf"
+        for channel in ("diff", "nor_gl", "arm"):
+            name = f"{asset}_{channel}_1k.jpg"
+            yield folder + "textures/" + name, f"Models/jpg/1k/{asset}/{name}"
+    yield "kloofendal.jpg", None
+
+
 def check(fetch=False):
     entries = (ROOT / "SHA256SUMS").read_text(encoding="ascii").splitlines()
-    if len(entries) != 16:
-        raise ValueError("Expected five map triples and one sky")
-    for line in entries:
-        digest, name = line.split()
+    files = dict(sources())
+    digests = {name: digest for digest, name in (line.split() for line in entries)}
+    if files.keys() != digests.keys() or len(entries) != len(files):
+        raise ValueError("Scan manifest does not match the embedded source set")
+    for name, source in files.items():
+        digest = digests[name]
         path = ROOT / name
-        if not fetch:
-            data = path.read_bytes()
-        elif name == "kloofendal.jpg":
-            data = hemisphere()
+        if fetch:
+            data = hemisphere() if source is None else download(source, digest)
         else:
-            asset = name.removesuffix("_1k.jpg").removesuffix("_diff").removesuffix(
-                "_nor_gl").removesuffix("_rough")
-            source = name.replace("leaves_02_diff_", "leaves_02_diffuse_")
-            data = download(f"Textures/jpg/1k/{asset}/{source}", digest)
+            data = path.read_bytes()
         if hashlib.sha256(data).hexdigest() != digest:
             raise ValueError(f"Checksum mismatch in {name}")
         if fetch:
+            path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(data)
-    print(f"Verified {len(entries)} embedded maps")
+    print(f"Verified {len(files)} embedded surface, model and sky files")
+    foliage.check(fetch)
 
 
 if __name__ == "__main__":
