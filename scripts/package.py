@@ -2,11 +2,13 @@
 
 import argparse
 import hashlib
+import json
 import os
 from pathlib import Path
 import plistlib
 import shutil
 import struct
+import sys
 import subprocess
 import tempfile
 import zipfile
@@ -68,6 +70,61 @@ def mac_bundle(root, src, version, native):
             ["codesign", "--force", "--timestamp=none", "--sign", "-", bundle], check=True
         )
     return exe
+
+
+def check_display(executable, path, env):
+    # Redirect all three handles explicitly. A GUI-subsystem executable can
+    # otherwise start with no usable stdout or stderr on Windows.
+    args = [executable, "--low", "--size", "800x450", "--trace", "--capture", path]
+    with tempfile.TemporaryFile() as log:
+        with subprocess.Popen(
+            args,
+            cwd=executable.parent,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=log,
+            stderr=subprocess.STDOUT,
+        ) as proc:
+            try:
+                proc.wait(timeout=360 if os.name == "nt" else 180)
+            except subprocess.TimeoutExpired:
+                if sys.platform == "darwin":
+                    # Limit the sample to this test's own process, and report
+                    # only the first lines of its main thread on a timeout.
+                    sample = Path(env["WORLD_AFTER_US_HOME"]).parent / "app.sample"
+                    subprocess.run(
+                        ["sample", str(proc.pid), "2", "10", "-file", sample],
+                        timeout=15,
+                        check=False,
+                    )
+                    if sample.exists():
+                        trace = sample.read_text(errors="replace").partition("Call graph:")[2]
+                        print("\n".join(trace.splitlines()[:38]))
+                raise
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait()
+                log.seek(0)
+                lines = log.read().decode(errors="replace").splitlines()
+                frames = [line for line in lines if line.startswith("FRAME ")]
+                for line in [s for s in lines if not s.startswith("FRAME ")][-56:]:
+                    print(line)
+                if frames:
+                    frame = json.loads(frames[-1][6:])
+                    print(f"{len(frames)} frames / last geometry queue {frame['pending']}")
+                if path.is_file():
+                    print(f"Window readback / {path.name} / {path.stat().st_size} bytes")
+            if proc.returncode != 0:
+                raise RuntimeError(f"Window exited with status {proc.returncode}")
+    data = path.read_bytes()
+    if (
+        not data.startswith(b"\x89PNG")
+        or not data.endswith(b"IEND\xaeB`\x82")
+        or len(data) < 30_000
+    ):
+        raise RuntimeError("Empty or missing window readback")
+    print("Extracted executable rendered a window, saved a PNG and exited successfully")
 
 
 def package(args):
@@ -144,17 +201,9 @@ def package(args):
             )
             print("Extracted executable passed --verify")
             if args.display_test:
-                path = out / f"{target}.png"
-                subprocess.run(
-                    [restored, "--low", "--size", "800x450", "--capture", path],
-                    cwd=restored.parent,
-                    env=clean,
-                    check=True,
-                    timeout=180,
-                )
-                if not path.read_bytes().startswith(b"\x89PNG") or path.stat().st_size < 30_000:
-                    raise RuntimeError("Empty or missing window readback")
-                print("Extracted executable rendered a window and saved a PNG")
+                path = Path(folder) / f"{target}.png"
+                check_display(restored, path, clean)
+                shutil.copy2(path, out / path.name)
         else:
             print(f"Cross-built on {host}. Only ZIP extraction and binary integrity verified.")
     checksum = f"{sha256(archive)}  {archive.name}\n"

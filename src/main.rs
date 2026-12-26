@@ -58,7 +58,13 @@ fn main() -> AppExit {
     let eye = camera::Observer::at(options.view);
     let ui = controls::Interface::new(&options);
     let visual_weather = exposure::Exposure::at(options.seed, session.generation, session.shown);
-    App::new()
+    let plugins = DefaultPlugins.build();
+    // Keep native surface presentation and teardown on the event-loop thread
+    // for AppKit and Win32, including the final frame after a readback.
+    // The simulation, mesh workers and multithreaded ECS stay independent.
+    #[cfg(any(target_os = "macos", windows))]
+    let plugins = plugins.disable::<bevy::render::pipelined_rendering::PipelinedRenderingPlugin>();
+    let status = App::new()
         .insert_resource(track)
         .insert_resource(visual_weather)
         .insert_resource(session)
@@ -71,7 +77,7 @@ fn main() -> AppExit {
         .init_resource::<diagnostics::MainLoop>()
         .add_systems(First, diagnostics::begin)
         .add_systems(Last, diagnostics::end)
-        .add_plugins(DefaultPlugins.set(WindowPlugin {
+        .add_plugins(plugins.set(WindowPlugin {
             primary_window: Some(Window {
                 title: "The World After Us".into(),
                 mode: controls::window_mode(settings.fullscreen),
@@ -103,7 +109,9 @@ fn main() -> AppExit {
             )
                 .chain(),
         )
-        .run()
+        .run();
+    info!("Window and simulation closed");
+    status
 }
 
 // Window handles live on the main thread. The emblem is embedded so a shortcut
