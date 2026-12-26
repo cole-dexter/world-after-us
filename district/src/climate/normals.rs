@@ -37,7 +37,7 @@ impl Climate {
             Self::Portland => "Portland normals",
             Self::Warm => "Portland +3°C",
             Self::HighWater => "High water +0.8 m",
-            Self::Historical => "Portland 1991–2020",
+            Self::Historical => "Portland 1991-2020",
         }
     }
 
