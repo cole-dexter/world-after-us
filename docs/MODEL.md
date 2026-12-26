@@ -98,3 +98,18 @@ A seed and a site's or bay's identity determine the variation. Event samples als
 New runs use snapshot version 3 with snow water equivalent in every cell. Version 2 saves keep the original fixed site lighting, daily-mean thermal forcing, liquid-only hydrology and freeze proxy through future advances, rewinds and saves. For version 1 review saves the loader replays that older model, reconstructs the missing metal index and checks the remaining state for exact agreement before continuing as version 2. Starting a fresh world uses version 3. Its winter conditions can change the later vegetation and failure sequence even with the same seed.
 
 The regression tests compare exact snapshots on the same build, including after serialization, reloading and different advance schedules, and check every trajectory endpoint in the default 500-year run. Cross-platform bit equality, compatibility with future file versions and identical rendered pixels across GPU drivers are outside these guarantees.
+
+## A numerical check on the weather
+
+The [forcing check](../district/examples/forcing_check.rs) compares the integrator with five-minute samples from the public weather function over 100 years on seed 1979. It samples rain at interval midpoints and temperatures for thaw events at interval boundaries. In the Linux release profile there were 7,200 five-day comparisons.
+
+| Water input | Mean absolute difference per update | Largest absolute difference per update |
+| --- | ---: | ---: |
+| Rain | 0.04269 mm | 0.48010 mm |
+| Snow water | 0.00920 mm | 0.38214 mm |
+
+The thaw index differed in 8 intervals. The hourly calculation can miss brief crossings. Both paths use the same synthetic weather. These numbers measure numerical agreement at two time resolutions. Validation against observed climate, actual buildings or ecological surveys remains outside this model.
+
+```sh
+cargo run --release --locked -p district --example forcing_check
+```

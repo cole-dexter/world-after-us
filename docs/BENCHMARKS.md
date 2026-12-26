@@ -1,5 +1,13 @@
 # Measuring Bellwater
 
+## Development build
+
+[Source revision 66f696e](https://github.com/cole-dexter/world-after-us/commit/66f696e7acaa3311ec3b4b630307f16c7cdb8b8c) adds snow, subdaily thermal forcing, structural shade and photographic materials. The Linux release profile ZIP measured 35,148,995 bytes, with 95,875,923 bytes extracted. The local test ran with the same software Vulkan environment described below. No physical GPU was available.
+
+With concurrent rendering workloads on this VM, two runs of `cargo run --locked --release -p district --example century` reached year 100 in 1.55 and 4.58 seconds and year 500 in 10.16 and 15.32 seconds. Each restored the exact final state after rewinding to year 53 plus one month and 1,337 seconds. The rewind took 66.9 and 112.8 ms. The history had 51 checkpoints. With seed 1979, 1,196 tree sites and 669 standing bay floors remained at year 100. The first bakery floor loss occurred on day 20,040. These results describe this particular simulation and are sensitive to host scheduling.
+
+## Earlier measurements for v0.1.0
+
 These are local measurements from 26 December 2026 at [aaf2ebb](https://github.com/cole-dexter/world-after-us/commit/aaf2ebbc73084038ba7f65afca19e54755c3d2d1), using the default district and seed 1979. They include a **software renderer**. The window was slow enough that these results are useful mainly for finding bottlenecks, checking budgets and reproducing the measurements. Test on the intended graphics card before choosing a preset for an installation.
 
 | Component | Test environment |

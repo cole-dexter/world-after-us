@@ -10,13 +10,15 @@
 
 ## Explore Bellwater
 
-![Sun falling across the tram tracks and the bakery on Tideway](docs/images/rails-spring.png)
+The images below show the **development build**. [Compare the two versions from the same camera](docs/COMPARISON.md) or [see the v0.1.0 gallery](docs/GALLERY.md). The downloads and walkthrough above are for v0.1.0.
+
+![Sun falling across the tram tracks and the bakery on Tideway](docs/images/tideway-spring.png)
 
 Walk a fictional harbor district in the first afternoon after everyone has gone. Fly above the clock tower or keep a camera fixed on one street for five centuries. There is no protagonist, score or emergency. The only thing to do is look, leave time running, and look again.
 
-![A century later the rail bed is a meadow, the buildings are open and trees fill the gaps](docs/images/rails-century.png)
+![A century later the rail bed is a meadow, the buildings are open and trees fill the gaps](docs/images/tideway-century.png)
 
-*Same camera, same seed, same spring afternoon, one hundred years apart. Both images came from the native desktop window.* [More views of Bellwater](docs/GALLERY.md)
+*Same camera, same seed, same spring afternoon, one hundred years apart. Both images came from the native desktop window.* [Winter and close-up views](docs/COMPARISON.md)
 
 ## Take a first walk
 
@@ -62,10 +64,12 @@ The program remembers settings and the selected save slot. Each new launch begin
 
 The default seed, **1979**, places 66 buildings in 20 blocks between the breakwater and the viaduct. Rain moves across 4,636 sample sites. Roots open the paving and litter can clog drains. Water, salt, freezing and vegetation affect the materials in four connected bays per building. A corner can lose a floor when the remaining supports no longer carry its load. The new opening admits rain and changes the support available next door. The same history drives walls, vines, puddles, rubble and the inspector.
 
+New worlds track snow water, melt and temperature crossings. A roof that loses a floor can let more light reach a nearby garden. Press **I** and point at the ground to read annual light access and check how much water the snow holds. Older saves keep their original model when replayed. Start a new world to use the revised weather and sunlight calculations.
+
 The model is an illustration of interacting processes. Its coefficients cannot predict real structural failures. Most rooms are glimpses through shop windows and exposed sections. Walking uses simplified collision footprints, while flight can pass through geometry. The district ends at the seawall. The distant skyline is scenery.
 
 * [Field notes and model limits](docs/MODEL.md) explain the interactions and how to observe them.
 * [Architecture](docs/ARCHITECTURE.md) describes the worker, deterministic checkpoints, block streaming, shadows and GPU effects.
 * [Measured performance](docs/BENCHMARKS.md) separates model throughput, main-world updates and software-rendered frame time.
 * [Build, package and test](docs/BUILD.md) includes a headless suite, a real desktop regression and a reproducible silent walkthrough.
-* [Credits and licenses](docs/CREDITS.md) document the procedural art, fonts and third-party notices. Original project code and art use the [MIT license](LICENSE).
+* [Credits and licenses](docs/CREDITS.md) document the procedural art, photographic materials, fonts and third-party notices. Original project code and art use the [MIT license](LICENSE).
