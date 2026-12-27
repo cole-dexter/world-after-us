@@ -139,7 +139,13 @@ pub(super) fn substrate(m: &mut Canvas, s: Scene, road: Tone, concrete: Tone) {
                         let p = |a, b| vec3(a, lo.y + raised(a, b), b);
                         let corners = [p(u, v + 2.), p(u + 2., v + 2.), p(u + 2., v), p(u, v)];
                         m.gradient(
-                            if rocks > 0.36 { Spall } else { Road },
+                            if rocks > 0.36 {
+                                Spall
+                            } else if amount > 0.39 {
+                                Silt
+                            } else {
+                                Road
+                            },
                             corners,
                             corners.map(|v| earth(s, v, base)),
                         );

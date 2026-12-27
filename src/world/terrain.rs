@@ -59,7 +59,7 @@ pub(super) fn apron(m: &mut Canvas, s: Scene, road: Tone, concrete: Tone) {
                     concrete * if s.near() { 0.37 } else { 0.73 }
                 };
                 m.ground(
-                    Stone,
+                    if dirt { Silt } else { Stone },
                     centre.with_y(CURB_M + if dirt { 0.002 } else { 0. }),
                     2.,
                     2.,

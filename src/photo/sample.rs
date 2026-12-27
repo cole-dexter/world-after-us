@@ -47,7 +47,7 @@ impl Sampler {
         Self {
             pixel,
             index,
-            state: hash(pixel ^ index.wrapping_mul(0x9e3779b1)) | 1,
+            state: 0,
             dimension: 0,
         }
     }
@@ -68,12 +68,18 @@ impl Sampler {
     }
     #[inline]
     pub fn draw(&mut self) -> f32 {
-        let mut x = self.state;
-        x ^= x << 13;
-        x ^= x >> 17;
-        x ^= x << 5;
-        self.state = x;
-        (x >> 8) as f32 * (1. / 16777216.)
+        // Shift independent, irrational rotations for the lobe selector,
+        // rear leaf scattering and Russian roulette. Avoid using the same
+        // first Sobol coordinate for film coverage and a material decision.
+        const WEYL: [u32; 8] = [
+            0x243f6a89, 0x6a09e667, 0xbb67ae85, 0x3c6ef373, 0xa54ff53b, 0x510e527f, 0x9b05688d,
+            0x1f83d9ab,
+        ];
+        let k = self.state;
+        self.state += 1;
+        let shift = hash(self.pixel ^ k.wrapping_add(0x65afcd13));
+        let u = shift.wrapping_add(self.index.wrapping_mul(WEYL[k as usize % WEYL.len()]));
+        (u >> 8) as f32 * (1. / 16777216.)
     }
     #[inline]
     pub fn disk(&mut self) -> Vec2 {

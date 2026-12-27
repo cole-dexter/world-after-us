@@ -395,6 +395,15 @@ impl Library {
                     0.
                 } * (1. - load);
             }
+            Varnish => {
+                coat = 0.38;
+            }
+            Silt => {
+                let saturation = (cell.pool * 0.67 + 0.56 * cell.wet + film * 0.32).min(1.);
+                rough = rough * (1. - saturation) + 0.21 * saturation;
+                base *= 1. - saturation * 0.34;
+                n = n.lerp(s.normal, 0.31 * saturation);
+            }
             Metal => {
                 let stain = noise(across * Vec2::new(45., 2.1));
                 rough *= 0.69 + 0.56 * stain;

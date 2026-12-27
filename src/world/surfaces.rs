@@ -108,11 +108,16 @@ pub(crate) fn coating(
             }
         }
         Rubber | Deadwood | Stock => object_material(kind, &mut surface, images),
-        Stone | Road | Bark | Brick | Moss | Render | Ashlar | Spall | Enamel | Oxide => {
+        Stone | Road | Bark | Brick | Moss | Render | Ashlar | Spall | Enamel | Oxide | Silt
+        | Varnish | Heath => {
             if let Some((depth, scale)) = masonry_depth(kind) {
                 surface.depth_map = Some(images.add(depth));
                 surface.parallax_depth_scale = scale;
                 surface.max_parallax_layer_count = 0.;
+            }
+            if kind == Varnish {
+                surface.clearcoat = 0.38;
+                surface.clearcoat_perceptual_roughness = 0.245;
             }
             if kind == Enamel {
                 surface.clearcoat = 0.61;
@@ -338,6 +343,9 @@ fn scan(kind: Finish) -> [Image; 3] {
         };
     }
     let (albedo, normals, roughness, contrast, strength) = match kind {
+        Varnish => maps!("red_oak_veneer", 2.7, 0.77),
+        Silt => maps!("aerial_mud_1", 3.19, 1.07),
+        Heath => maps!("aerial_grass_rock", 1.98, 1.04),
         Render => maps!("worn_cracked_plaster", 0.93, 0.88),
         Ashlar => maps!("stone_brick_wall_001", 2.15, 1.17),
         Spall => maps!("plaster_brick_01", 1.0, 1.12),
@@ -391,6 +399,8 @@ fn scan(kind: Finish) -> [Image; 3] {
         let r = match kind {
             Stone => rough[i].saturating_add(48),
             Enamel => rough[i].saturating_sub(45).max(50),
+            Varnish => rough[i].clamp(81, 174),
+            Heath => rough[i].max(152),
             Oxide => rough[i].saturating_add(84),
             _ => rough[i],
         };

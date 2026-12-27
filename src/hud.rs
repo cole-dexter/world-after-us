@@ -833,7 +833,7 @@ impl Sheet {
                     &format!("O   {}", ui.lens.label()),
                     A::Lens,
                 );
-                self.row(a, y + 228., w, "Guided walk", "G", A::Guide);
+                self.row(a, y + 228., 149., "Guided walk", "G", A::Guide);
                 for (i, (name, _, _)) in VIEWS.iter().enumerate() {
                     self.row(
                         b,
@@ -844,7 +844,14 @@ impl Sheet {
                         A::View(i),
                     );
                 }
-                self.row(b, y + 228., w, "Field trip", "F3", A::Page(Page::Field));
+                self.row(
+                    a + 162.,
+                    y + 228.,
+                    w - 162.,
+                    "Field trip",
+                    "F3",
+                    A::Page(Page::Field),
+                );
             }
             Page::Time => {
                 title(self, a, "FLOW OF TIME");

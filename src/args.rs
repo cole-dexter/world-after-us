@@ -17,7 +17,7 @@ pub fn help() -> String {
   --days N                Advance by additional days
   --hours N               Advance by additional hours
   --seconds N             Advance by additional seconds
-  --view 1..6             Start at a particular viewpoint
+  --view 1..7             Start at a particular viewpoint
   --size WIDTHxHEIGHT     Window dimensions
   --low | --medium | --high | --ultra
   --climate NAME          bellwater (default), portland, warm, highwater, historical,
@@ -216,8 +216,8 @@ impl Options {
                 "--seed" => out.seed = number(next()?)?,
                 "--view" => {
                     let n = number(next()?)?;
-                    if !(1..=6).contains(&n) {
-                        return Err("View outside 1 to 6".into());
+                    if !(1..=crate::camera::VIEWS.len() as u64).contains(&n) {
+                        return Err("View outside 1 to 7".into());
                     }
                     out.view = n as usize - 1;
                 }
@@ -424,7 +424,7 @@ mod tests {
             "--year 1000 --days 1",
             "--year 1000 --seconds 1",
             "--seed -1",
-            "--view 7",
+            "--view 8",
             "--year",
             "--capture sample.jpg",
             "--capture sample.png --verify",

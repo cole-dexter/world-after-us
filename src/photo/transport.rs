@@ -210,13 +210,23 @@ impl Lens {
 }
 
 impl Engine {
-    fn path(&self, mut r: Ray, rng: &mut Sampler, guide: &mut Estimate) -> Vec3 {
-        let mut incoming = Vec3::ONE;
+    fn path(&self, r: Ray, rng: &mut Sampler, guide: &mut Estimate) -> Vec3 {
+        self.scatter(r, rng, guide, Vec3::ONE, 0., self.lens.unit * 0.53, true)
+    }
+
+    fn scatter(
+        &self,
+        mut r: Ray,
+        rng: &mut Sampler,
+        guide: &mut Estimate,
+        mut incoming: Vec3,
+        mut radius: f32,
+        mut spread: f32,
+        from_lens: bool,
+    ) -> Vec3 {
         let mut sum = Vec3::ZERO;
-        let mut radius = 0.;
-        let mut spread = self.lens.unit * 0.53;
         let mut distance = 0.;
-        let mut primary = true;
+        let mut primary = from_lens;
         let mut diffuse = 0;
         for step in 0..10 {
             let Some(hit) = self.district.hit(&self.library, r) else {
@@ -231,7 +241,13 @@ impl Engine {
             radius += spread * hit.d;
             distance += hit.d;
             let surface = self.district.surface(r, hit);
-            let mat = self.library.evaluate(&surface, r.d, radius);
+            let mut mat = self.library.evaluate(&surface, r.d, radius);
+            // Once a diffuse event has widened the incoming ray cone, the
+            // solar disk cannot resolve a pin-sharp higher-order caustic.
+            if diffuse > 0 {
+                mat.rough = mat.rough.max(0.33);
+                mat.coat *= 0.58;
+            }
             if primary || hit.d > 18. {
                 let (air, t) = self.sky.aerial(r.o, r.d, hit.d);
                 sum += incoming * air;
@@ -239,7 +255,7 @@ impl Engine {
             }
             let n = mat.normal;
             let v = -r.d;
-            let bsdf = Lobes::split(mat, v);
+            let mut bsdf = Lobes::split(mat, v);
             if primary && (mat.through == Vec3::ZERO || step >= 4) {
                 guide.n += n;
                 guide.albedo += mat.albedo;
@@ -259,11 +275,72 @@ impl Engine {
                         // Suppress isolated fireflies from higher-order caustics.
                         // Preserve the sun's primary highlight on glass and metal.
                         if step > 0 {
-                            term *= (8. / y(term).max(8.)).min(1.);
+                            let peak = if diffuse > 0 { 0.41_f32 } else { 4. };
+                            term *= peak / y(term).max(peak);
                         }
                         sum += term;
                     }
                 }
+            }
+            // Resolve *both* components at the first window or pool. A
+            // Bernoulli draw can otherwise miss bright reflected sky entirely
+            // in a small sample budget, leaving salt-and-pepper windscreens.
+            // Secondary paths revert to single-component sampling.
+            if step == 0
+                && from_lens
+                && mat.rough < 0.31
+                && (bsdf.pass.max_element() > 0. || mat.metal > 0. || mat.f0 > 0.053)
+            {
+                let pass = bsdf.pass;
+                bsdf.pass = Vec3::ZERO;
+                if pass.max_element() > 0. {
+                    if let Some((d, k, angle)) = bsdf.sample(n, v, rng)
+                        && d.dot(surface.face) > 0.
+                    {
+                        sum += self.scatter(
+                            leave(&surface, d),
+                            rng,
+                            &mut Estimate::default(),
+                            incoming * k,
+                            radius,
+                            spread.max(angle),
+                            false,
+                        );
+                    }
+                    incoming *= pass;
+                    r = leave(&surface, r.d);
+                    continue;
+                }
+                // For dark opaque glazing trace the gloss independently of
+                // the diffuse term. No contribution is counted twice.
+                let base = bsdf.diffuse;
+                bsdf.diffuse = Vec3::ZERO;
+                if let Some((d, k, angle)) = bsdf.sample(n, v, rng)
+                    && d.dot(surface.face) > 0.
+                {
+                    sum += self.scatter(
+                        leave(&surface, d),
+                        rng,
+                        &mut Estimate::default(),
+                        incoming * k,
+                        radius,
+                        spread.max(angle),
+                        false,
+                    );
+                }
+                if base.max_element() < 0.0001 {
+                    break;
+                }
+                let d = hemisphere(rng.disk(), n);
+                if d.dot(surface.face) <= 0. {
+                    break;
+                }
+                incoming *= base;
+                r = leave(&surface, d);
+                spread = 0.41;
+                diffuse = 1;
+                primary = false;
+                continue;
             }
             let Some((d, scale, angle)) = bsdf.sample(n, v, rng) else {
                 break;

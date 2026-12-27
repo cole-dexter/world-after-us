@@ -3,26 +3,42 @@
 use super::*;
 use crate::world::botany::tuft;
 
-/// Broken panes expose the dark recess behind each frame. The same keyed
-/// edges survive subsequent rebuilds as corrosion advances around the seal.
-fn glazing(m: &mut Canvas, center: Vec3, size: Vec2, glass: Tone, wear: f32, key: u64) {
+mod saloon;
+
+/// Near panes have no backing plate. Broken windows retain the same
+/// fragment pattern as their seals weather. Distant ones keep a proxy.
+fn glazing(m: &mut Canvas, center: Vec3, size: Vec2, glass: Tone, wear: f32, key: u64, open: bool) {
     let mut rng = Rng(key ^ 35);
-    m.front(
-        Metal,
-        center - Vec3::Z * 0.006,
-        size.x + 0.045,
-        size.y + 0.045,
-        ink(0x1b201e),
-    );
+    if open {
+        saloon::rim(
+            m,
+            center - Vec3::Z * 0.015,
+            size + Vec2::splat(0.040),
+            size - Vec2::splat(0.011),
+            0.047,
+            ink(0x282a25),
+        );
+    } else {
+        m.front(
+            Metal,
+            center - Vec3::Z * 0.006,
+            size.x + 0.045,
+            size.y + 0.045,
+            ink(0x1b201e),
+        );
+    }
+    let surface = if open { Pane } else { Glass };
     if wear < rng.range(0.57, 1.13) {
         m.gradient(
-            Glass,
+            surface,
             points(center, Vec3::X * size.x, Vec3::Y * size.y),
             [glass * 0.22, glass * 0.37, glass * 1.45, glass * 2.06],
         );
         return;
     }
-    m.front(Stone, center, size.x, size.y, ink(0x141e1b));
+    if !open {
+        m.front(Stone, center, size.x, size.y, ink(0x141e1b));
+    }
     let tint = ink(0x557474);
     for edge in [-1., 1.] {
         for j in 0..4 {
@@ -34,9 +50,9 @@ fn glazing(m: &mut Canvas, center: Vec3, size: Vec2, glass: Tone, wear: f32, key
                 0.002,
             );
             if edge > 0. {
-                m.tri(Glass, b, a, v, tint * 1.29);
+                m.tri(surface, b, a, v, tint * 1.29);
             } else {
-                m.tri(Glass, a, b, v, tint * 0.64);
+                m.tri(surface, a, b, v, tint * 0.64);
             }
         }
     }
@@ -88,6 +104,9 @@ pub(super) fn tram(m: &mut Canvas, age: f32, growth: f32, near: bool, glazing_we
             dark,
         );
     }
+    if near {
+        saloon::fit(m, age, growth, glazing_wear, trim, cream, dark);
+    }
     // Curved corners, kick panels, broad enamel band and painted roof.
     for (y, h, w, d, c) in [
         (0.7, 0.34, 2.59, 11.4, enamel),
@@ -117,8 +136,15 @@ pub(super) fn tram(m: &mut Canvas, age: f32, growth: f32, near: bool, glazing_we
         for j in 0..4 * (slices + 1) {
             let a = point(j);
             let b = point(j + 1);
+            let opening = near && (2.0..2.6).contains(&y);
+            if opening && j % (slices + 1) == slices {
+                continue;
+            }
             let wall = points((a + b) * 0.5, b - a, Vec3::Y * h);
             m.gradient(Metal, wall, [c * 0.74, c * 0.74, c, c]);
+            if near && (1.0..2.8).contains(&y) {
+                continue;
+            }
             m.tri(
                 Metal,
                 Vec3::Y * (y + h * 0.5),
@@ -136,7 +162,18 @@ pub(super) fn tram(m: &mut Canvas, age: f32, growth: f32, near: bool, glazing_we
             lettering(m, vec3(0., 2.99, 0.024), "07 QUAY", 0.213, ink(0xffcf7d));
             for col in [-1., 0., 1.] {
                 let x = col * 0.68;
-                m.ledge(Metal, vec3(x, 2.28, -0.062), vec3(0.68, 1.21, 0.098), cream);
+                if near {
+                    saloon::rim(
+                        m,
+                        vec3(x, 2.28, -0.062),
+                        vec2(0.68, 1.21),
+                        vec2(0.582, 1.05),
+                        0.116,
+                        cream,
+                    );
+                } else {
+                    m.ledge(Metal, vec3(x, 2.28, -0.062), vec3(0.68, 1.21, 0.098), cream);
+                }
                 glazing(
                     m,
                     vec3(x, 2.28, 0.002),
@@ -144,6 +181,7 @@ pub(super) fn tram(m: &mut Canvas, age: f32, growth: f32, near: bool, glazing_we
                     glass,
                     glazing_wear,
                     0x5ab1 + (col + 1.) as u64,
+                    near,
                 );
                 if near {
                     m.front(Metal, vec3(x, 2.56, 0.021), 0.59, 0.049, dark);
@@ -288,7 +326,11 @@ pub(super) fn tram(m: &mut Canvas, age: f32, growth: f32, near: bool, glazing_we
             for j in -4..=4 {
                 let x = j as f32 * 1.17;
                 if j == 3 || j == -4 {
-                    m.ledge(Metal, vec3(x, 1.71, 0.), vec3(1.09, 2.22, 0.111), dark);
+                    if near {
+                        saloon::doors(m, x, dark);
+                    } else {
+                        m.ledge(Metal, vec3(x, 1.71, 0.), vec3(1.09, 2.22, 0.111), dark);
+                    }
                     for dx in [-0.247, 0.247] {
                         glazing(
                             m,
@@ -297,6 +339,7 @@ pub(super) fn tram(m: &mut Canvas, age: f32, growth: f32, near: bool, glazing_we
                             glass,
                             glazing_wear,
                             (j + 748) as u64,
+                            near,
                         );
                         if near {
                             let p = vec3(x + dx * 0.24, 1.488, 0.089);
@@ -307,7 +350,18 @@ pub(super) fn tram(m: &mut Canvas, age: f32, growth: f32, near: bool, glazing_we
                     }
                     m.block(Metal, vec3(x, 0.48, 0.092), vec3(1.04, 0.109, 0.23), dark);
                 } else {
-                    m.front(Stone, vec3(x, 2.25, -0.057), 1.17, 1.23, cream);
+                    if near {
+                        saloon::rim(
+                            m,
+                            vec3(x, 2.25, -0.089),
+                            vec2(1.17, 1.23),
+                            vec2(1.041, 1.01),
+                            0.092,
+                            cream,
+                        );
+                    } else {
+                        m.front(Stone, vec3(x, 2.25, -0.057), 1.17, 1.23, cream);
+                    }
                     glazing(
                         m,
                         vec3(x, 2.25, -0.04),
@@ -315,6 +369,7 @@ pub(super) fn tram(m: &mut Canvas, age: f32, growth: f32, near: bool, glazing_we
                         glass,
                         glazing_wear,
                         (j + 44) as u64,
+                        near,
                     );
                     if near && j % 2 == 0 {
                         creeper(

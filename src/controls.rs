@@ -322,7 +322,7 @@ fn shortcuts(k: &ButtonInput<KeyCode>, mut push: impl FnMut(Action)) {
             push(action);
         }
     }
-    for (n, code) in [Digit1, Digit2, Digit3, Digit4, Digit5, Digit6]
+    for (n, code) in [Digit1, Digit2, Digit3, Digit4, Digit5, Digit6, Digit7]
         .iter()
         .enumerate()
     {

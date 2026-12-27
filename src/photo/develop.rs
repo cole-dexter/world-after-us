@@ -50,9 +50,9 @@ fn reconstruct(
                             let mut weight = 1.;
                             let l = y(a);
                             let sigma = (p.variance.max(0.)).sqrt() / y(modulation(p));
-                            let range = (0.008 + 0.68 * l.max(0.085) * inv + 1.71 * sigma)
+                            let range = (0.006 + 0.90 * l.max(0.107) * inv + 1.80 * sigma)
                                 / (step as f32).sqrt();
-                            let depth = (0.0002 + 0.031 * p.inverse_depth) * step as f32;
+                            let depth = (0.00041 + 0.052 * p.inverse_depth) * step as f32;
                             for dv in [-step, 0, step] {
                                 let v = j as i32 + dv;
                                 if v < 0 || v >= h as i32 {
@@ -69,7 +69,7 @@ fn reconstruct(
                                     if z > 3. {
                                         continue;
                                     }
-                                    let gradient = (p.n - q.n).length_squared() * 9.
+                                    let gradient = (p.n - q.n).length_squared() * 5.9
                                         + (p.albedo - q.albedo).length_squared() * 14.;
                                     if gradient > 5. {
                                         continue;
@@ -90,9 +90,11 @@ fn reconstruct(
         });
         std::mem::swap(&mut source, &mut target);
     }
-    let keep = (0.10 + 0.022 * samples.sqrt()).min(0.70);
+    let keep = (0.035 + 0.010 * samples.sqrt()).min(0.55);
     for (value, p) in source.iter_mut().zip(pixels) {
-        *value = (*value * modulation(*p)).lerp(p.rgb, keep);
+        let filtered = *value * modulation(*p);
+        let noise = p.variance.sqrt() / (0.001 + y(p.rgb));
+        *value = filtered.lerp(p.rgb, keep / (1. + noise * 2.4));
     }
     Some(source)
 }
@@ -100,13 +102,20 @@ fn reconstruct(
 fn meter(samples: &[Estimate], base: f32) -> f32 {
     let mut sum = 0f64;
     let mut total = 0f64;
+    let mut close = 0.;
     for p in samples.iter().step_by(5) {
         let weight = if p.inverse_depth > 0. { 1. } else { 0.14 };
         sum += (0.002 + y(p.rgb).min(1.8) as f64).ln() * weight;
         total += weight;
+        // A room may face an entire row of bright windows. Let the
+        // near-field occupy more of the meter without lifting open nights.
+        if p.inverse_depth > 0.25 && y(p.rgb) < 0.079 {
+            close += 1.;
+        }
     }
-    let keyed = 0.117 / (sum / total.max(1e-8)).exp() as f32;
-    (base * 0.18 + keyed * 0.82).clamp(0.45 * base, 3.1 * base)
+    let room = (close / total.max(1.) as f32 - 0.16).clamp(0., 0.48) / 0.48;
+    let keyed = (0.105 + 0.028 * room) / (sum / total.max(1e-8)).exp() as f32;
+    (base * 0.18 + keyed * 0.82).clamp(0.45 * base, (3.1 + 12. * room) * base)
 }
 
 #[inline]

@@ -3,7 +3,7 @@ use bevy::{math::vec3, prelude::*};
 use district::{HALF_X, HALF_Z, index};
 use std::f32::consts::TAU;
 
-pub const VIEWS: [(&str, [f32; 3], [f32; 3]); 6] = [
+pub const VIEWS: [(&str, [f32; 3], [f32; 3]); 7] = [
     ("Tideway", [-1.78, 1.69, 18.48], [0.2, 5.6, -15.]),
     ("Oriel roofline", [-16.1, 34.5, 32.5], [3., 17.2, -9.]),
     ("The exchange", [-6.6, 9.7, -20.5], [12., 19., -43.]),
@@ -13,6 +13,11 @@ pub const VIEWS: [(&str, [f32; 3], [f32; 3]); 6] = [
         "The morning bakery",
         [-5.48, 1.69, 4.64],
         [-10.2, 1.86, 12.93],
+    ),
+    (
+        "Inside tram 216",
+        [0.18, 2.18, -5.81],
+        [-0.49, 1.73, -11.47],
     ),
 ];
 

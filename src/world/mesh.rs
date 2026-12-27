@@ -40,10 +40,14 @@ pub enum Finish {
     Rubber,
     Deadwood,
     Stock,
+    Varnish,
+    Silt,
+    Heath,
 }
-pub const FINISHES: [Finish; 24] = [
+pub const FINISHES: [Finish; 27] = [
     Stone, Brick, Road, Metal, Glass, Water, Pane, Shade, Leaf, Herb, Moss, Pond, Evergreen, Sign,
-    Bark, Snow, Render, Ashlar, Spall, Enamel, Oxide, Rubber, Deadwood, Stock,
+    Bark, Snow, Render, Ashlar, Spall, Enamel, Oxide, Rubber, Deadwood, Stock, Varnish, Silt,
+    Heath,
 ];
 use Finish::*;
 
@@ -160,6 +164,14 @@ impl Canvas {
         self.gradient(f, p, [c; 4]);
     }
     pub fn gradient(&mut self, f: Finish, p: [Vec3; 4], c: [Tone; 4]) {
+        // The long axis of a slat follows the photographed oak grain.
+        // Rotate the actual quad as well as its UVs to keep the tangents aligned.
+        let (p, c) =
+            if f == Varnish && (p[1] - p[0]).length_squared() < (p[3] - p[0]).length_squared() {
+                ([p[1], p[2], p[3], p[0]], [c[1], c[2], c[3], c[0]])
+            } else {
+                (p, c)
+            };
         let dx = p[1] - p[0];
         let dy = p[3] - p[0];
         let n = dx.cross(dy).normalize_or_zero();
@@ -171,7 +183,9 @@ impl Canvas {
             Ashlar => 2.5,
             Spall => 2.7,
             Render => 1.8,
-            Enamel | Oxide => 1.,
+            Enamel | Oxide | Varnish => 1.,
+            Silt => 8.,
+            Heath => 15.,
             Bark => 1.,
             Stone => 2.,
             Road => 2.08,
