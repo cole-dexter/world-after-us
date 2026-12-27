@@ -84,7 +84,8 @@ fn main() -> AppExit {
     options.trial = history.now.trial;
     options.t = history.now.seconds;
     let mut session = Session::new(history);
-    session.dial.paused = options.paused;
+    session.dial.paused = options.paused || options.photo.is_some();
+    session.update(0.);
     let (w, h) = options.size;
     let mut eye = camera::Observer::at(options.view);
     if let Some((origin, aim)) = options.camera {

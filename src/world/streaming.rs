@@ -141,7 +141,7 @@ pub(crate) fn still_block(
     );
     let mut parts = built.geometry;
     let mut overlays = Canvas::default();
-    snow::build(&mut overlays, s);
+    snow::build(&mut overlays, s, water);
     if !s.far() {
         if state.version >= 6 {
             streets::windfall::stored(&mut overlays, s, water);
@@ -293,7 +293,7 @@ pub fn verify_meshes(map: &District, state: &Snapshot) -> usize {
             );
             n += check(&built.geometry);
             let mut deposits = Canvas::default();
-            snow::build(&mut deposits, scene);
+            snow::build(&mut deposits, scene, &state.cells);
             if !scene.far() {
                 streets::wet(&mut deposits, &state.cells, scene, state.seconds);
             }
@@ -674,7 +674,7 @@ pub fn stream(
                 wanted.push((priority, id, version));
             }
         }
-        let wet_stamp = (session.generation, session.shown / STEP);
+        let wet_stamp = (session.generation, session.water_time());
         // Update snow even at Far, independently of the slower structural
         // mesh buckets and the near-field pools budget. Use the resident
         // detail level to avoid snow floating above absent street furniture.
@@ -694,6 +694,7 @@ pub fn stream(
                         map: &session.map,
                         state: &session.snapshot,
                     },
+                    session.water(),
                 );
                 zone.snow = overlay(m, &mut commands, &mut meshes, &palette);
             }

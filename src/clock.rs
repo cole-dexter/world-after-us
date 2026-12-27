@@ -149,10 +149,19 @@ impl Session {
         session.refresh_water();
         session
     }
-    /// Resolve individual storms during normal playback and on every pause.
-    /// Month and year scrubbing can reuse the committed, five-day states.
+    /// A paused clock resolves the exact partial storm. During ordinary
+    /// walking keep the cache aligned to an observed 6-minute tide bin or a
+    /// 30-minute weather bin. Month and year scrubbing reuse committed steps.
     pub fn water_time(&self) -> u64 {
-        let period = if self.snapshot.version >= 5 && (self.dial.paused || self.dial.rate < 4) {
+        if self.snapshot.version >= district::STRATA && self.dial.paused {
+            return self.shown;
+        }
+        let period = if self.snapshot.version >= district::STRATA
+            && self.dial.rate <= 1
+            && self.snapshot.climate.has_gauge()
+        {
+            360
+        } else if self.snapshot.version >= 5 && (self.dial.paused || self.dial.rate < 4) {
             1800
         } else {
             STEP
@@ -183,11 +192,21 @@ impl Session {
         }
         &self.snapshot.cells
     }
+    pub fn shutter_water(&self) -> Vec<district::Cell> {
+        if self.snapshot.version < district::STRATA || self.shown == self.water_time() {
+            return self.water().to_vec();
+        }
+        let mut projection = district::WaterView::new(&self.map, &self.snapshot);
+        projection
+            .at(&self.map, &self.snapshot, self.shown)
+            .to_vec()
+    }
     pub fn replace(&mut self, t: Timeline) {
         let next = self.generation + 1;
         *self = Self::new(t);
         self.dial.paused = true;
         self.generation = next;
+        self.refresh_water();
     }
     pub fn snapshot_for_save(&self) -> Snapshot {
         let mut snap = (*self.snapshot).clone();
@@ -281,6 +300,27 @@ mod tests {
         assert_eq!(reopened.water(), storm);
     }
 
+    #[test]
+    fn a_paused_shutter_resolves_the_final_seconds_without_changing_any_store() {
+        let mut history = Timeline::scenario(1979, district::Climate::Hourly);
+        let when = 3 * DAY + 52_193;
+        history.seek(when);
+        let source = history.now.clone();
+        let mut projection = district::WaterView::new(&history.map, &source);
+        let expected = projection.at(&history.map, &source, when);
+        let mut s = Session::new(history);
+        assert_eq!(s.water_time(), when / 360 * 360);
+        assert_eq!(s.shutter_water(), expected);
+        s.dial.paused = true;
+        s.update(0.);
+        assert_eq!(s.water_time(), when);
+        assert_eq!(s.water(), expected);
+        assert_eq!(s.snapshot_for_save(), source);
+        s.dial.select(6);
+        s.update(0.);
+        assert_eq!(s.water(), source.cells);
+        assert_eq!(s.shutter_water(), expected);
+    }
     #[test]
     fn scrub_replaces_pending_work_and_saves_visible_state() {
         let mut s = Session::new(Timeline::new(545));

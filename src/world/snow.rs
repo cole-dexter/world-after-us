@@ -75,12 +75,12 @@ fn street_bounds(p: Vec2, block: Vec2, surface: Surface) -> Rect {
     support
 }
 
-pub fn build(m: &mut Canvas, s: Scene) {
+pub fn build(m: &mut Canvas, s: Scene, water: &[district::Cell]) {
     let start = m.mark();
     let block = Vec2::from_array(block_center(s.block));
     let mut snowy = false;
     for &i in &s.map.chunks[s.block] {
-        let c = &s.state.cells[i];
+        let c = &water[i];
         if c.snow < 0.1 {
             continue;
         }
@@ -151,14 +151,14 @@ pub fn build(m: &mut Canvas, s: Scene) {
     }
     if snowy {
         m.follow(start, &s.state.land, 1.);
-        furniture(m, s);
+        furniture(m, s, water);
     }
 }
 
-fn furniture(m: &mut Canvas, s: Scene) {
+fn furniture(m: &mut Canvas, s: Scene, water: &[district::Cell]) {
     for prop in fixtures(s.block, s.map.seed) {
         let i = index(prop.base.x, prop.base.z);
-        let c = s.state.cells[i];
+        let c = water[i];
         if c.snow < 0.1 || !supports_cap(&prop, s) {
             continue;
         }
@@ -228,6 +228,7 @@ mod tests {
                     map: &t.map,
                     state: &t.now,
                 },
+                &t.now.cells,
             );
             canvas.bake()
         };
@@ -247,6 +248,34 @@ mod tests {
     }
 
     #[test]
+    fn projected_snow_can_accumulate_and_thaw_before_the_next_checkpoint() {
+        let mut t = Timeline::new(DEFAULT_SEED);
+        let i = index(0., 0.);
+        let block = block_at(0., 0.);
+        let surface = |t: &Timeline, water: &[district::Cell]| {
+            let mut m = Canvas::default();
+            build(
+                &mut m,
+                Scene {
+                    map: &t.map,
+                    state: &t.now,
+                    block,
+                    detail: Detail::Near,
+                },
+                water,
+            );
+            m.bake()
+        };
+        let mut water = t.now.cells.clone();
+        water[i].snow = 27.;
+        assert!(!surface(&t, &water).is_empty());
+        t.now.cells[i].snow = 37.;
+        water[i].snow = 0.;
+        assert!(surface(&t, &water).is_empty());
+        assert_eq!(t.now.cells[i].snow, 37.);
+    }
+
+    #[test]
     fn snow_tracks_storage_on_every_lod_and_leaves_rails_clear() {
         let mut timeline = Timeline::new(DEFAULT_SEED);
         let block = block_at(0., 0.);
@@ -260,6 +289,7 @@ mod tests {
                     map: &t.map,
                     state: &t.now,
                 },
+                &t.now.cells,
             );
             m.bake()
         };

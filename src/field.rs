@@ -266,6 +266,7 @@ impl ReturnPoint {
             Err(e) => return Err(e),
         };
         next.dial.paused = true;
+        next.update(0.);
         next.generation = active.generation + 1;
         let mut observer = stop.observe(&next);
         if let Some(pose) = camera {

@@ -62,7 +62,7 @@ impl Frozen {
             snapshot: Arc::new(s.snapshot_for_save()),
             when: s.shown,
             camera: eye.transform(),
-            water: s.water().to_vec(),
+            water: s.shutter_water(),
             exposure: Exposure::at(s.snapshot.climate, s.map.seed, s.generation, s.shown),
         }
     }
