@@ -160,7 +160,7 @@ pub(super) struct Library {
     moisture: Vec<Water>,
 }
 
-#[derive(Default)]
+#[derive(Default, Clone, Copy)]
 struct Water {
     wet: f32,
     pool: f32,
@@ -254,10 +254,31 @@ impl Library {
     pub fn present(&self, kind: Finish, species: usize, uv: Vec2) -> bool {
         let record = &self.sheets[kind as usize];
         let cut = match kind {
-            Leaf | Evergreen => self.release[species],
+            Evergreen => self.release[2],
+            Leaf => self.release[species],
             _ => record.cut,
         };
         cut <= 1. && record.diffuse.as_ref().unwrap().channel(uv, 0., 3) >= cut
+    }
+
+    /// Interpolate a continuous wetness field on exposed soil. In
+    /// particular, do not treat the edge of a catchment as a step in
+    /// roughness. Basement moisture must stay on its own building.
+    fn saturation(&self, p: Vec2) -> f32 {
+        use district::{CELL_M, H, HALF_X, HALF_Z, W};
+        let g = ((p + Vec2::new(HALF_X, HALF_Z)) / CELL_M)
+            .clamp(Vec2::ZERO, Vec2::new((W - 1) as f32, (H - 1) as f32));
+        let i = (g.x as usize).min(W - 2);
+        let j = (g.y as usize).min(H - 2);
+        let t = g.x - i as f32;
+        let u = g.y - j as f32;
+        let site = |k: usize| {
+            let c = &self.moisture[k];
+            (c.pool * 0.67 + 0.56 * c.wet).min(1.)
+        };
+        let row = |k| site(k) * (1. - t) + site(k + 1) * t;
+        let k = i + j * W;
+        row(k) * (1. - u) + row(k + W) * u
     }
 
     pub fn evaluate(&self, s: &Surface, d: Vec3, foot: f32) -> Response {
@@ -372,7 +393,11 @@ impl Library {
                 rough = if sea { 0.135 } else { 0.074 } + self.rain * 0.05;
                 base *= if sea { 0.54 } else { 0.19 };
                 if !sea {
-                    through = Vec3::new(0.70, 0.78, 0.77);
+                    let amount = s.opacity.clamp(0., 1.);
+                    through = Vec3::ONE.lerp(Vec3::new(0.70, 0.78, 0.77), amount);
+                    f0 *= amount;
+                    rough += (1. - amount) * 0.13;
+                    base *= amount;
                 }
             }
             Leaf | Evergreen | Herb | Moss => {
@@ -380,7 +405,7 @@ impl Library {
                 let load = cell.snow * smooth(0.03, 0.62, s.normal.y + patch - 0.37);
                 let canopy = matches!(s.kind, Leaf | Evergreen);
                 if canopy {
-                    base *= self.canopy[s.species];
+                    base *= self.canopy[if s.kind == Evergreen { 2 } else { s.species }];
                 } else if s.kind == Herb {
                     base *= self.grass;
                 }
@@ -399,7 +424,9 @@ impl Library {
                 coat = 0.38;
             }
             Silt => {
-                let saturation = (cell.pool * 0.67 + 0.56 * cell.wet + film * 0.32).min(1.);
+                let saturation =
+                    (self.saturation(p.xz()) + film * 0.32 + 0.13 * (noise(p.xz() * 1.34) - 0.5))
+                        .clamp(0., 1.);
                 rough = rough * (1. - saturation) + 0.21 * saturation;
                 base *= 1. - saturation * 0.34;
                 n = n.lerp(s.normal, 0.31 * saturation);

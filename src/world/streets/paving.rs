@@ -136,7 +136,16 @@ pub(super) fn substrate(m: &mut Canvas, s: Scene, road: Tone, concrete: Tone) {
                     let u = lo.x + 2. * a as f32;
                     for b in 0..((hi.z - lo.z) as usize / 2) {
                         let v = lo.z + 2. * b as f32;
-                        let p = |a, b| vec3(a, lo.y + raised(a, b), b);
+                        let p = |a, b| {
+                            let datum = super::super::terrain::datum(
+                                s.map,
+                                s.state,
+                                a,
+                                b,
+                                site.surface.height(),
+                            );
+                            vec3(a, datum + 0.004 + raised(a, b), b)
+                        };
                         let corners = [p(u, v + 2.), p(u + 2., v + 2.), p(u + 2., v), p(u, v)];
                         m.gradient(
                             if rocks > 0.36 {

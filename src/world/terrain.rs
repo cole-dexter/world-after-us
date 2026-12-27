@@ -41,6 +41,43 @@ pub(super) fn ground(land: &Land, x: f32, z: f32) -> (f32, Vec2) {
     )
 }
 
+/// A crisp kerb remains during occupation. Once the wearing course breaks
+/// up or becomes buried, interpolate the original 0/160 mm datum across its
+/// neighbours too. At every model cell centre this is still the exact grade
+/// used by the routing solver. Both drainage and substrate call this sampler.
+pub(crate) fn datum(
+    map: &district::District,
+    state: &district::Snapshot,
+    x: f32,
+    z: f32,
+    original: f32,
+) -> f32 {
+    if state.land.bed.is_empty() {
+        return original;
+    }
+    let u = ((x + HALF_X) / CELL_M).clamp(0., (W - 1) as f32);
+    let v = ((z + HALF_Z) / CELL_M).clamp(0., (H - 1) as f32);
+    let i = (u as usize).min(W - 2);
+    let j = (v as usize).min(H - 2);
+    let a = u - i as f32;
+    let b = v - j as f32;
+    let k = j * W + i;
+    let mut height = 0.;
+    let mut worn = 0.;
+    for (index, w) in [
+        (k, (1. - a) * (1. - b)),
+        (k + 1, a * (1. - b)),
+        (k + W, (1. - a) * b),
+        (k + W + 1, a * b),
+    ] {
+        let r = state.remains[index];
+        height += w * map.sites[index].surface.height();
+        worn += w * (1. - (1. - r.breakup) * (1. - (r.cover_mm / 110.).min(1.)));
+    }
+    let t = ((worn - 0.27) / 0.62).clamp(0., 1.);
+    original + (height - original) * t * t * (3. - 2. * t)
+}
+
 /// Adaptive detail is in the individual wearing surfaces. Use the same
 /// two-metre underlay at all distances to keep the perimeter watertight.
 pub(super) fn apron(m: &mut Canvas, s: Scene, road: Tone, concrete: Tone) {
@@ -58,16 +95,24 @@ pub(super) fn apron(m: &mut Canvas, s: Scene, road: Tone, concrete: Tone) {
                 } else {
                     concrete * if s.near() { 0.37 } else { 0.73 }
                 };
-                m.ground(
+                let quad = super::mesh::points(centre, Vec3::X * 2., Vec3::NEG_Z * 2.);
+                m.quad(
                     if dirt { Silt } else { Stone },
-                    centre.with_y(CURB_M + if dirt { 0.002 } else { 0. }),
-                    2.,
-                    2.,
+                    quad.map(|v| {
+                        v.with_y(
+                            datum(s.map, s.state, v.x, v.z, CURB_M) + if dirt { 0.002 } else { 0. },
+                        )
+                    }),
                     tint,
                 );
             } else {
                 let y = if s.near() { -0.022 } else { 0. };
-                m.ground(Road, centre.with_y(y), 2., 2., road);
+                let quad = super::mesh::points(centre, Vec3::X * 2., Vec3::NEG_Z * 2.);
+                m.quad(
+                    Road,
+                    quad.map(|v| v.with_y(datum(s.map, s.state, v.x, v.z, 0.) + y)),
+                    road,
+                );
             }
         }
     }
@@ -76,11 +121,17 @@ pub(super) fn apron(m: &mut Canvas, s: Scene, road: Tone, concrete: Tone) {
         let along = axis.cross(Vec3::Y);
         for i in 0..24 {
             let mid = vec3(x, 0., z) + axis * 24. + along * (2. * i as f32 - 23.);
-            m.rect(
+            let start = mid + along;
+            let end = mid - along;
+            let top = |p: Vec3| p.with_y(datum(s.map, s.state, p.x, p.z, CURB_M));
+            m.quad(
                 Stone,
-                mid.with_y(0.054),
-                -along * 2.,
-                Vec3::Y * 0.212,
+                [
+                    start.with_y(-0.052),
+                    end.with_y(-0.052),
+                    top(end),
+                    top(start),
+                ],
                 concrete * 0.57,
             );
         }
@@ -100,6 +151,36 @@ pub(super) fn fitting(s: Scene, p: Vec3) -> Vec3 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn buried_kerbs_match_the_hydrology_datum_and_join_both_edges() {
+        let mut t = district::Timeline::new(887);
+        let pair = (0..district::CELLS - 1)
+            .find(|i| {
+                (i + 1) % W != 0
+                    && t.map.sites[*i].surface.height() != t.map.sites[*i + 1].surface.height()
+            })
+            .unwrap();
+        let [x, z] = district::center(pair);
+        let a = t.map.sites[pair].surface.height();
+        let b = t.map.sites[pair + 1].surface.height();
+        for r in &mut t.now.remains {
+            r.cover_mm = 0.;
+            r.breakup = 0.;
+        }
+        assert_eq!(datum(&t.map, &t.now, x + 2., z, a), a);
+        assert_eq!(datum(&t.map, &t.now, x + 2., z, b), b);
+        for r in &mut t.now.remains {
+            r.cover_mm = 116.;
+        }
+        for (i, site) in t.map.sites.iter().enumerate() {
+            let [x, z] = district::center(i);
+            let reference = site.surface.height();
+            assert_eq!(datum(&t.map, &t.now, x, z, reference), reference);
+        }
+        for y in [a, b] {
+            assert_eq!(datum(&t.map, &t.now, x + 2., z, y), (a + b) / 2.);
+        }
+    }
     #[test]
     fn analytic_surface_and_camera_follow_the_same_land() {
         let mut world = district::Timeline::new(2);

@@ -44,7 +44,9 @@ fn section(s: Scene, i: usize, c: &Cell) -> [Sample; COUNT] {
     let floor = site.surface.height();
     let ground: [f32; COUNT] = std::array::from_fn(|n| {
         let offset = |j: usize| (j as f32 + 0.5) * STEP - CELL_M * 0.5;
-        s.state.land.elevation(x + offset(n % N), z + offset(n / N)) + floor
+        let x = x + offset(n % N);
+        let z = z + offset(n / N);
+        s.state.land.elevation(x, z) + super::datum(s.map, s.state, x, z, floor)
     });
     // depths() returns signed differences from a common stage; that
     // arbitrary constant cancels when solving for the new stage.
@@ -60,7 +62,13 @@ fn section(s: Scene, i: usize, c: &Cell) -> [Sample; COUNT] {
     })
 }
 
-pub(in crate::world) fn build(m: &mut Canvas, cells: &[Cell], s: Scene) {
+pub(in crate::world) fn build(m: &mut Canvas, cells: &[Cell], s: Scene, when: u64) {
+    let coast = s.state.climate;
+    let stage = if coast.has_gauge() || coast == district::Climate::Exposed {
+        coast.sea_level_m(when)
+    } else {
+        f32::NEG_INFINITY
+    };
     let [cx, cz] = district::block_center(s.block);
     let origin = vec2(cx - 30., cz - 30.);
     // Snap once in world coordinates. The outer sample on every side
@@ -114,14 +122,26 @@ pub(in crate::world) fn build(m: &mut Canvas, cells: &[Cell], s: Scene) {
                     opacity += 0.24 * fraction;
                 }
             }
-            let floor =
-                s.map.sites[index(p.x, p.y)].surface.height() + s.state.land.elevation(p.x, p.y);
+            let floor = super::datum(
+                s.map,
+                s.state,
+                p.x,
+                p.y,
+                s.map.sites[index(p.x, p.y)].surface.height(),
+            ) + s.state.land.elevation(p.x, p.y);
             let plane = if wet > 0. {
                 (head / wet).max(floor)
             } else {
                 floor
             };
             let haze = ink(0x53666a).lerp(ink(0x4c3d2a), mud / wet.max(1e-6));
+            // Where the sea has an open path, one free surface replaces
+            // the rain film. Retain the pool volume in the simulation. It
+            // becomes visible again when the harbour drops below the sill.
+            if stage.is_finite() && wet > 0. {
+                let exposure = super::tide::dry_fraction(s.state, p, stage);
+                opacity *= exposure;
+            }
             let y = plane + 0.011;
             vertices.push((vec3(p.x, y, p.y), haze, opacity));
         }
@@ -165,7 +185,7 @@ mod tests {
                 state: &t.now,
             };
             let mut m = Canvas::default();
-            build(&mut m, &t.now.cells, scene);
+            build(&mut m, &t.now.cells, scene, t.now.seconds);
             let parts = m.bake();
             let mesh = &parts[0].1;
             let Some(VertexAttributeValues::Float32x3(v)) =

@@ -153,8 +153,9 @@ impl Sky {
         let measured = obs
             .then(|| district::Station::at(still.when).visibility_km)
             .flatten();
-        let fog = (0.00155_f32 + 0.00132 * air + 0.0022 * wet)
-            .max(3.912_f32 / (measured.unwrap_or(80.) * 1000.).max(80.));
+        let fog = measured.map_or(0.00049_f32 + 0.00112 * air * air + 0.0019 * wet, |km| {
+            3.912_f32 / (km * 1000.).max(80.) + 0.00016 + 0.00038 * wet
+        });
         let base_exposure = 1. / (0.125 + day * (0.57 + 0.43 * direct) * (1. - twilight * 0.63));
         Self {
             sun,

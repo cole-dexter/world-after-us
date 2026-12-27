@@ -22,6 +22,23 @@ struct Attributes {
     uv: Vec2,
 }
 
+impl Attributes {
+    /// Use the two spare bits of each vector to retain six-bit coverage
+    /// without increasing memory for every vertex in the district.
+    fn with_opacity(mut self, alpha: f32) -> Self {
+        let v = (alpha.clamp(0., 1.) * 63.).round() as u32;
+        self.normal |= (v & 3) << 30;
+        self.tangent |= ((v >> 2) & 3) << 30;
+        self.colour |= (v >> 4) << 30;
+        self
+    }
+    #[inline]
+    fn opacity(self) -> f32 {
+        ((self.normal >> 30) | ((self.tangent >> 30) << 2) | ((self.colour >> 30) << 4)) as f32
+            * (1. / 63.)
+    }
+}
+
 // 10 bits per axis keep smooth highlights while fitting 20 bytes per vertex.
 // A biased signed field represents exact zeros on the axis-aligned walls.
 fn encode(v: Vec3) -> u32 {
@@ -35,7 +52,7 @@ fn unpack(word: u32) -> Vec3 {
     Vec3::new(
         (word & 1023) as f32,
         (word >> 10 & 1023) as f32,
-        (word >> 20) as f32,
+        (word >> 20 & 1023) as f32,
     )
 }
 #[inline]
@@ -138,11 +155,14 @@ impl Model {
             let Some(Values::Float32x2(uv)) = m.attribute(Mesh::ATTRIBUTE_UV_0) else {
                 unreachable!()
             };
-            vertices.extend((0..pos.len()).map(|i| Attributes {
-                uv: Vec2::from_array(uv[i]),
-                normal: encode(Vec3::from_array(norm[i])),
-                tangent: encode(Vec4::from_array(tan[i]).truncate()),
-                colour: encode_linear(Vec4::from_array(tints[i]).truncate()),
+            vertices.extend((0..pos.len()).map(|i| {
+                Attributes {
+                    uv: Vec2::from_array(uv[i]),
+                    normal: encode(Vec3::from_array(norm[i])),
+                    tangent: encode(Vec4::from_array(tan[i]).truncate()),
+                    colour: encode_linear(Vec4::from_array(tints[i]).truncate()),
+                }
+                .with_opacity(tints[i][3])
             }));
             let indices = m.indices().unwrap();
             triangles.reserve(indices.len() / 3);
@@ -192,6 +212,10 @@ impl Model {
             return true;
         }
         let [a, b, c] = self.attributes(t);
+        if kind == Finish::Pond && a.opacity() * w.x + b.opacity() * w.y + c.opacity() * w.z < 0.045
+        {
+            return false;
+        }
         mat.present(kind, self.species, a.uv * w.x + b.uv * w.y + c.uv * w.z)
     }
 }
@@ -260,6 +284,7 @@ pub(super) struct Surface {
     pub species: usize,
     pub tint: Vec3,
     pub normal: Vec3,
+    pub opacity: f32,
     pub tangent: Vec3,
     pub handedness: f32,
     pub face: Vec3,
@@ -280,6 +305,7 @@ impl District {
                     &still.map,
                     &still.snapshot,
                     &still.water,
+                    still.when,
                     still.camera.translation,
                     i,
                 )
@@ -435,6 +461,7 @@ impl District {
         let k = (b.uv - a.uv).perp_dot(c.uv - a.uv).abs();
         Surface {
             kind: t.kind(),
+            opacity: a.opacity() * w.x + b.opacity() * w.y + c.opacity() * w.z,
             species: model.species,
             tint: mix(
                 reflectance(a.colour),
@@ -456,6 +483,23 @@ impl District {
 mod tests {
     use super::*;
     use crate::world::Canvas;
+    #[test]
+    fn fractional_coverage_leaves_packed_attributes_unchanged() {
+        for j in 0..=63 {
+            let a = Attributes {
+                normal: encode(Vec3::Y),
+                tangent: encode(Vec3::Z),
+                uv: Vec2::ZERO,
+                colour: encode_linear(Vec3::splat(0.36)),
+            };
+            let b = a.with_opacity(j as f32 / 63.);
+            assert!((b.opacity() - j as f32 / 63.).abs() < 1e-6);
+            assert_eq!(axis(a.normal), axis(b.normal));
+            assert_eq!(axis(a.tangent), axis(b.tangent));
+            assert_eq!(reflectance(a.colour), reflectance(b.colour));
+        }
+    }
+
     #[test]
     fn encoded_fields_preserve_axis_and_dim_paint() {
         assert_eq!(axis(encode(Vec3::Z)), Vec3::Z);

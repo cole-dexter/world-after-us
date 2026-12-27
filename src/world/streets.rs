@@ -372,9 +372,9 @@ pub fn build(m: &mut Canvas, s: Scene) {
     }
 }
 
-pub fn wet(m: &mut Canvas, cells: &[district::Cell], s: Scene) {
+pub fn wet(m: &mut Canvas, cells: &[district::Cell], s: Scene, when: u64) {
     if s.state.version >= district::STRATA {
-        return super::terrain::basins::build(m, cells, s);
+        return super::terrain::basins::build(m, cells, s, when);
     }
     for &i in &s.map.chunks[s.block] {
         let site = s.map.sites[i];

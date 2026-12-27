@@ -152,7 +152,14 @@ pub fn eye_height(session: &Session, x: f32, z: f32) -> f32 {
     } else {
         0.
     };
-    1.69 + session.map.sites[i].surface.height() + session.snapshot.land.elevation(x, z) + cover
+    let datum = crate::world::footing(
+        &session.map,
+        &session.snapshot,
+        x,
+        z,
+        session.map.sites[i].surface.height(),
+    );
+    1.69 + datum + session.snapshot.land.elevation(x, z) + cover
 }
 pub fn sync(observer: Res<Observer>, mut camera: Single<&mut Transform, With<Camera3d>>) {
     let t = observer.transform();

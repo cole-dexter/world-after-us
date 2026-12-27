@@ -66,7 +66,15 @@ pub(in crate::world::streets) fn lane(
                         0.18 * (0.63 * world.x - 0.31 * world.z).cos(),
                     ))
                 / 2.08;
-            (p, uv, tint)
+            // Suppress the infill at the bottom of a wholly buried road.
+            // The smoother sediment skin is now continuous over the kerb.
+            let amount = obscured(s.state.remains[idx]);
+            let buried = if s.state.land.bed.is_empty() {
+                0.
+            } else {
+                ((amount - 0.64) * 0.42).max(0.)
+            };
+            (p - Vec3::Y * buried, uv, tint)
         })
     };
     let mut prev = section(m, 0);

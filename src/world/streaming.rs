@@ -111,6 +111,7 @@ pub(crate) fn still_block(
     map: &District,
     state: &Snapshot,
     water: &[district::Cell],
+    when: u64,
     eye: Vec3,
     block: usize,
 ) -> StillBatch {
@@ -145,7 +146,7 @@ pub(crate) fn still_block(
         if state.version >= 6 {
             streets::windfall::stored(&mut overlays, s, water);
         }
-        streets::wet(&mut overlays, water, s);
+        streets::wet(&mut overlays, water, s, when);
     }
     parts.extend(overlays.bake());
     StillBatch {
@@ -172,6 +173,7 @@ pub(crate) fn still_coast(map: &District, state: &Snapshot, when: u64) -> StillB
     let stage = state.climate.sea_level_m(when);
     let offset = stage - district::MEAN_SEA_M;
     let mut coast = Canvas::default();
+    headlands::build(&mut coast);
     horizon::coastline(&mut coast, map, state);
     let mut boats = Canvas::default();
     for line in harbour::build(&mut coast, &mut boats, state) {
@@ -259,12 +261,13 @@ pub fn verify_meshes(map: &District, state: &Snapshot) -> usize {
             let mut deposits = Canvas::default();
             snow::build(&mut deposits, scene);
             if !scene.far() {
-                streets::wet(&mut deposits, &state.cells, scene);
+                streets::wet(&mut deposits, &state.cells, scene, state.seconds);
             }
             n += check(&deposits.bake());
         }
     }
     let mut m = Canvas::default();
+    headlands::build(&mut m);
     horizon::coastline(&mut m, map, state);
     terrain::tide::flood(&mut m, state, state.climate.sea_level_m(state.seconds));
     let mut afloat = Canvas::default();
@@ -285,6 +288,17 @@ pub fn init(
     session: Res<Session>,
 ) {
     let palette = Palette::new(&mut images, &mut materials, &session);
+    // The distant bedrock has no model cells. Keep it allocated between
+    // weather buckets and world resets.
+    let mut outlying = Canvas::default();
+    headlands::build(&mut outlying);
+    for (kind, mesh) in outlying.bake() {
+        commands.spawn((
+            Mesh3d(meshes.add(mesh)),
+            MeshMaterial3d(palette.handle(kind)),
+            NotShadowCaster,
+        ));
+    }
     let mut forest = Vec::new();
     for detail in [Detail::Near, Detail::Middle, Detail::Far] {
         for k in 0..PROTOTYPES {
@@ -673,7 +687,7 @@ pub fn stream(
                     streets::windfall::stored(&mut leaves, scene, session.water());
                     zone.litter = overlay(leaves, &mut commands, &mut meshes, &palette);
                 }
-                streets::wet(&mut m, session.water(), scene);
+                streets::wet(&mut m, session.water(), scene, session.shown);
                 zone.pools = overlay(m, &mut commands, &mut meshes, &palette);
                 zone.wet = Some(water_stamp);
             } else {

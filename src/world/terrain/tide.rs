@@ -4,6 +4,22 @@
 use super::*;
 use district::{District, MEAN_SEA_M, Snapshot, center};
 
+/// Fade the shallow film through a two-centimetre interval around the
+/// connected tidal front. Interpolate the same capped signed distances as
+/// the polygon clipping pass to keep a flooded depression distinct from a
+/// pond behind the intact sea wall.
+pub(super) fn dry_fraction(state: &Snapshot, p: Vec2, stage: f32) -> f32 {
+    let q = (p + vec2(HALF_X, HALF_Z)) / CELL_M;
+    let k = (q.x as usize).min(W - 2);
+    let j = (q.y as usize).min(H - 2);
+    let a = q.x - k as f32;
+    let b = q.y - j as f32;
+    let edge = |i: usize| (state.land.bed[i].sill_m - stage).clamp(-0.17, 0.17);
+    let row = |i| edge(i) * (1. - a) + edge(i + 1) * a;
+    let id = j * W + k;
+    ((row(id) * (1. - b) + row(id + W) * b) / 0.02).clamp(0., 1.)
+}
+
 /// Render a connected constant head at the actual stage, with planar UVs
 /// shared by the exterior harbour. The marching squares saddle case keeps
 /// diagonal wet corners separate, just like the four-neighbour spill graph.
@@ -201,6 +217,18 @@ pub(in crate::world) fn perimeter(m: &mut Canvas, map: &District, state: &Snapsh
 mod tests {
     use super::*;
     use bevy::mesh::VertexAttributeValues;
+    #[test]
+    fn incoming_tide_fades_rainwater_only_over_connected_ground() {
+        let mut s = Snapshot::fresh(&District::new(10));
+        let i = district::index(8., -18.);
+        s.land.bed[i].sill_m = 0.6;
+        s.land.bed[i + 1].sill_m = 8.;
+        let p = Vec2::from_array(center(i));
+        assert_eq!(dry_fraction(&s, p, 0.45), 1.);
+        assert!((dry_fraction(&s, p, 0.59) - 0.5).abs() < 0.0001);
+        assert_eq!(dry_fraction(&s, p, 0.77), 0.);
+        assert_eq!(dry_fraction(&s, p + Vec2::X * 4., 0.77), 1.);
+    }
     #[test]
     fn a_submerged_but_unconnected_depression_is_dry_and_diagonals_stay_separate() {
         let mut s = Snapshot::fresh(&District::new(8));

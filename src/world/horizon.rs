@@ -2,7 +2,7 @@
 //! headlands frame the playable space. These silhouettes have no model cells.
 use super::mesh::{Finish::*, *};
 use bevy::{math::vec3, prelude::*};
-use std::f32::consts::{FRAC_PI_2, TAU};
+use std::f32::consts::FRAC_PI_2;
 
 // Off-grid scenery uses the nearest shoreline's steel loss and district
 // damage as proxies. No independent simulation or calendar cutoffs.
@@ -22,7 +22,8 @@ pub fn coastline(m: &mut Canvas, map: &district::District, state: &district::Sna
         .map(|r| r.disintegration)
         .sum::<f32>()
         / (state.ruins.len().max(1) * 4) as f32;
-    let mut rng = Rng(4_191);
+    // Retain the existing warehouse layout when the distant relief changes.
+    let mut rng = Rng(4_917);
     if state.land.bed.is_empty() {
         m.ground(
             Water,
@@ -147,24 +148,6 @@ pub fn coastline(m: &mut Canvas, map: &district::District, state: &district::Sna
             }
         });
     }
-    for layer in 0..3 {
-        let mut last = None;
-        for j in 0..=120 {
-            let angle = j as f32 / 120. * TAU;
-            let radius = 295. + layer as f32 * 116. + rng.range(-16., 16.);
-            let h = 16.
-                + layer as f32 * 24.
-                + (angle * 7. + layer as f32).sin() * 14.
-                + rng.range(0., 22.);
-            let a = vec3(angle.sin() * radius, h, angle.cos() * radius);
-            if let Some(b) = last {
-                let b: Vec3 = b;
-                let col = rgb(&[0x4e6960, 0x637674, 0x596e6b], rng.0);
-                m.quad(Stone, [a, b, vec3(b.x, -4., b.z), vec3(a.x, -4., a.z)], col);
-            }
-            last = Some(a);
-        }
-    }
     // Two banks across the channel. Varied parapets, mill roofs and the
     // occasional chimney read as a port even when the fog hides the windows.
     for side in [-1., 1.] {
@@ -219,17 +202,13 @@ pub fn coastline(m: &mut Canvas, map: &district::District, state: &district::Sna
                         let foot = vec3(crowns.range(-10., 10.), -0.8, crowns.range(-8., 13.));
                         let rise = crowns.range(5., 18.) * (0.35 + weathered * 0.65);
                         let broad = crowns.range(4., 8.);
-                        let waist = foot + Vec3::Y * rise * 0.6;
-                        let tint = rgb(&[0x394c3e, 0x4b6248, 0x566948, 0x586c5c], crowns.0);
-                        m.tube(Stone, foot, waist, broad * 0.72, broad, 7, tint * 0.75);
-                        m.tube(
-                            Stone,
-                            waist,
-                            foot + vec3(1., rise, 0.),
-                            broad,
-                            broad * 0.37,
-                            8,
-                            tint,
+                        super::headlands::fir(m, foot, rise, broad * 0.64, crowns.0);
+                        super::headlands::fir(
+                            m,
+                            foot + Vec3::X * (broad * 0.54),
+                            rise * 0.81,
+                            broad * 0.41,
+                            crowns.0 ^ 6639,
                         );
                     }
                     return;

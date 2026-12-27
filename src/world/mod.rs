@@ -7,6 +7,7 @@ mod debris;
 mod drift;
 pub use drift::flutter;
 mod harbour;
+mod headlands;
 mod horizon;
 mod letters;
 mod mesh;
@@ -20,6 +21,7 @@ pub(crate) use mesh::FINISHES;
 pub use mesh::{Canvas, Finish, ink};
 pub use streaming::*;
 pub use surfaces::Palette;
+pub(crate) use terrain::datum as footing;
 
 use bevy::prelude::*;
 use district::{District, Snapshot};
