@@ -38,7 +38,7 @@ fn rooftop(m: &mut Canvas, s: Scene, lot: usize, field: Rect, rise: f32, tint: V
         let support = Rect::from_center_size(l.bay_center(k).into(), vec2(l.w, l.d));
         let mut h = CURB_M + FLOOR_M * bay.levels as f32 + rise;
         if s.state.version >= district::STRATA && bay.levels > 0 {
-            h += district::terrace_m(l.x);
+            h += district::terrace_m(l.x) - bay.frame.settlement_m;
         }
         let mut slope = 0.;
         if bay.levels == l.floors

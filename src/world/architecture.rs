@@ -105,12 +105,15 @@ pub fn build(m: &mut Canvas, s: Scene) {
             let [cx, cz] = l.bay_center(k);
             let front = Front::new(l, b);
             let datum = if s.state.version >= district::STRATA {
-                district::terrace_m(l.x)
+                district::terrace_m(l.x) - b.frame.settlement_m
             } else {
                 0.
             };
             m.local(vec3(cx, CURB_M + datum, cz), Quat::IDENTITY, |m| {
-                if b.levels > 0 && datum > 0. {
+                if b.levels > 0
+                    && s.state.version >= district::STRATA
+                    && (datum != 0. || b.frame.settlement_m > 0.)
+                {
                     // A level sill on sloping ground needs a continuous plinth.
                     m.block(
                         Stone,
@@ -179,7 +182,7 @@ pub fn build(m: &mut Canvas, s: Scene) {
                                 w,
                                 key: l.key ^ (k as u64 * 169 + bit as u64 * 13),
                             };
-                            wall.cutaway(m, neighbor.levels);
+                            wall.cutaway(m, neighbor);
                         });
                     }
                 }
