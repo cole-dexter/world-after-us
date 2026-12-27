@@ -70,7 +70,13 @@ pub(super) fn remnant(m: &mut Canvas, s: Scene, i: usize, p: Vec3) {
             if s.map.sites[k].lot.is_some() && !s.state.cells[k].exposed {
                 break;
             }
-            end.y = s.map.sites[k].surface.height() + shape * r * 0.79;
+            end.y = crate::world::terrain::datum(
+                s.map,
+                s.state,
+                end.x,
+                end.z,
+                s.map.sites[k].surface.height(),
+            ) + shape * r * 0.79;
         }
         let v = end - a;
         let d = v.normalize_or_zero();

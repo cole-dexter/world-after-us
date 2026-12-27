@@ -317,6 +317,34 @@ impl Canvas {
         }
     }
 
+    /// Indexed sediment patches are in district coordinates. Order a row
+    /// west to east and the next southward, so the tangent follows +X.
+    pub(super) fn bed_grid(
+        &mut self,
+        kind: Finish,
+        width: usize,
+        vertices: &[(Vec3, Vec3, Vec2, Tone)],
+    ) {
+        let batch = &mut self.batches[kind as usize];
+        let start = batch.positions.len() as u32;
+        let stride = width as u32;
+        for (i, &(p, n, uv, tone)) in vertices.iter().enumerate() {
+            let tangent = vec3(n.y, -n.x, 0.).normalize_or(Vec3::X);
+            batch.vertex(p, n, tangent, uv, tone);
+            if i >= width && !i.is_multiple_of(width) {
+                let b = start + i as u32;
+                batch.indices.extend_from_slice(&[
+                    b - 1,
+                    b,
+                    b - stride,
+                    b - 1,
+                    b - stride,
+                    b - 1 - stride,
+                ]);
+            }
+        }
+    }
+
     /// One shared point per corner of a wet tile. Omit dry tiles and
     /// their isolated vertices so a single small puddle stays cheap.
     pub(super) fn wet_grid(&mut self, vertices: &[(Vec3, Tone, f32)], n: usize) {

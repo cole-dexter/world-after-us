@@ -49,7 +49,10 @@ fn talus(m: &mut Canvas, s: Scene) {
             {
                 continue;
             }
-            let at = p.with_y(h + site.surface.height() - burial * 0.67);
+            let at = p.with_y(
+                h + crate::world::terrain::datum(s.map, s.state, p.x, p.z, site.surface.height())
+                    - burial * 0.67,
+            );
             let tint = tone * rng.range(0.61, 1.36);
             if j < 4 && s.near() && size > 0.14 && coarse > 0.28 {
                 let turn = Quat::from_rotation_y(rng.range(0., TAU))

@@ -191,7 +191,13 @@ fn buttress(
         let to_ground = |q: Vec3| {
             q.with_y(
                 s.state.land.elevation(q.x, q.z)
-                    + s.map.sites[district::index(q.x, q.z)].surface.height(),
+                    + crate::world::terrain::datum(
+                        s.map,
+                        s.state,
+                        q.x,
+                        q.z,
+                        s.map.sites[district::index(q.x, q.z)].surface.height(),
+                    ),
             )
         };
         let base = to_ground(v) + Vec3::Y * 0.22 * r;

@@ -11,7 +11,7 @@ fn cell(m: &Canvas, scene: Scene, p: Vec3) -> district::Cell {
 
 fn remains(m: &Canvas, scene: Scene, p: Vec3) -> district::Remains {
     let q = m.at(p);
-    scene.state.remains[index(q.x, q.z)]
+    super::super::terrain::paving(scene.map, scene.state, index(q.x, q.z))
 }
 
 /// Fraction of original surface no longer visible. A continuous cover
@@ -50,7 +50,7 @@ fn earth(s: Scene, v: Vec3, original: Tone) -> Tone {
         for z in [-1., 1.] {
             let i = index(v.x + x, v.z + z);
             let c = s.state.cells[i];
-            let r = s.state.remains[i];
+            let r = super::super::terrain::paving(s.map, s.state, i);
             let tint = ink(0xa08056)
                 .lerp(ink(0x54412b), (c.litter + c.wet * 0.46).min(1.))
                 .lerp(ink(0x6d783f), c.grass * 0.82);
@@ -80,13 +80,61 @@ pub(crate) fn lift(s: Scene, x: f32, z: f32) -> f32 {
         for dz in [-0.5, 0.5] {
             let i = index(x + dx, z + dz);
             let site = s.map.sites[i];
-            let r = s.state.remains[i];
+            let r = super::super::terrain::paving(s.map, s.state, i);
             let c = s.state.cells[i];
             let root_lift = 0.053 * c.damage * c.roots * sample(site.key ^ 355);
             h += 0.25 * (0.00068 * r.cover_mm + root_lift).min(0.124);
         }
     }
     h
+}
+
+/// Resolve the mobile mantle at the spacing of the hypsometry. A halo
+/// supplies matching gradients in adjacent chunks and at LOD transitions.
+/// All heights here are relative to the further land deformation in follow().
+fn mantle(m: &mut Canvas, s: Scene, i: usize, lo: Vec3, hi: Vec3, base: Tone, kind: Finish) {
+    use crate::world::{headlands::noise, terrain};
+    let [cx, cz] = district::center(i);
+    let surface = s.map.sites[i].surface.height();
+    let grid = |x: f32, z: f32| terrain::datum(s.map, s.state, x, z, surface) + 0.004;
+    let cols = (2. * (hi.x - lo.x)) as usize + 1;
+    let rows = (2. * (hi.z - lo.z)) as usize + 1;
+    let mut samples = [0.0; 121];
+    for row in 0..rows + 2 {
+        for col in 0..cols + 2 {
+            samples[row * 11 + col] = grid(
+                lo.x + (col as f32 - 1.) * 0.5,
+                lo.z + (row as f32 - 1.) * 0.5,
+            );
+        }
+    }
+    let corners = [(-2., -2.), (2., -2.), (-2., 2.), (2., 2.)]
+        .map(|(u, v)| earth(s, vec3(cx + u, 0., cz + v), base));
+    let mut patch = [(Vec3::ZERO, Vec3::Y, Vec2::ZERO, Vec3::ONE); 81];
+    for row in 0..rows {
+        for col in 0..cols {
+            let n = (row + 1) * 11 + col + 1;
+            let x = lo.x + col as f32 * 0.5;
+            let z = lo.z + row as f32 * 0.5;
+            let g = vec3(
+                samples[n - 1] - samples[n + 1],
+                1.,
+                samples[n - 11] - samples[n + 11],
+            );
+            let p = vec2(x, z);
+            let a = (x - cx + 2.) * 0.25;
+            let b = (z - cz + 2.) * 0.25;
+            let earth = corners[0]
+                .lerp(corners[1], a)
+                .lerp(corners[2].lerp(corners[3], a), b);
+            let tone = earth * (0.74 + 0.52 * noise(p * 0.88 + vec2(-25., -67.)));
+            let uv =
+                p / 1.3 + vec2((z * 0.25 + x * 0.32).sin(), (x * 0.37 - z * 0.25).cos()) * 0.065;
+            let uv = if kind == Scree { uv * 0.65 } else { uv };
+            patch[row * cols + col] = (vec3(x, samples[n], z), g.normalize(), uv, tone);
+        }
+    }
+    m.bed_grid(kind, cols, &patch[..cols * rows]);
 }
 
 /// The original road and raised slab remain the physical datum. Clip
@@ -109,7 +157,7 @@ pub(super) fn substrate(m: &mut Canvas, s: Scene, road: Tone, concrete: Tone) {
             let i = index(x, z);
             let site = s.map.sites[i];
             let c = s.state.cells[i];
-            let r = s.state.remains[i];
+            let r = super::super::terrain::paving(s.map, s.state, i);
             let (rocks, _) = talus(s, i);
             let amount = obscured(r).max(rocks);
             if amount < 0.012 || (site.lot.is_some() && !c.exposed) {
@@ -129,7 +177,16 @@ pub(super) fn substrate(m: &mut Canvas, s: Scene, road: Tone, concrete: Tone) {
             );
             let hi = vec3((x + 2.).min(bx + 30.), lo.y, (z + 2.).min(bz + 30.));
             let displacement = raised(x, z);
-            if s.state.version >= 5 {
+            let mobile = s.state.version >= district::STRATA
+                && super::super::terrain::mobile(s.map, s.state, i);
+            if mobile {
+                let kind = if rocks > 0.40 && s.state.land.bed[i].blocks_kg > 30. {
+                    Scree
+                } else {
+                    Silt
+                };
+                mantle(m, s, i, lo, hi, base, kind);
+            } else if s.state.version >= 5 {
                 // Split the substrate on site centres and block borders.
                 // Adjacent meshes evaluate the same shared edge positions.
                 for a in 0..((hi.x - lo.x) as usize / 2) {
@@ -202,10 +259,19 @@ pub(super) fn substrate(m: &mut Canvas, s: Scene, road: Tone, concrete: Tone) {
             }
             let mut rng = Rng(hash(site.key ^ 0xa12));
             let mut p = vec3(x, lo.y + displacement, z);
+            let salt = s.state.land.bed.get(i).map_or(0., |b| b.brine);
+            let growth = (c.litter + 1.32 * c.grass + 0.62 * c.scrub + c.tree * 0.78).clamp(0., 1.);
+            // Wrack can persist over sand but a saline, stripped tidal flat
+            // does not support the same opaque moss islands as a woodland.
+            let mat_scale = if mobile {
+                (0.48 + 0.52 * growth) * (1. - salt * 0.92)
+            } else {
+                1.
+            };
             let count = if s.near() { 3 } else { 1 };
             for _ in 0..count {
                 let axis = rng.dir();
-                let size = rng.range(1.7, 4.1) * amount.sqrt();
+                let size = rng.range(1.7, 4.1) * amount.sqrt() * mat_scale;
                 let h = rng.range(0.004, 0.014);
                 let q = p + rng.dir() * rng.range(0.04, 1.03) + Vec3::Y * h;
                 // A rotated leaf mat must not project over the old step.
@@ -218,7 +284,7 @@ pub(super) fn substrate(m: &mut Canvas, s: Scene, road: Tone, concrete: Tone) {
                 let soil = ink(0x806443)
                     .lerp(ink(0x514531), c.wet)
                     .lerp(ink(0x718344), c.grass);
-                if size <= 0.02 {
+                if size <= 0.02 || mat_scale < 0.19 {
                     continue;
                 }
                 let forest = s.state.version >= district::STRATA && c.litter + 0.68 * c.tree > 0.53;
@@ -253,7 +319,16 @@ pub(super) fn substrate(m: &mut Canvas, s: Scene, road: Tone, concrete: Tone) {
             for _ in 0..count {
                 let burial = rng.range(28., 280.);
                 let extent = rng.range(0.08, 0.63) * (1. - r.cover_mm / burial);
-                let q = p + rng.dir() * rng.range(0.1, 0.53);
+                let mut q = p + rng.dir() * rng.range(0.1, 0.53);
+                if mobile {
+                    q.y = super::super::terrain::datum(
+                        s.map,
+                        s.state,
+                        q.x,
+                        q.z,
+                        site.surface.height(),
+                    ) + 0.003;
+                }
                 let u = rng.dir() * extent;
                 let v = Vec3::Y.cross(u) * rng.range(0.39, 0.88);
                 let tint = concrete * rng.range(0.46, 0.91);
@@ -444,7 +519,9 @@ pub(super) fn walk(
             let mut rng = Rng(hash(seed ^ (421 + row * 53 + i)));
             let r = remains(m, scene, p);
             let split = obscured(r);
-            if split > island_threshold(seed ^ (421 + row * 53 + i), r.cover_mm) {
+            if (scene.state.version >= district::STRATA && split >= 0.981)
+                || split > island_threshold(seed ^ (421 + row * 53 + i), r.cover_mm)
+            {
                 continue;
             }
             let tint = concrete * rng.range(0.72, 1.06);

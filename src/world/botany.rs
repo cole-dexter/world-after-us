@@ -50,7 +50,8 @@ pub fn trees(m: &mut Canvas, s: Scene) -> Vec<Tree> {
         }
         let scale = growth(c);
         let mut p = root(i, site);
-        p.y += super::streets::lift(s, p.x, p.z);
+        p.y = super::terrain::datum(s.map, s.state, p.x, p.z, p.y)
+            + super::streets::lift(s, p.x, p.z);
         let variety = c.species(&site) as usize;
         let key = site.key ^ (u64::from(c.cohort.generation.saturating_sub(1)) * 4553);
         let y = sample(key ^ 130) * TAU;
@@ -444,7 +445,9 @@ pub fn understory(m: &mut Canvas, s: Scene) {
             z.clamp(-district::HALF_Z + 1.35, district::HALF_Z - 1.35),
         );
         if s.state.version >= district::STRATA {
-            fallen::remnant(m, s, i, root(i, site));
+            let p = root(i, site);
+            let anchor = p.with_y(super::terrain::datum(s.map, s.state, p.x, p.z, p.y));
+            fallen::remnant(m, s, i, anchor);
         } else if cell.cohort.deadwood > 0. {
             fallen::nurse_log(m, s, i, root(i, site) + Vec3::Y * lift);
         }
@@ -454,6 +457,7 @@ pub fn understory(m: &mut Canvas, s: Scene) {
         let mut rng = Rng(site.key ^ 8_121);
         let garden = site.surface == Surface::Garden;
         let pit = site.surface == Surface::Planter;
+        let salt = s.state.land.bed.get(i).map_or(0., |b| b.brine);
         let strength = (cell.grass * 1.14 + cell.scrub * 0.99 + cell.litter * 0.45).min(1.);
         let cover = if rim {
             0.83
@@ -467,7 +471,7 @@ pub fn understory(m: &mut Canvas, s: Scene) {
         let shade = vec3(1.09, 1.02, 0.84).lerp(vec3(0.78, 0.92, 1.04), cell.wet);
         let dry = vec3(1.16, 0.98, 0.77);
         let grass_tint = shade.lerp(dry, cell.litter * (1. - cell.wet));
-        if strength > 0.1 && (!garden || !s.far()) && !rim {
+        if strength > 0.1 && salt < 0.38 && (!garden || !s.far()) && !rim {
             for _ in 0..(if s.near() { 5 } else { 2 }) {
                 let p = center
                     + rng.dir() * rng.range(0., cover * 0.85)
@@ -498,7 +502,10 @@ pub fn understory(m: &mut Canvas, s: Scene) {
             // Give each tuft its own random stream, so new flowers never
             // move the other plants when a threshold or a LOD changes.
             let mut rng = Rng(hash(site.key ^ 8_121 ^ (n as u64 * 451)));
-            let p = center + vec3(rng.range(-cover, cover), 0.021, rng.range(-cover, cover));
+            let mut p = center + vec3(rng.range(-cover, cover), 0.021, rng.range(-cover, cover));
+            if !s.state.land.bed.is_empty() {
+                p.y = super::terrain::datum(s.map, s.state, p.x, p.z, site.surface.height()) + 0.02;
+            }
             let shrub = rng.f() < cell.scrub * 0.28;
             let kind = if shrub {
                 1
@@ -527,7 +534,7 @@ pub fn understory(m: &mut Canvas, s: Scene) {
                     sedge(m, p, h, &mut blades, grass_tint * ink(0x859549));
                 }
             }
-            if s.near() && rng.f() < 0.059 && !shrub {
+            if s.near() && salt < 0.25 && rng.f() < 0.059 && !shrub {
                 let petals = 1.31
                     * rgb(
                         &[0xffc33c, 0xffe668, 0xfef5dd, 0xd3b6df, 0xf4a459],

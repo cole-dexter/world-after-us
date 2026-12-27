@@ -76,7 +76,8 @@ fn place(
     if (!cell.exposed && site.lot.is_some()) || cell.snow >= rng.range(0.1, 22.) {
         return;
     }
-    let base = site.surface.height() + lift(s, p.x, p.y);
+    let base = crate::world::terrain::datum(s.map, s.state, p.x, p.y, site.surface.height())
+        + lift(s, p.x, p.y);
     let mut delta = (p - Vec2::from_array(center(i))).abs();
     let local = (Vec2::from_array(center(i)) - origin).abs();
     if local.x >= local.y {
