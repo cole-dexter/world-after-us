@@ -15,6 +15,52 @@ fn modulation(p: Estimate) -> Vec3 {
     p.albedo + Vec3::splat(0.097)
 }
 
+/// A path that missed a window or patch of open sky on every draw may
+/// report close to *zero* variance. Estimate a local floor from neighbouring
+/// paths, using geometry rather than agreement in radiance to choose them.
+/// Pool the standard errors instead of second moments so an isolated bright
+/// caustic has bounded influence on the rest of its tile.
+fn uncertainty(pixels: &[Estimate], source: &[Vec3], w: usize, inv: f32) -> Vec<f32> {
+    let h = pixels.len() / w;
+    let error: Vec<_> = pixels
+        .iter()
+        .zip(source)
+        .map(|(p, c)| {
+            let sigma = p.variance.max(0.).sqrt() / y(modulation(*p));
+            0.004 + inv * 0.64 * y(*c).max(0.079) + 1.64 * sigma
+        })
+        .collect();
+    let mut pooled = vec![0.; pixels.len()];
+    for (i, out) in pooled.iter_mut().enumerate() {
+        let (x, z) = (i % w, i / w);
+        let p = pixels[i];
+        let depth = 0.00041 + 0.052 * p.inverse_depth;
+        let mut sum = error[i] * 2.0;
+        let mut weight = 2.0;
+        for v in z.saturating_sub(1)..=(z + 1).min(h - 1) {
+            for u in x.saturating_sub(1)..=(x + 1).min(w - 1) {
+                let j = v * w + u;
+                let q = pixels[j];
+                let gap = (p.inverse_depth - q.inverse_depth).abs() / depth;
+                if i == j || gap > 2. {
+                    continue;
+                }
+                let slope = (p.n - q.n).length_squared() * 6.4
+                    + (p.albedo - q.albedo).length_squared() * 14.;
+                if slope > 4.0 {
+                    continue;
+                }
+                let k = 1. / (1. + gap * gap + slope);
+                let ceiling = (0.07 + 2.8 * inv) * y(source[i]).max(0.43) + 0.09;
+                weight += k;
+                sum += k * error[j].min(ceiling);
+            }
+        }
+        *out = error[i].max(1.12 * sum / weight);
+    }
+    pooled
+}
+
 fn reconstruct(
     pixels: &[Estimate],
     s: &Settings,
@@ -28,12 +74,14 @@ fn reconstruct(
     let samples = s.samples as f32;
     let inv = samples.sqrt().recip();
     let group = h.div_ceil(workers);
+    let error = uncertainty(pixels, &source, w, inv);
     for step in [1, 2, 4] {
         if stop.load(Ordering::Relaxed) {
             return None;
         }
         std::thread::scope(|thread| {
             let source = &source;
+            let error = &error;
             for (segment, rows) in target.chunks_mut(group * w).enumerate() {
                 thread.spawn(move || {
                     let start = segment * group;
@@ -49,9 +97,7 @@ fn reconstruct(
                             let mut sum = a;
                             let mut weight = 1.;
                             let l = y(a);
-                            let sigma = (p.variance.max(0.)).sqrt() / y(modulation(p));
-                            let range = (0.006 + 0.90 * l.max(0.107) * inv + 1.80 * sigma)
-                                / (step as f32).sqrt();
+                            let range = error[k] / (step as f32).sqrt();
                             let depth = (0.00041 + 0.052 * p.inverse_depth) * step as f32;
                             for dv in [-step, 0, step] {
                                 let v = j as i32 + dv;
@@ -75,7 +121,9 @@ fn reconstruct(
                                         continue;
                                     }
                                     let b = source[index];
-                                    let diff = (l - y(b)).abs() / range;
+                                    let shared = range
+                                        + ((error[index] * 0.46).min(range) - range * 0.46).max(0.);
+                                    let diff = (l - y(b)).abs() / shared;
                                     let filter = if du == 0 || dv == 0 { 0.66 } else { 0.42 };
                                     let f = filter * (-gradient - z * z - 0.5 * diff * diff).exp();
                                     sum += b * f;
@@ -93,7 +141,7 @@ fn reconstruct(
     let keep = (0.035 + 0.010 * samples.sqrt()).min(0.55);
     for (value, p) in source.iter_mut().zip(pixels) {
         let filtered = *value * modulation(*p);
-        let noise = p.variance.sqrt() / (0.001 + y(p.rgb));
+        let noise = p.variance.max(0.).sqrt() / (0.001 + y(p.rgb));
         *value = filtered.lerp(p.rgb, keep / (1. + noise * 2.4));
     }
     Some(source)
@@ -199,6 +247,34 @@ mod tests {
         let original = p.iter().map(|a| a.rgb).collect::<Vec<_>>();
         assert!(mse(&clean) < 0.3 * mse(&original));
         assert!(clean[27].x < 0.14 && clean[28].x > 0.25);
+    }
+
+    #[test]
+    fn shadow_with_no_estimated_variance_cannot_lock_out_similar_neighbours() {
+        let s = Settings {
+            width: 9,
+            height: 9,
+            samples: 12,
+            ..Default::default()
+        };
+        let mut p = vec![
+            Estimate {
+                rgb: Vec3::splat(0.18),
+                n: Vec3::Y,
+                albedo: Vec3::splat(0.25),
+                inverse_depth: 0.08,
+                variance: 0.0036
+            };
+            81
+        ];
+        p[40].rgb = Vec3::splat(0.001);
+        p[40].variance = 0.;
+        let c = reconstruct(&p, &s, &AtomicBool::new(false), 3).unwrap();
+        assert!((0.132..0.181).contains(&c[40].x), "{}", c[40].x);
+        p[40].n = Vec3::NEG_Z;
+        p[40].inverse_depth = 0.42;
+        let c = reconstruct(&p, &s, &AtomicBool::new(false), 3).unwrap();
+        assert!((c[40].x - 0.001).abs() < 1e-6);
     }
 
     #[test]
