@@ -135,7 +135,12 @@ mod decay_tests {
             for prop in streets::fixtures(block, DEFAULT_SEED) {
                 if matches!(prop.what, streets::Fixture::Car | streets::Fixture::Tram) {
                     vehicles += 1;
-                    assert!(!streets::solid(&prop, &t.map, &t.now));
+                    assert!(
+                        !streets::solid(&prop, &t.map, &t.now),
+                        "{:?} frame at {:?}",
+                        prop.what,
+                        prop.base
+                    );
                 }
             }
         }

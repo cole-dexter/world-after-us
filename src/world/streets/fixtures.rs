@@ -34,7 +34,14 @@ pub(super) fn condition(what: Fixture, base: Vec3, map: &District, state: &Snaps
     };
     let key = hash(map.sites[i].key ^ ((what as u64 + 1) * 751));
     let loss_mm = site.loss_mm * (0.86 + sample(key) * 0.32);
-    let cover_m = site.cover_mm * 0.001;
+    // The chassis rests on its original substrate. Mineral deposition and
+    // the accumulating organic horizon can bury a still-coherent bogie.
+    // Root heave, cellar subsidence and the initial slope are not deposits.
+    let deposit = state.land.bed.get(i).map_or(0., |b| {
+        let baseline = if map.sites[i].surface.soil() { 3.3 } else { 0. };
+        b.thickness() + (b.humus - baseline).max(0.) * 0.005
+    });
+    let cover_m = site.cover_mm * 0.001 + deposit;
     let loss = loss_mm + site.breakup * 0.16;
     let standing = loss < skin && cover_m < height;
     let frame = ((core - loss) / (core - skin)).clamp(0., 1.) - cover_m / height;
@@ -303,6 +310,21 @@ mod tests {
             t.now.remains[i].cover_mm = 230.;
             assert_eq!(vertices(&t, Detail::Near), 0);
         }
+    }
+
+    #[test]
+    fn deposits_bury_a_frame_while_relative_terrain_motion_does_not() {
+        let mut t = Timeline::new(DEFAULT_SEED);
+        let p = vec3(0., 0., 103.);
+        let i = index(p.x, p.z);
+        t.now.remains[i].loss_mm = 3.6;
+        let frame = |t: &Timeline| condition(Fixture::Tram, p, &t.map, &t.now);
+        let first = frame(&t);
+        assert!(first.blocks(Fixture::Tram));
+        t.now.land.bed[i].rise_m = 1.;
+        assert_eq!(frame(&t).frame, first.frame);
+        t.now.land.bed[i].sand_kg = 32_000.;
+        assert!(!frame(&t).blocks(Fixture::Tram));
     }
 
     #[test]
