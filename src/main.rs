@@ -16,6 +16,7 @@ mod light;
 mod meter;
 mod photo;
 mod reflections;
+mod rehearsal;
 mod sequence;
 mod sound;
 mod swell;
@@ -61,7 +62,13 @@ fn main() -> AppExit {
             return AppExit::error();
         }
     };
-    let archive = Archive::default();
+    let (replay, archive) = match rehearsal::Rehearsal::load(options.rehearse.as_deref()) {
+        Ok(pair) => pair,
+        Err(e) => {
+            eprintln!("Could not start keyboard rehearsal ({e})");
+            return AppExit::error();
+        }
+    };
     let mut settings = archive.settings();
     if let Some(q) = options.quality {
         settings.quality = q;
@@ -175,6 +182,7 @@ fn main() -> AppExit {
     };
     let status = App::new()
         .insert_resource(track)
+        .insert_resource(replay)
         .insert_resource(visual_weather)
         .insert_resource(session)
         .insert_resource(ui)
@@ -203,6 +211,7 @@ fn main() -> AppExit {
             ..default()
         }))
         .add_plugins((
+            rehearsal::plugin,
             light::Atmospherics,
             air::Air,
             irradiance::LocalLight,

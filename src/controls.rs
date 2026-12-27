@@ -244,6 +244,7 @@ impl Interface {
 #[derive(SystemParam)]
 pub struct Devices<'w, 's> {
     keys: Res<'w, ButtonInput<KeyCode>>,
+    captures: Res<'w, crate::diagnostics::Captures>,
     button: Res<'w, ButtonInput<MouseButton>>,
     motion: Res<'w, AccumulatedMouseMotion>,
     wheel: Res<'w, AccumulatedMouseScroll>,
@@ -888,7 +889,7 @@ pub fn input(
                     &mut commands,
                     dir.join(format!("bellwater-{ts}.png")),
                     false,
-                    bevy::render::view::screenshot::Screenshot::primary_window(),
+                    devices.captures.screenshot(),
                 );
             }
             A::Quit => {

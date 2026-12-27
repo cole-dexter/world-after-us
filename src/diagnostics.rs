@@ -161,6 +161,10 @@ pub fn record(
         });
         state["local_light"] = serde_json::json!({"pending":light.pending,"occupied":light.occupied,"uploads":light.uploads,"elapsed_ms":light.cost_ms});
         state["report"] = ui.meter.into();
+        state["photo_percent"] = ui.photo_percent.into();
+        state["speed"] = settings.speed.into();
+        state["invert_y"] = settings.invert_y.into();
+        state["sensitivity"] = settings.sensitivity.into();
         state["pin"] = ui.pin.map(|v| format!("{v:?}")).into();
         println!("FRAME {state}");
     }

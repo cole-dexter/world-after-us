@@ -28,6 +28,7 @@ pub fn help() -> String {
   --hide-ui               Start in photo mode
   --listen FILE.wav       Save 12 seconds of stereo ambience at this view and exit
   --offscreen             Render capture, sequence or profile into a GPU texture
+  --rehearse FILE.json    Replay keyboard input offscreen in a new FILE.run directory
   --capture FILE.png      Save the settled view, then exit
   --photo FILE.png        Trace a still on the CPU, then exit
   --samples N             Paths per photo pixel, 1 to 4096 (default 32)
@@ -66,6 +67,7 @@ pub struct Options {
     pub paused: bool,
     pub hide: bool,
     pub offscreen: bool,
+    pub rehearse: Option<PathBuf>,
     pub photo: Option<PathBuf>,
     pub exposure: crate::photo::Settings,
     pub capture: Option<PathBuf>,
@@ -110,6 +112,7 @@ impl Options {
             paused: false,
             hide: false,
             offscreen: false,
+            rehearse: None,
             photo: None,
             exposure: Default::default(),
             capture: None,
@@ -247,6 +250,12 @@ impl Options {
                     out.size = (w as u32, h as u32);
                 }
                 "--offscreen" => out.offscreen = true,
+                "--rehearse" => {
+                    out.rehearse = Some(PathBuf::from(next()?));
+                    out.offscreen = true;
+                    out.trace = true;
+                    out.paused = true;
+                }
                 "--paused" => out.paused = true,
                 "--windowed" => out.windowed = true,
                 "--hide-ui" => out.hide = true,
@@ -398,7 +407,23 @@ impl Options {
         {
             return Err("Writing a point is a standalone operation".into());
         }
-        if out.offscreen && out.capture.is_none() && out.sequence.is_none() && out.profile == 0 {
+        if out.rehearse.is_some() {
+            if out.capture.is_some()
+                || out.sequence.is_some()
+                || out.profile > 0
+                || out.make_field.is_some()
+                || out.write_point.is_some()
+                || out.readings.is_some()
+                || out.listen.is_some()
+                || out.verify
+            {
+                return Err("Rehearse as a separate operation".into());
+            }
+        } else if out.offscreen
+            && out.capture.is_none()
+            && out.sequence.is_none()
+            && out.profile == 0
+        {
             return Err("Offscreen mode needs a capture, sequence or profile".into());
         }
         if out.listen.is_some()
@@ -429,6 +454,29 @@ impl Options {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rehearsal_is_isolated_paused_and_display_free() {
+        let parse = |s: &str| Options::parse(s.split_whitespace().map(String::from));
+        let a = parse("--rehearse keys.json --low").unwrap();
+        assert!(a.offscreen && a.paused && a.trace);
+        for other in [
+            "--photo a.png",
+            "--verify",
+            "--profile 1",
+            "--capture a.png",
+            "--sequence a.json",
+            "--readings a.json",
+            "--write-point a.json",
+            "--listen sound.wav",
+            "--make-field folder",
+        ] {
+            assert!(
+                parse(&format!("--rehearse keys.json {other}")).is_err(),
+                "{other}"
+            );
+        }
+    }
 
     #[test]
     fn photographic_controls_check_units_combinations_and_bounds() {
