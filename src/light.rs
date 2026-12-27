@@ -56,6 +56,7 @@ impl Material for Sky {
         )
     }
 }
+pub const FIELD_OF_VIEW: f32 = 62.;
 pub struct Atmospherics;
 impl Plugin for Atmospherics {
     fn build(&self, app: &mut App) {
@@ -111,7 +112,7 @@ fn setup(
         Msaa::Off,
         Fxaa::default(),
         Projection::Perspective(PerspectiveProjection {
-            fov: 62_f32.to_radians(),
+            fov: FIELD_OF_VIEW.to_radians(),
             near: 0.07,
             far: 1050.,
             ..default()
@@ -320,7 +321,7 @@ fn quality(
 
 // Relative optical air mass (Kasten & Young, 1989), then Beer–Lambert
 // attenuation using representative red, green and blue optical depths.
-fn extinction(height: f32) -> Vec3 {
+pub(crate) fn extinction(height: f32) -> Vec3 {
     let mu = height.clamp(0., 1.);
     let alt = mu.asin().to_degrees();
     let mass = 1. / (mu + 0.50572 * (6.07995 + alt).powf(-1.6364));

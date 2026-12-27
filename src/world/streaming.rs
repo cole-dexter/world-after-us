@@ -100,6 +100,106 @@ fn compile(s: Scene, version: Stamp, animate_from: usize) -> Built {
     }
 }
 
+/// Block meshes for a shutter frozen at the saved instant. Crown meshes are
+/// built once per species, variant and level and referenced by transform.
+pub(crate) struct StillBatch {
+    pub parts: Vec<(Finish, Mesh)>,
+    pub instances: Vec<(usize, Transform)>,
+}
+
+pub(crate) fn still_block(
+    map: &District,
+    state: &Snapshot,
+    water: &[district::Cell],
+    eye: Vec3,
+    block: usize,
+) -> StillBatch {
+    let dist = distance(eye, block);
+    let detail = if dist < 44. {
+        Detail::Near
+    } else if dist < 132. {
+        Detail::Middle
+    } else {
+        Detail::Far
+    };
+    let s = Scene {
+        map,
+        state,
+        block,
+        detail,
+    };
+    let built = compile(
+        s,
+        Stamp {
+            generation: 0,
+            detail,
+            step: state.seconds / STEP,
+            failures: state.failures.len(),
+        },
+        usize::MAX,
+    );
+    let mut parts = built.geometry;
+    let mut overlays = Canvas::default();
+    snow::build(&mut overlays, s);
+    if !s.far() {
+        if state.version >= 6 {
+            streets::windfall::stored(&mut overlays, s, water);
+        }
+        streets::wet(&mut overlays, water, s);
+    }
+    parts.extend(overlays.bake());
+    StillBatch {
+        parts,
+        instances: built
+            .trees
+            .into_iter()
+            .map(|t| {
+                (
+                    t.detail as usize * PROTOTYPES + t.variant * SPECIES + t.variety,
+                    t.transform,
+                )
+            })
+            .collect(),
+    }
+}
+
+pub(crate) fn still_crown(key: usize) -> (usize, Vec<(Finish, Mesh)>) {
+    let detail = [Detail::Near, Detail::Middle, Detail::Far][key / PROTOTYPES];
+    (key % SPECIES, botany::prototype(key % PROTOTYPES, detail))
+}
+
+pub(crate) fn still_coast(map: &District, state: &Snapshot, when: u64) -> StillBatch {
+    let stage = state.climate.sea_level_m(when);
+    let offset = stage - district::MEAN_SEA_M;
+    let mut coast = Canvas::default();
+    horizon::coastline(&mut coast, map, state);
+    let mut boats = Canvas::default();
+    for line in harbour::build(&mut coast, &mut boats, state) {
+        line.draw(&mut coast, offset);
+    }
+    let mut parts = coast.bake();
+    for (kind, m) in &mut parts {
+        if *kind == Finish::Water {
+            m.translate_by(Vec3::Y * offset);
+        }
+    }
+    for (kind, mut m) in boats.bake() {
+        m.translate_by(Vec3::Y * offset);
+        parts.push((kind, m));
+    }
+    if !state.land.bed.is_empty()
+        && (state.climate.has_gauge() || state.climate == district::Climate::Exposed)
+    {
+        let mut tide = Canvas::default();
+        terrain::tide::flood(&mut tide, state, stage);
+        parts.extend(tide.bake());
+    }
+    StillBatch {
+        parts,
+        instances: Vec::new(),
+    }
+}
+
 /// Exercise the same geometry builders as a live session without opening a GPU.
 /// Every attribute emitted by Canvas contains 32-bit floats.
 pub fn verify_meshes(map: &District, state: &Snapshot) -> usize {

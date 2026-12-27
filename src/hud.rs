@@ -306,6 +306,30 @@ impl Sheet {
         );
         self.left(w - pad - 84., 23., 57., Body, 16., PAPER, "Menu");
         self.right(w - pad - 10., 24., 35., Mono, 14., MINT, "H");
+        if let Some(n) = ui.photo_percent
+            && ui.remaining <= 0.
+        {
+            let left = w - pad - 307.;
+            let selected = self.hit(left, 15., 198., 37., A::Photograph);
+            self.fill(
+                left,
+                15.,
+                198.,
+                37.,
+                4.,
+                if selected { INK } else { DEEP.with_alpha(0.69) },
+            );
+            self.fill(left, 50., 198. * n as f32 * 0.01, 2., 1., AMBER);
+            self.center(
+                left + 99.,
+                24.,
+                190.,
+                Mono,
+                13.,
+                PAPER,
+                format!("PHOTO  {n:>3}%   F8 STOP"),
+            );
+        }
         if ui.opening > 0. && !ui.moved && ui.tour.is_none() && ui.visit.is_none() && !ui.inspect {
             self.left(pad, 53., 448., Book, 32., PAPER, "The World After Us");
         }
@@ -356,6 +380,30 @@ impl Sheet {
         );
         self.right(w - pad - 2., base + 3., 108., Mono, 13., PALE, "-  TIME  +");
         self.dial(x, base + 28., dial_width, s);
+        if let Some(n) = ui.photo_percent
+            && ui.remaining <= 0.
+        {
+            let left = w - pad - 307.;
+            let selected = self.hit(left, 15., 198., 37., A::Photograph);
+            self.fill(
+                left,
+                15.,
+                198.,
+                37.,
+                4.,
+                if selected { INK } else { DEEP.with_alpha(0.69) },
+            );
+            self.fill(left, 50., 198. * n as f32 * 0.01, 2., 1., AMBER);
+            self.center(
+                left + 99.,
+                24.,
+                190.,
+                Mono,
+                13.,
+                PAPER,
+                format!("PHOTO  {n:>3}%   F8 STOP"),
+            );
+        }
         if ui.opening > 0. && !ui.moved && ui.tour.is_none() && ui.visit.is_none() && !ui.inspect {
             self.center(
                 w * 0.5,
@@ -914,15 +962,12 @@ impl Sheet {
                     &format!("B    {}", flag(settings.sound)),
                     A::Sound,
                 );
-                self.left(
-                    a,
-                    y + 225.,
-                    w,
-                    Body,
-                    15.,
-                    PALE,
-                    "Settings save on this device.",
-                );
+                let label = if ui.photo_percent.is_some() {
+                    "Stop photograph"
+                } else {
+                    "Take photograph"
+                };
+                self.row(a, y + 214., w, label, "F8", A::Photograph);
                 self.row(b, y + 22., w, "Faster travel", ".", A::Speed(1));
                 self.row(b, y + 54., w, "Slower travel", ",", A::Speed(-1));
                 self.row(
@@ -949,9 +994,10 @@ impl Sheet {
                     &format!("M   {}", flag(settings.motion)),
                     A::Motion,
                 );
+                self.row(b, y + 182., w, "View last photo", "F7", A::Review);
                 self.left(
                     b,
-                    y + 206.,
+                    y + 226.,
                     w,
                     Body,
                     15.,

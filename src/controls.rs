@@ -107,6 +107,8 @@ pub enum Action {
     Scenario,
     Quit,
     Capture,
+    Photograph,
+    Review,
     None,
 }
 pub const TOUR: [(usize, u64, &str, &str); 6] = [
@@ -162,6 +164,7 @@ pub struct Interface {
     pub can_return: bool,
     pub trial: u8,
     pub comparison: Option<u64>,
+    pub photo_percent: Option<usize>,
     pub message: String,
     pub remaining: f32,
     pub opening: f32,
@@ -258,6 +261,12 @@ fn window_shortcuts(k: &ButtonInput<KeyCode>, mut push: impl FnMut(Action)) {
     }
     if k.just_pressed(F11) {
         push(Action::Fullscreen);
+    }
+    if k.just_pressed(F7) {
+        push(Action::Review);
+    }
+    if k.just_pressed(F8) {
+        push(Action::Photograph);
     }
     if k.just_pressed(F12) {
         push(Action::Capture);
@@ -362,6 +371,7 @@ pub fn input(
     archive: Res<Archive>,
     mut session: ResMut<Session>,
     mut book: ResMut<crate::field::ReturnPoint>,
+    mut studio: ResMut<crate::photo::screen::Studio>,
     stream: Res<Stream>,
     track: Res<crate::sequence::Sequence>,
     mut commands: Commands,
@@ -400,6 +410,17 @@ pub fn input(
             exit.write(AppExit::Success);
         }
         track.advance(&mut session, &mut eye);
+        return;
+    }
+    if studio.reviewing {
+        if key.any_just_pressed([Escape, F7, Enter])
+            || devices.button.just_pressed(MouseButton::Left)
+        {
+            studio.reviewing = false;
+        }
+        if key.any_pressed([ControlLeft, ControlRight]) && key.just_pressed(KeyQ) {
+            exit.write(AppExit::Success);
+        }
         return;
     }
     if let Some(path) = devices.drops.read().find_map(|event| {
@@ -853,6 +874,10 @@ pub fn input(
                     0.5
                 }
             }
+            A::Photograph => {
+                ui.toast(studio.toggle(&archive, &session, &eye, window.physical_size()));
+            }
+            A::Review => studio.view(&mut ui),
             A::Capture => {
                 let ts = SystemTime::now()
                     .duration_since(UNIX_EPOCH)

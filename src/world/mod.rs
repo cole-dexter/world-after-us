@@ -16,6 +16,7 @@ mod streets;
 pub(crate) mod surfaces;
 mod terrain;
 pub use debris::{Flight, play};
+pub(crate) use mesh::FINISHES;
 pub use mesh::{Canvas, Finish, ink};
 pub use streaming::*;
 pub use surfaces::Palette;

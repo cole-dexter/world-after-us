@@ -14,6 +14,7 @@ mod inspect;
 mod irradiance;
 mod light;
 mod meter;
+mod photo;
 mod reflections;
 mod sequence;
 mod sound;
@@ -110,6 +111,20 @@ fn main() -> AppExit {
             }
         };
     }
+    if let Some(path) = &options.photo {
+        return match photo::render(
+            photo::Frozen::new(&session, &eye),
+            options.exposure,
+            path,
+            &photo::Progress::default(),
+        ) {
+            Ok(()) => AppExit::Success,
+            Err(e) => {
+                eprintln!("Could not develop photograph ({e})");
+                AppExit::error()
+            }
+        };
+    }
     let ui = controls::Interface::new(&options);
     let visual_weather = exposure::Exposure::at(
         options.climate,
@@ -157,6 +172,7 @@ fn main() -> AppExit {
         .insert_resource(archive)
         .insert_resource(options)
         .init_resource::<field::ReturnPoint>()
+        .init_resource::<photo::screen::Studio>()
         .init_resource::<diagnostics::Captures>()
         .init_resource::<diagnostics::MainLoop>()
         .add_systems(First, diagnostics::begin)
@@ -193,6 +209,7 @@ fn main() -> AppExit {
                 world::wind,
                 world::flutter,
                 inspect::overlay,
+                photo::screen::process,
                 hud::draw,
                 diagnostics::record,
                 sequence::photograph,

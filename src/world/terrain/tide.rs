@@ -228,7 +228,7 @@ mod tests {
         };
         let [x, z] = center(i);
         assert_eq!(vertices.len(), 32);
-        for quad in vertices.chunks_exact(4) {
+        for quad in vertices.as_chunks::<4>().0 {
             assert!(quad.iter().all(|p| p[1] == 0.5));
             assert!(
                 quad.iter()

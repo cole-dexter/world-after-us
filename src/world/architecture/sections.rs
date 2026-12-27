@@ -245,7 +245,7 @@ impl Wall<'_> {
             }
             for i in -1i32..=1 {
                 let x = w * i as f32 / 3.;
-                let room = hash(self.key ^ (u64::from(n) + 2) * 559 ^ (i + 2) as u64 * 127);
+                let room = hash(self.key ^ ((u64::from(n) + 2) * 559) ^ ((i + 2) as u64 * 127));
                 let swing = if modern {
                     0.39 * sample(room) - 0.19
                 } else {

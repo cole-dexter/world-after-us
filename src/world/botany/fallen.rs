@@ -24,7 +24,7 @@ pub(super) fn remnant(m: &mut Canvas, s: Scene, i: usize, p: Vec3) {
     if r < min {
         return;
     }
-    let mut rng = Rng(hash(s.map.sites[i].key ^ u64::from(t.died) * 563));
+    let mut rng = Rng(hash(s.map.sites[i].key ^ (u64::from(t.died) * 563)));
     let (sn, cs) = t.log_heading.sin_cos();
     let run = vec3(cs, 0., sn);
     let side = run.cross(Vec3::Y);

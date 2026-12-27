@@ -29,92 +29,7 @@ impl Palette {
         let sky = images.add(crate::irradiance::field(session));
         let leaves = images.add(foliage(true));
         let mut make = |kind| {
-            let mut surface = StandardMaterial {
-                perceptual_roughness: 0.86,
-                ..default()
-            };
-            match kind {
-                Leaf | Herb | Evergreen => {
-                    surface.base_color_texture = Some(if kind == Herb {
-                        images.add(foliage(false))
-                    } else {
-                        leaves.clone()
-                    });
-                    surface.alpha_mode = AlphaMode::Mask(if kind == Herb { 0.38 } else { 0.47 });
-                    surface.cull_mode = None;
-                    surface.reflectance = 0.24;
-                    surface.diffuse_transmission = if kind == Herb { 0.16 } else { 0.26 };
-                    surface.thickness = 0.001;
-                    surface.double_sided = false;
-                }
-                Pond => {
-                    surface.base_color_texture = Some(images.add(ground_cover()));
-                    surface.normal_map_texture = Some(images.add(surface_maps(Water).1));
-                    surface.alpha_mode = AlphaMode::Blend;
-                    surface.perceptual_roughness = 0.14;
-                    surface.metallic = 0.12;
-                    surface.reflectance = 0.65;
-                }
-                Snow => {
-                    surface.base_color_texture = Some(images.add(ground_cover()));
-                    surface.alpha_mode = AlphaMode::Mask(0.5);
-                    surface.perceptual_roughness = 0.88;
-                    surface.reflectance = 0.36;
-                }
-                Shade => {
-                    surface.base_color_texture = Some(images.add(radial()));
-                    surface.alpha_mode = AlphaMode::Blend;
-                    surface.unlit = true;
-                }
-                Glass | Pane => {
-                    surface.metallic = 0.;
-                    surface.perceptual_roughness = 0.104;
-                    surface.reflectance = 0.51;
-                    if kind == Pane {
-                        surface.alpha_mode = AlphaMode::Blend;
-                        surface.base_color = Color::WHITE.with_alpha(0.36);
-                        surface.cull_mode = None;
-                    }
-                }
-                Rubber | Deadwood | Stock => object_material(kind, &mut surface, images),
-                Stone | Road | Bark | Brick | Moss | Render | Ashlar | Spall | Enamel | Oxide => {
-                    if let Some((depth, scale)) = masonry_depth(kind) {
-                        surface.depth_map = Some(images.add(depth));
-                        surface.parallax_depth_scale = scale;
-                        surface.max_parallax_layer_count = 0.;
-                    }
-                    if kind == Enamel {
-                        surface.clearcoat = 0.61;
-                        surface.clearcoat_perceptual_roughness = 0.18;
-                        surface.metallic = 0.23;
-                    }
-                    if kind == Moss {
-                        surface.alpha_mode = AlphaMode::Mask(0.46);
-                        surface.reflectance = 0.18;
-                    }
-                    let [albedo, normals, roughness] = scan(kind);
-                    surface.base_color_texture = Some(images.add(albedo));
-                    surface.normal_map_texture = Some(images.add(normals));
-                    surface.metallic_roughness_texture = Some(images.add(roughness));
-                    surface.perceptual_roughness = 1.;
-                }
-                Sign => {
-                    surface.perceptual_roughness = 0.67;
-                }
-                _ => {
-                    let (map, normal) = surface_maps(kind);
-                    surface.base_color_texture = Some(images.add(map));
-                    surface.normal_map_texture = Some(images.add(normal));
-                    if kind == Metal {
-                        surface.metallic = 0.39;
-                        surface.perceptual_roughness = 0.5;
-                    } else if kind == Water {
-                        surface.metallic = 0.19;
-                        surface.reflectance = 0.75;
-                        surface.perceptual_roughness = 0.17;
-                    }
-                }
-            }
+            let surface = coating(kind, images, Some(&leaves));
             materials.add(Surface {
                 base: surface,
                 extension: SiteLight::new(kind, sky.clone()),
@@ -136,6 +51,102 @@ impl Palette {
     pub fn handle(&self, f: Finish) -> Handle<Surface> {
         self.surfaces[f as usize].clone()
     }
+}
+
+/// Read the same measured maps for the raster and still renderers. Only
+/// the resident material bank needs to share Bevy handles between species.
+pub(crate) fn coating(
+    kind: Finish,
+    images: &mut Assets<Image>,
+    leaves: Option<&Handle<Image>>,
+) -> StandardMaterial {
+    let mut surface = StandardMaterial {
+        perceptual_roughness: 0.86,
+        ..default()
+    };
+    match kind {
+        Leaf | Herb | Evergreen => {
+            surface.base_color_texture = Some(if kind == Herb {
+                images.add(foliage(false))
+            } else {
+                leaves.cloned().unwrap_or_else(|| images.add(foliage(true)))
+            });
+            surface.alpha_mode = AlphaMode::Mask(if kind == Herb { 0.38 } else { 0.47 });
+            surface.cull_mode = None;
+            surface.reflectance = 0.24;
+            surface.diffuse_transmission = if kind == Herb { 0.16 } else { 0.26 };
+            surface.thickness = 0.001;
+            surface.double_sided = false;
+        }
+        Pond => {
+            surface.base_color_texture = Some(images.add(ground_cover()));
+            surface.normal_map_texture = Some(images.add(surface_maps(Water).1));
+            surface.alpha_mode = AlphaMode::Blend;
+            surface.perceptual_roughness = 0.14;
+            surface.metallic = 0.12;
+            surface.reflectance = 0.65;
+        }
+        Snow => {
+            surface.base_color_texture = Some(images.add(ground_cover()));
+            surface.alpha_mode = AlphaMode::Mask(0.5);
+            surface.perceptual_roughness = 0.88;
+            surface.reflectance = 0.36;
+        }
+        Shade => {
+            surface.base_color_texture = Some(images.add(radial()));
+            surface.alpha_mode = AlphaMode::Blend;
+            surface.unlit = true;
+        }
+        Glass | Pane => {
+            surface.metallic = 0.;
+            surface.perceptual_roughness = 0.104;
+            surface.reflectance = 0.51;
+            if kind == Pane {
+                surface.alpha_mode = AlphaMode::Blend;
+                surface.base_color = Color::WHITE.with_alpha(0.36);
+                surface.cull_mode = None;
+            }
+        }
+        Rubber | Deadwood | Stock => object_material(kind, &mut surface, images),
+        Stone | Road | Bark | Brick | Moss | Render | Ashlar | Spall | Enamel | Oxide => {
+            if let Some((depth, scale)) = masonry_depth(kind) {
+                surface.depth_map = Some(images.add(depth));
+                surface.parallax_depth_scale = scale;
+                surface.max_parallax_layer_count = 0.;
+            }
+            if kind == Enamel {
+                surface.clearcoat = 0.61;
+                surface.clearcoat_perceptual_roughness = 0.18;
+                surface.metallic = 0.23;
+            }
+            if kind == Moss {
+                surface.alpha_mode = AlphaMode::Mask(0.46);
+                surface.reflectance = 0.18;
+            }
+            let [albedo, normals, roughness] = scan(kind);
+            surface.base_color_texture = Some(images.add(albedo));
+            surface.normal_map_texture = Some(images.add(normals));
+            surface.metallic_roughness_texture = Some(images.add(roughness));
+            surface.perceptual_roughness = 1.;
+        }
+        Sign => {
+            surface.perceptual_roughness = 0.67;
+        }
+        _ => {
+            let (map, normal) = surface_maps(kind);
+            surface.base_color_texture = Some(images.add(map));
+            surface.normal_map_texture = Some(images.add(normal));
+            if kind == Metal {
+                surface.metallic = 0.39;
+                surface.perceptual_roughness = 0.5;
+            } else if kind == Water {
+                surface.metallic = 0.19;
+                surface.reflectance = 0.75;
+                surface.perceptual_roughness = 0.17;
+            }
+        }
+    }
+    surface
 }
 
 fn image(size: usize, pixels: Vec<u8>, normal: bool, cutout: bool) -> Image {

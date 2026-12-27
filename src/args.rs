@@ -28,6 +28,13 @@ pub fn help() -> String {
   --listen FILE.wav       Save 12 seconds of stereo ambience at this view and exit
   --offscreen             Render capture, sequence or profile into a GPU texture
   --capture FILE.png      Save the settled view, then exit
+  --photo FILE.png        Trace a still on the CPU, then exit
+  --samples N             Paths per photo pixel, 1 to 4096 (default 32)
+  --focus METRES          Focus a thin lens at f/2.8, 0.1 to 1000 m
+  --ev STOPS              Fixed exposure multiplier in stops, -6 to 6
+  --threads N             Photo workers, 1 to 64 (default available cores)
+  --unfiltered            Skip photographic noise reduction
+  --compare FILE.png      Also save the same samples without noise reduction
   --sequence FILE.json    Record a scripted native camera pass into FILE.frames
   --profile N             Measure N frames after warm-up, then exit
   --trace                 Write frame state as JSON lines to stdout
@@ -55,6 +62,8 @@ pub struct Options {
     pub paused: bool,
     pub hide: bool,
     pub offscreen: bool,
+    pub photo: Option<PathBuf>,
+    pub exposure: crate::photo::Settings,
     pub capture: Option<PathBuf>,
     pub listen: Option<PathBuf>,
     pub sequence: Option<PathBuf>,
@@ -96,6 +105,8 @@ impl Options {
             paused: false,
             hide: false,
             offscreen: false,
+            photo: None,
+            exposure: Default::default(),
             capture: None,
             listen: None,
             sequence: None,
@@ -103,6 +114,7 @@ impl Options {
             verify: false,
             trace: false,
         };
+        let mut photo_options = false;
         let mut history = false;
         let mut viewpoint = false;
         while let Some(flag) = args.next() {
@@ -111,6 +123,10 @@ impl Options {
                 "--year" | "--days" | "--hours" | "--seconds" | "--trial" | "--seed" | "--climate"
             );
             viewpoint |= flag == "--view";
+            photo_options |= matches!(
+                flag.as_str(),
+                "--samples" | "--threads" | "--ev" | "--focus" | "--unfiltered" | "--compare"
+            );
             let mut next = || {
                 args.next()
                     .ok_or_else(|| format!("Missing value after {flag}"))
@@ -209,8 +225,8 @@ impl Options {
                     let v = next()?;
                     let (w, h) = v.split_once('x').ok_or("Expected WIDTHxHEIGHT")?;
                     let (w, h) = (number(w.into())?, number(h.into())?);
-                    if !(800..=7680).contains(&w) || !(450..=4320).contains(&h) {
-                        return Err("Size outside 800x450 to 7680x4320".into());
+                    if !(32..=7680).contains(&w) || !(32..=4320).contains(&h) {
+                        return Err("Size outside 32x32 to 7680x4320".into());
                     }
                     out.size = (w as u32, h as u32);
                 }
@@ -234,7 +250,38 @@ impl Options {
                     }
                     out.listen = Some(p);
                 }
-                "--capture" => {
+                "--samples" => {
+                    let n = number(next()?)?;
+                    if !(1..=4096).contains(&n) {
+                        return Err("Expected 1 to 4096 photo samples per pixel".into());
+                    }
+                    out.exposure.samples = n as u32;
+                }
+                "--threads" => {
+                    let n = number(next()?)?;
+                    if !(1..=64).contains(&n) {
+                        return Err("Expected 1 to 64 workers".into());
+                    }
+                    out.exposure.threads = Some(n as usize);
+                }
+                "--focus" | "--ev" => {
+                    let v = next()?
+                        .parse::<f32>()
+                        .map_err(|_| format!("Invalid number after {flag}"))?;
+                    if flag == "--ev" {
+                        if !(-6.0..=6.).contains(&v) {
+                            return Err("Exposure outside -6 to 6 stops".into());
+                        }
+                        out.exposure.ev = Some(v);
+                    } else {
+                        if !(0.10..=1000.).contains(&v) {
+                            return Err("Focus outside 0.1 to 1000 m".into());
+                        }
+                        out.exposure.focus = Some(v);
+                    }
+                }
+                "--unfiltered" => out.exposure.filter = false,
+                "--photo" | "--compare" | "--capture" => {
                     let file = PathBuf::from(next()?);
                     if file
                         .extension()
@@ -243,10 +290,37 @@ impl Options {
                         return Err("Expected .png path".into());
                     }
                     out.paused = true;
-                    out.capture = Some(file);
+                    match flag.as_str() {
+                        "--photo" => out.photo = Some(file),
+                        "--compare" => out.exposure.unfiltered = Some(file),
+                        _ => out.capture = Some(file),
+                    }
                 }
                 _ => return Err(format!("Unknown option {flag}")),
             }
+        }
+        if out.photo.is_some() {
+            if out.make_field.is_some()
+                || out.verify
+                || out.offscreen
+                || out.capture.is_some()
+                || out.sequence.is_some()
+                || out.profile > 0
+                || out.write_point.is_some()
+                || out.listen.is_some()
+            {
+                return Err("Take a CPU photograph as a separate operation".into());
+            }
+            if let Some(path) = &out.exposure.unfiltered
+                && (!out.exposure.filter || out.photo.as_ref() == Some(path))
+            {
+                return Err("Comparison requires reconstruction and a different PNG path".into());
+            }
+            (out.exposure.width, out.exposure.height) = out.size;
+        } else if photo_options {
+            return Err("Photo controls require --photo FILE.png".into());
+        } else if out.size.0 < 800 || out.size.1 < 450 {
+            return Err("Windows require at least 800x450".into());
         }
         if out.make_field.is_some()
             && (out.seed != DEFAULT_SEED
@@ -315,6 +389,30 @@ impl Options {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn photographic_controls_check_units_combinations_and_bounds() {
+        let parse = |s: &str| Options::parse(s.split_whitespace().map(String::from));
+        for invalid in [
+            "--photo a.png --threads 0",
+            "--photo x.png --ev NaN",
+            "--focus 3",
+            "--photo x.png --focus inf",
+            "--photo x.png --compare x.png",
+            "--photo x.png --capture y.png",
+            "--photo x.png --samples 0",
+            "--photo file.jpg",
+            "--photo img.png --threads 65",
+            "--photo img.png --samples 4097",
+        ] {
+            assert!(parse(invalid).is_err(), "{invalid}");
+        }
+        let set=parse("--photo x.png --field 14 --ev -0.4 --focus 7.2 --threads 3 --compare y.png --size 80x45 --samples 512").unwrap();
+        assert_eq!(set.exposure.height, 45);
+        assert_eq!(set.exposure.ev, Some(-0.4));
+        assert_eq!(set.exposure.threads, Some(3));
+        assert!(set.paused);
+    }
 
     #[test]
     fn cli_bounds_and_capture_are_explicit() {
