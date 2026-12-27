@@ -1,9 +1,13 @@
-//! Local fetch-limited wind waves. An analytic normal field for optics only.
+//! Long travelling waves displace the harbour mesh. Smaller wind ripples
+//! are filtered by the optical footprint in the two renderers.
 //! Frequencies obey the deep-water gravity/capillary dispersion relation.
 //! The harbour gauge and the catchment model own the mean water level.
 use bevy::{math::vec4, prelude::*};
 use district::{Climate, Station};
 use std::f32::consts::TAU;
+
+mod harbour;
+pub(crate) use harbour::*;
 
 pub const COUNT: usize = 10;
 // Wavelength (m), angular spread from the downwind direction (rad), relative
@@ -24,12 +28,16 @@ const BANDS: [(f32, f32, f32, f32); COUNT] = [
 /// Wave vector, phase at the shutter and signed amplitude (metres).
 /// Precomputing the coefficients gives the two render paths identical waves.
 pub fn train(climate: Climate, when: u64, speed: f32, motion: f32) -> [Vec4; COUNT] {
+    spectrum(bearing(climate, when), speed, motion)
+}
+
+fn bearing(climate: Climate, when: u64) -> f32 {
     let bearing = if climate == Climate::Hourly {
         Station::at(when).direction_deg.unwrap_or(254.)
     } else {
         254.
     };
-    spectrum(district::downwind_radians(bearing), speed, motion)
+    district::downwind_radians(bearing)
 }
 
 fn spectrum(axis: f32, speed: f32, t: f32) -> [Vec4; COUNT] {

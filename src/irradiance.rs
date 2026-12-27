@@ -101,7 +101,7 @@ impl Plugin for LocalLight {
                 Update,
                 (volume::gather, update)
                     .chain()
-                    .after(crate::exposure::adapt)
+                    .after(crate::world::stream)
                     .before(crate::diagnostics::record),
             );
     }
@@ -280,6 +280,7 @@ fn update(
     time: Res<Time<Real>>,
     track: Res<crate::sequence::Sequence>,
     ui: Res<Interface>,
+    basin: Query<&mut bevy::mesh::morph::MeshMorphWeights, With<crate::swell::Roadstead>>,
 ) {
     let key = (
         session.generation,
@@ -338,6 +339,15 @@ fn update(
             Quality::Extreme => 4.,
         },
         air.daylight,
+    );
+    crate::swell::animate(
+        basin,
+        crate::swell::weights(
+            session.snapshot.climate,
+            session.shown,
+            air.wind_ms,
+            state.phase,
+        ),
     );
     let waves = crate::swell::train(
         session.snapshot.climate,

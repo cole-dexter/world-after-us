@@ -214,6 +214,12 @@ pub(crate) fn still_coast(map: &District, state: &Snapshot, when: u64) -> StillB
         line.draw(&mut coast, offset);
     }
     let mut parts = coast.bake();
+    if !state.land.bed.is_empty() {
+        parts.push((
+            Finish::Water,
+            crate::swell::frozen(state.climate, state.seed, when),
+        ));
+    }
     for (kind, m) in &mut parts {
         if *kind == Finish::Water {
             m.translate_by(Vec3::Y * offset);
@@ -353,6 +359,7 @@ pub fn init(
 // proxy on a new exposure bucket, or on reaching an exact saved position.
 #[derive(Default)]
 struct Coast {
+    basin: Option<Handle<Mesh>>,
     stamp: Option<(u64, u64)>,
     entities: Vec<Entity>,
     floating: Vec<Entity>,
@@ -420,6 +427,24 @@ impl Coast {
         }
         self.floating.clear();
         self.last_mm = None;
+        if !session.snapshot.land.bed.is_empty() {
+            // This immutable wave basis is shared across all tide changes
+            // and coast rebuilds. Only the scalar coefficients animate.
+            let handle = self
+                .basin
+                .get_or_insert_with(|| meshes.add(crate::swell::moving()));
+            let basin = commands
+                .spawn((
+                    Mesh3d(handle.clone()),
+                    MeshMaterial3d(palette.handle(Finish::Water)),
+                    crate::swell::Roadstead,
+                    crate::swell::start(),
+                    NotShadowCaster,
+                ))
+                .id();
+            self.entities.push(basin);
+            self.floating.push(basin);
+        }
         // Keep the breakwater's bounds separate for culling and shadows.
         let mut coast = Canvas::default();
         horizon::coastline(&mut coast, &session.map, &session.snapshot);

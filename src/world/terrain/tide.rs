@@ -98,7 +98,12 @@ fn face(m: &mut Canvas, stage: f32, p: [Vec3; 4]) {
         return;
     }
     let uv = p.map(|v| v.xz() / 11.);
-    let color = p.map(|v| ink(0x58635b).lerp(ink(0x2a4c4c), (v.y * 4.7).clamp(0., 1.)));
+    // Match the colour at the open harbour exactly as the capstones
+    // submerge. Distance from the sill is not water depth.
+    let color = p.map(|v| {
+        let deep = ((HALF_X - v.x) * 0.31).clamp(0., 1.);
+        ink(0x496259).lerp(ink(0x2a4c4c), deep * (v.y * 4.7).clamp(0., 1.))
+    });
     m.square(Water, positions, [Vec3::Y; 4], uv, color);
 }
 
@@ -108,13 +113,16 @@ pub(in crate::world) fn perimeter(m: &mut Canvas, map: &District, state: &Snapsh
     let tide = MEAN_SEA_M;
     let tint = ink(0x30535a);
     for sign in [-1., 1.] {
-        m.ground(
-            Water,
-            vec3((625. + HALF_X) * 0.5 * sign, tide, 0.),
-            625. - HALF_X,
-            1250.,
-            tint,
-        );
+        // The eastern water sheet is a moving mesh in swell::harbour.
+        if sign < 0. {
+            m.ground(
+                Water,
+                vec3((625. + HALF_X) * 0.5 * sign, tide, 0.),
+                625. - HALF_X,
+                1250.,
+                tint,
+            );
+        }
         m.ground(
             Water,
             vec3(0., tide, (625. + HALF_Z) * 0.5 * sign),
