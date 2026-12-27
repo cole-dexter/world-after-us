@@ -101,6 +101,15 @@ fn main() -> AppExit {
         let [x, _, z] = eye.pose.xyz;
         eye.pose.xyz[1] = camera::eye_height(&session, x, z);
     }
+    if let Some(path) = &options.readings {
+        return match world::observations::write(&session, path) {
+            Ok(()) => AppExit::Success,
+            Err(e) => {
+                eprintln!("Could not write readings ({e})");
+                AppExit::error()
+            }
+        };
+    }
     if let Some(path) = &options.write_point {
         return match Archive::export(path, eye.pose, session.snapshot_for_save()) {
             Ok(()) => {

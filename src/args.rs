@@ -12,6 +12,7 @@ pub fn help() -> String {
   --field 1..16           Open a saved visit or simulate the same date
   --make-field DIR        Generate visits here. Optional --climate filters them
   --write-point FILE.json Save a new portable point and exit
+  --readings FILE.json    Export weather, terrain, vehicles and bays, then exit
   --camera x,y,z,x,y,z    Eye and aim point in metres
   --year 0..{MAX_YEAR}          Start at an anniversary
   --days N                Advance by additional days
@@ -52,6 +53,7 @@ pub struct Options {
     pub trial: u8,
     pub restore: Option<PathBuf>,
     pub write_point: Option<PathBuf>,
+    pub readings: Option<PathBuf>,
     pub custom_view: bool,
     pub camera: Option<([f32; 3], [f32; 3])>,
     pub t: u64,
@@ -96,6 +98,7 @@ impl Options {
             trial: 0,
             restore: None,
             write_point: None,
+            readings: None,
             camera: None,
             t: 0,
             view: 0,
@@ -152,7 +155,7 @@ impl Options {
                     }
                     out.trial = n as u8;
                 }
-                "--restore" | "--write-point" => {
+                "--restore" | "--write-point" | "--readings" => {
                     let p = PathBuf::from(next()?);
                     if p.extension()
                         .is_none_or(|x| !x.eq_ignore_ascii_case("json"))
@@ -161,6 +164,9 @@ impl Options {
                     }
                     if flag == "--restore" {
                         out.restore = Some(p);
+                        out.paused = true;
+                    } else if flag == "--readings" {
+                        out.readings = Some(p);
                         out.paused = true;
                     } else {
                         out.write_point = Some(p);
@@ -299,6 +305,19 @@ impl Options {
                 }
                 _ => return Err(format!("Unknown option {flag}")),
             }
+        }
+        if out.readings.is_some()
+            && (out.photo.is_some()
+                || out.make_field.is_some()
+                || out.offscreen
+                || out.write_point.is_some()
+                || out.verify
+                || out.profile > 0
+                || out.capture.is_some()
+                || out.sequence.is_some()
+                || out.listen.is_some())
+        {
+            return Err("Export readings as a separate operation".into());
         }
         if out.photo.is_some() {
             if out.make_field.is_some()
@@ -443,6 +462,9 @@ mod tests {
             "--make-field . --trial 7",
             "--write-point point.json --verify",
             "--write-point a.bin",
+            "--readings a.txt",
+            "--readings a.json --write-point b.json",
+            "--readings a.json --photo b.png",
             "--climate mars",
             "--listen music.txt",
             "--listen scene.wav --verify",

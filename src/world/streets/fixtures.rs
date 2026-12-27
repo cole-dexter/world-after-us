@@ -54,6 +54,29 @@ pub(super) fn condition(what: Fixture, base: Vec3, map: &District, state: &Snaps
     }
 }
 
+/// The observations file and the scene deliberately use this same check.
+pub(in crate::world) fn vehicles(map: &District, state: &Snapshot) -> Vec<serde_json::Value> {
+    let mut rows = Vec::new();
+    for block in 0..district::BLOCKS {
+        for (n, prop) in super::fixtures(block, map.seed).into_iter().enumerate() {
+            if !matches!(prop.what, Fixture::Car | Fixture::Tram) {
+                continue;
+            }
+            let c = condition(prop.what, prop.base, map, state);
+            let i = index(prop.base.x, prop.base.z);
+            rows.push(serde_json::json!({
+                "id":format!("{block}-{n}"),"kind":format!("{:?}",prop.what),
+                "site":i,"x_m":prop.base.x,"z_m":prop.base.z,"yaw":prop.angle,
+                "loss_mm":c.loss_mm,"cover_m":c.cover_m,"standing":c.standing(),
+                "shell":!c.standing() && c.frame>0.055,
+                "blocks_walker":c.blocks(prop.what),"frame":c.frame,
+                "glass_loss":state.remains[i].glass,"rubber_loss":rubber_wear(state,i)
+            }));
+        }
+    }
+    rows
+}
+
 pub(super) fn post_standing(m: &Canvas, p: Vec3, s: Scene) -> bool {
     condition(Fixture::Post, m.at(p), s.map, s.state).standing()
 }

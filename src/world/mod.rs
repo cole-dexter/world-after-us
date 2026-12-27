@@ -11,6 +11,7 @@ mod headlands;
 mod horizon;
 mod letters;
 mod mesh;
+pub(crate) mod observations;
 mod snow;
 mod streaming;
 mod streets;
