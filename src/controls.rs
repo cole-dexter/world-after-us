@@ -647,7 +647,11 @@ pub fn input(
                     Portland => Warm,
                     Warm => HighWater,
                     HighWater => Historical,
-                    Historical => Bellwater,
+                    Historical => Sheltered,
+                    Sheltered => Exposed,
+                    Exposed => Gauge,
+                    Gauge => Hourly,
+                    Hourly => Bellwater,
                 };
             }
             A::Sound => {

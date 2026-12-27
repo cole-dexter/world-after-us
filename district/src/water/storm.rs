@@ -16,12 +16,28 @@ impl Climate {
     /// Illustrative harbour level relative to street datum. Elapsed solar
     /// hours drive the constituents, independent of the 360-day calendar.
     pub fn sea_level_m(self, seconds: u64) -> f32 {
+        if self.has_gauge() {
+            self.harbour(seconds).water_m
+        } else {
+            self.harmonic_m(seconds)
+        }
+    }
+
+    pub(crate) fn harmonic_m(self, seconds: u64) -> f32 {
         let hours = seconds as f64 / 3600.;
         let constituent = |period: f64| (std::f64::consts::TAU * (hours / period).fract()).cos();
         let m2 = 0.56 * constituent(12.4206012);
         let s2 = 0.17 * constituent(12.);
         let k1 = 0.06 * constituent(23.934472);
-        let offset = if self == Self::HighWater { 0.8 } else { 0. };
+        // Stress histories, not sea-level projections. The exposed coast
+        // admits high tides, and more of the incoming wave over time.
+        let years = seconds as f32 / crate::YEAR as f32;
+        let offset = match self {
+            Self::HighWater => 0.80,
+            Self::Exposed => 0.65 + 2.12 * (1. - (-years / 490.).exp()),
+            Self::Sheltered => 0.58 * (1. - (-years / 560.).exp()),
+            _ => 0.,
+        };
         MEAN_SEA_M + offset + (m2 + s2 + k1) as f32
     }
 }
@@ -146,10 +162,9 @@ impl Event {
     }
 }
 
-// At most one storm on each of six partially covered days, with dry
-// intervals before, between and after. The boundary of a five-day step
-// can split a storm. Heat and snow are composed in the original order.
-const MAX_EVENTS: usize = 13;
+// 120 h plus the two partial hours and at most twelve daily
+// start/end edges. Event storage on the grid uses the actual count.
+const MAX_EVENTS: usize = 134;
 fn events(seed: u64, scenario: Climate, time: u64, duration: u64) -> ([Event; MAX_EVENTS], usize) {
     let mut n = 0;
     let mut pulses = [Event::default(); MAX_EVENTS];
@@ -164,7 +179,14 @@ fn events(seed: u64, scenario: Climate, time: u64, duration: u64) -> ([Event; MA
                 n += 1;
             }
             let pulse = &mut pulses[n];
-            if scenario == Climate::HighWater {
+            if matches!(
+                scenario,
+                Climate::HighWater
+                    | Climate::Sheltered
+                    | Climate::Exposed
+                    | Climate::Gauge
+                    | Climate::Hourly
+            ) {
                 let dt = 3600. * f64::from(hours);
                 let mid = time + (elapsed + 0.5 * dt).round() as u64;
                 pulse.gated_hours += hours * tide_gate(scenario.sea_level_m(mid));
@@ -192,8 +214,7 @@ fn events(seed: u64, scenario: Climate, time: u64, duration: u64) -> ([Event; MA
 #[derive(Default, Clone, Copy)]
 pub(super) struct State {
     pub(super) fall: f32,
-    incoming: [f32; MAX_EVENTS],
-    leaves: [f32; MAX_EVENTS],
+
     deposit: f32,
 }
 
@@ -201,6 +222,7 @@ pub struct Stormwater {
     order: Vec<usize>,
     capacity: Vec<f32>,
     routed: Vec<State>,
+    routed_flux: Vec<[f32; 2]>,
     season: cycle::Season,
     links: Vec<cycle::Link>,
     inlets: Vec<usize>,
@@ -229,6 +251,7 @@ impl Stormwater {
                 .map(|(i, s)| Basin::new(i, s).capacity)
                 .collect(),
             routed: vec![State::default(); sites.len()],
+            routed_flux: Vec::new(),
             season: cycle::Season::default(),
             links: (0..sites.len())
                 .map(|i| cycle::Link::new(i, sites))
@@ -293,6 +316,8 @@ impl Stormwater {
         coupled: bool,
     ) -> Budget {
         let mut b = Budget::default();
+        self.routed_flux.clear();
+        self.routed_flux.resize(cells.len() * steps.len(), [0.; 2]);
         if coupled {
             self.season
                 .drop_leaves(sites, cells, &mut self.routed, &mut b);
@@ -355,7 +380,9 @@ impl Stormwater {
             for (k, e) in steps.iter().enumerate() {
                 let mut et = e.et * shade;
                 let mut fresh = 0.;
-                let mut water = c.pool + if overhead { 0. } else { e.rain } + state.incoming[k];
+                let mut water = c.pool
+                    + if overhead { 0. } else { e.rain }
+                    + self.routed_flux[i * steps.len() + k][0];
                 if c.snow > 0. || e.snow.snowfall > 0. {
                     let light = s.light * (1. - 0.35 * cover);
                     let melt = e.snow.melt(&mut c.snow, light);
@@ -392,7 +419,8 @@ impl Stormwater {
                 if coupled {
                     // Apportion the seasonal loss across the events so
                     // early runoff cannot transport the entire step's litter.
-                    c.cycle.leaves_kg += state.leaves[k] + state.fall * e.fraction;
+                    c.cycle.leaves_kg +=
+                        self.routed_flux[i * steps.len() + k][1] + state.fall * e.fraction;
                     if s.drain {
                         cycle::trap(c, water, e.hours, &mut b);
                         drain = 11.25 * (1. - c.clog).powi(2);
@@ -407,13 +435,13 @@ impl Stormwater {
                 b.exported += f64::from(outfall);
                 if water > trap && s.outlet != i && !c.exposed {
                     let sent = water - trap;
-                    self.routed[s.outlet].incoming[k] += sent;
+                    self.routed_flux[s.outlet * steps.len() + k][0] += sent;
                     if coupled && c.cycle.leaves_kg > 0. {
                         let ground = if s.surface.soil() { 0.32 } else { 0.88 };
                         let mobile = ground * (1. - 0.71 * c.roots) * unit(sent / 12.);
                         let washed = c.cycle.leaves_kg * mobile;
                         c.cycle.leaves_kg -= washed;
-                        self.routed[s.outlet].leaves[k] += washed;
+                        self.routed_flux[s.outlet * steps.len() + k][1] += washed;
                         b.washed_kg += f64::from(washed);
                     }
                     water = trap;

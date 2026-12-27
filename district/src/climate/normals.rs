@@ -11,6 +11,10 @@ pub enum Climate {
     Warm,
     HighWater,
     Historical,
+    Sheltered,
+    Exposed,
+    Gauge,
+    Hourly,
 }
 
 /// Mean °F, precipitation in inches, days with >= .01 inch, >= 1 inch,
@@ -38,11 +42,19 @@ impl Climate {
             Self::Warm => "Portland +3°C",
             Self::HighWater => "High water +0.8 m",
             Self::Historical => "Portland 1991-2020",
+            Self::Sheltered => "Sheltered coast",
+            Self::Exposed => "Exposed coast",
+            Self::Gauge => "Portland tide record",
+            Self::Hourly => "Portland hourly",
         }
     }
 
     pub(super) fn day(self, seed: u64, day: u64) -> Day {
-        if self == Self::Historical {
+        if matches!(self, Self::Sheltered | Self::Exposed) {
+            let resampled = super::station::block_date(seed, day);
+            return super::archive::portland(seed, resampled);
+        }
+        if self.archived() {
             return super::archive::portland(seed, day);
         }
         let mut d = daily(seed, day);

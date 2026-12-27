@@ -52,6 +52,8 @@ struct Day {
 }
 
 mod archive;
+mod station;
+pub use station::{GaugeSource, Harbour, Station};
 mod normals;
 pub use normals::{Climate, PORTLAND};
 #[path = "phenology.rs"]
@@ -132,6 +134,13 @@ impl Climate {
         let declination = crate::declination((day % 360) as f32 + fraction);
         let height = crate::solar_direction(hour, declination)[1];
         let cloud = previous.cloud + (d.cloud - previous.cloud) * blend;
+        let wind = previous.wind + (d.wind - previous.wind) * blend;
+        let (temp, wind, cloud, rain) = if self == Self::Hourly {
+            let (station, temp, wind, cloud) = station::interval(t, t % 3600, (temp, wind, cloud));
+            (temp, wind, cloud, station.rate_mm_h.unwrap_or(rain))
+        } else {
+            (temp, wind, cloud, rain)
+        };
         Weather {
             hour,
             month: (t % YEAR / MONTH) as usize,
@@ -140,7 +149,7 @@ impl Climate {
             cloud,
             rain_mm_h: rain,
             temp_c: temp,
-            wind_ms: previous.wind + (d.wind - previous.wind) * blend,
+            wind_ms: wind,
             daylight: unit(height * 4. + 0.2),
             sun_height: height,
             declination,
@@ -248,8 +257,14 @@ pub(crate) fn accumulate(
         let d = climate.day(seed, day);
         let mut a = start.saturating_sub(day * DAY) as f32 / 3600.;
         let last = (end - day * DAY).min(DAY) as f32 / 3600.;
-        acc.wind = acc.wind.max(d.wind);
+        if climate != Climate::Hourly {
+            acc.wind = acc.wind.max(d.wind);
+        }
         let mut temp = temperature(previous, d, a);
+        if climate == Climate::Hourly {
+            let sec = (a * 3600.).round() as u64;
+            temp = station::interval(day * DAY + sec, sec % 3600, (temp, d.wind, d.cloud)).1;
+        }
         while a < last {
             // At most one hour. Split exactly at the storm edges so that
             // a partial hour contributes only the precipitation it receives.
@@ -259,21 +274,46 @@ pub(crate) fn accumulate(
                     b = b.min(edge);
                 }
             }
-            let next = temperature(previous, d, b);
-            crossings += u32::from(temp <= 0. && next > 0.);
+            let mut next = temperature(previous, d, b);
             let mid = (a + b) * 0.5;
-            let t = temperature(previous, d, mid);
+            let mut t = temperature(previous, d, mid);
             let dt = (b - a) / 24.;
-            let precipitation = if a >= d.onset && a < d.onset + d.duration {
+            let mut precipitation = if a >= d.onset && a < d.onset + d.duration {
                 d.rain * ((b - a) / d.duration)
             } else {
                 0.
             };
+            let cloud = previous.cloud + (d.cloud - previous.cloud) * (mid / 8.).min(1.);
+            let mut et = dt * (0.45 + (0.16 * t).max(0.) * (1.25 - 0.58 * cloud));
+            if climate == Climate::Hourly {
+                let base = day * DAY + a.floor() as u64 * 3600;
+                let (station, temp, wind, sky) = station::interval(
+                    base,
+                    ((mid - a.floor()) * 3600.).round() as u64,
+                    (t, d.wind, cloud),
+                );
+                t = temp;
+                next = station::interval(
+                    base,
+                    ((b - a.floor()) * 3600.).round() as u64,
+                    (next, d.wind, cloud),
+                )
+                .1;
+                if let Some(rate) = station.rate_mm_h {
+                    precipitation = rate * (b - a);
+                }
+                let decl = crate::declination((day % 360) as f32 + mid / 24.);
+                let sun = crate::solar_direction(mid, decl)[1];
+                et = station.demand(t, wind, sun, sky).map_or_else(
+                    || dt * (0.45 + (0.16 * t).max(0.) * (1.25 - 0.58 * sky)),
+                    |rate| rate * (b - a),
+                );
+                acc.wind = acc.wind.max(wind);
+            }
+            crossings += u32::from(temp <= 0. && next > 0.);
             let snow = snow_fraction(t) * precipitation;
             acc.rain += precipitation - snow;
             acc.snow.advance(snow, dt * t.max(0.));
-            let cloud = previous.cloud + (d.cloud - previous.cloud) * (mid / 8.).min(1.);
-            let et = dt * (0.45 + (0.16 * t).max(0.) * (1.25 - 0.58 * cloud));
             interval(b - a, precipitation - snow, snow, dt * t.max(0.), et);
             acc.et += et;
             acc.growing += dt * unit((t - 4.) / 15.) / 5.;

@@ -14,7 +14,8 @@ pub fn help() -> String {
   --view 1..6             Start at a particular viewpoint
   --size WIDTHxHEIGHT     Window dimensions
   --low | --medium | --high | --ultra
-  --climate NAME          bellwater (default), portland, warm, highwater or historical
+  --climate NAME          bellwater (default), portland, warm, highwater, historical,
+                          sheltered, exposed, gauge or hourly
   --windowed              Override saved fullscreen
   --paused                Start with time stopped
   --hide-ui               Start in photo mode
@@ -82,9 +83,13 @@ impl Options {
                         "warm" => district::Climate::Warm,
                         "highwater" => district::Climate::HighWater,
                         "historical" => district::Climate::Historical,
+                        "sheltered" => district::Climate::Sheltered,
+                        "exposed" => district::Climate::Exposed,
+                        "gauge" => district::Climate::Gauge,
+                        "hourly" => district::Climate::Hourly,
                         _ => {
                             return Err(
-                                "Expected bellwater, portland, warm, highwater or historical"
+                                "Expected bellwater, portland, warm, highwater, historical, sheltered, exposed, gauge or hourly"
                                     .into(),
                             );
                         }
