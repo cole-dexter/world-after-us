@@ -133,6 +133,28 @@ def check_display(executable, path, env):
     print("Extracted executable rendered a window, saved a PNG and exited successfully")
 
 
+def attach_visits(source, directory):
+    """Copy only the 16 reference points, never player slots or settings."""
+    year = 360 * 86400
+    bakery = 16050 * 86400
+    stops = [("Bellwater", when) for when in
+             (0, bakery-21600, bakery+64800, *(n*year for n in (70, 118, 171, 250, 1000, 1000)))]
+    stops.extend([("Sheltered", 1000*year), ("Exposed", 1000*year),
+                  ("Gauge", 494443080), ("Gauge", 494465400),
+                  ("Hourly", 494443080), ("Hourly", 57272935), ("Hourly", 57607386)])
+    directory.mkdir()
+    for i, (climate, seconds) in enumerate(stops, start=1):
+        src = source / f"{i:02}.json"
+        obj = json.loads(src.read_bytes())
+        world = obj["world"]
+        fields = ("version", "seed", "trial", "climate", "seconds")
+        if tuple(world[k] for k in fields) != (9, 1979, 0, climate, seconds):
+            raise ValueError(f"Reference point {i} has the wrong date, model or climate")
+        if set(obj) != {"camera", "world"} or len(world["cells"]) != 4636:
+            raise ValueError(f"Invalid save envelope in point {i}")
+        shutil.copyfile(src, directory / src.name)
+
+
 def package(args):
     fonts.check()
     scans.check()
@@ -141,7 +163,15 @@ def package(args):
     target = args.target or host
     meta = notices.metadata(target)
     version = next(p["version"] for p in meta["packages"] if p["name"] == "world-after-us")
-    tag = f"The-World-After-Us-{version}-{LABELS[target]}"
+    revision = command("git", "rev-parse", "--verify", "--end-of-options",
+                       args.revision + "^{commit}")
+    tree = command("git", "rev-parse", revision + "^{tree}")
+    if tree != command("git", "rev-parse", "HEAD^{tree}"):
+        raise ValueError("Revision does not match the checked out source tree")
+    if args.preview_points:
+        subprocess.run(["git", "diff", "--quiet", revision, "--"], cwd=ROOT, check=True)
+    edition = f"Strata-preview-{revision[:10]}" if args.preview_points else version
+    tag = f"The-World-After-Us-{edition}-{LABELS[target]}"
     binary = "world-after-us" + (".exe" if "windows" in target else "")
     base = Path(meta["target_directory"])
     if args.target:
@@ -150,7 +180,6 @@ def package(args):
     out = args.output.resolve()
     out.mkdir(parents=True, exist_ok=True)
     archive = out / f"{tag}.zip"
-    revision = command("git", "rev-parse", "HEAD")
     with tempfile.TemporaryDirectory() as folder:
         root = Path(folder) / tag
         root.mkdir()
@@ -163,6 +192,8 @@ def package(args):
             subprocess.run(["strip", "--strip-unneeded", exe], check=True)
         if "windows-gnu" in target:
             subprocess.run(["x86_64-w64-mingw32-strip", "--strip-unneeded", exe], check=True)
+        if args.preview_points:
+            attach_visits(args.preview_points, exe.parent / "Bellwater")
         shutil.copy2(ROOT / "LICENSE", root)
         shutil.copy2(ROOT / "docs" / "QUICKSTART.txt", root)
         (root / "THIRD-PARTY.txt").write_bytes(notices.generate(meta).encode())
@@ -170,7 +201,11 @@ def package(args):
         shutil.copy2(doc / "COPYRIGHT-library.html", root)
         for item in ["MIT.txt", "Apache-2.0.txt"]:
             shutil.copy2(doc / "licenses" / item, root / ("Rust-" + item))
-        build = f"The World After Us {version}\n{target}\n{revision}\n{rust}\n\n{sha256(exe)}  {exe.relative_to(root).as_posix()}\n"
+        build = (f"The World After Us {edition}\n{target}\n{revision}\nTree {tree}\n{rust}\n\n"
+                 f"{sha256(exe)}  {exe.relative_to(root).as_posix()}\n")
+        if args.preview_points:
+            for path in sorted((exe.parent / "Bellwater").glob("*.json")):
+                build += f"{sha256(path)}  {path.relative_to(root).as_posix()}\n"
         (root / "BUILD.txt").write_bytes(build.encode())
         if "windows" in target:
             (root / "Start in Low.cmd").write_bytes(
@@ -193,6 +228,10 @@ def package(args):
         print(f"Executable / {exe.stat().st_size} bytes / {sha256(exe)}")
         with zipfile.ZipFile(archive) as z:
             z.extractall(Path(folder) / "unpacked")
+        unpacked = Path(folder) / "unpacked" / tag
+        for original in files:
+            if sha256(original) != sha256(unpacked / original.relative_to(root)):
+                raise RuntimeError(f"Extracted file differs from original {original.name}")
         restored = Path(folder) / "unpacked" / tag / exe.relative_to(root)
         restored.chmod(0o755)
         if sha256(restored) != sha256(exe):
@@ -222,5 +261,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--target", choices=LABELS, help="Use a cargo build --target output")
     parser.add_argument("--output", type=Path, default=ROOT / "dist")
+    parser.add_argument("--preview-points", type=Path,
+                        help="Bundle the 16 reference visits generated with --make-field")
+    parser.add_argument("--revision", default="HEAD",
+                        help="Exact local source revision with the same Git tree as HEAD")
     parser.add_argument("--display-test", action="store_true")
     package(parser.parse_args())

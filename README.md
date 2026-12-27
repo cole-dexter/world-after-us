@@ -8,6 +8,16 @@
 
 [Download the 32-second silent walkthrough (MP4)](https://github.com/cole-dexter/world-after-us/releases/download/v0.1.0/The-World-After-Us.mp4) · [SHA-256 checksums](https://github.com/cole-dexter/world-after-us/releases/download/v0.1.0/SHA256SUMS.txt) · [Release notes](https://github.com/cole-dexter/world-after-us/releases/tag/v0.1.0)
 
+## Strata preview in this branch
+
+The preview extends the timeline to **year 1,000**. The public release above remains at year 500. Use the [preview packaging instructions](docs/BUILD.md#strata-preview-packages) to generate the executable and all 16 saved visits locally.
+
+Press **F3** to open a visit. Try **02 and 03** for a bakery before and after a support fails, **09 through 11** for three histories of the same coast, or **12 through 16** for a storm tide, ebb and snowmelt. Press **F3**, then **Backspace** to return to your own world.
+
+* **Z** pins a site. **X** turns the instrument page. Check the load path, sea level or tree history.
+* **P** changes the live graphics preset. Start on Balanced, then try High, Ultra and Extreme. **F8** starts or cancels a CPU-traced photograph. **F7** reviews it.
+* [Read the 59 scenario results](docs/evidence/outcomes.csv), [follow individual floor failures](docs/evidence/fractures.csv) or compare [snow observations](docs/SNOW.md) and [tree measurements](docs/GROVES.md). Long-term outcomes remain illustrative.
+
 ## Explore Bellwater
 
 The images below show the **development build**. [See the bakery now and 75 years later](docs/WATERSHED.md), [follow a storm and a thousand years of growth](docs/FIELD.md) or [see the v0.1.0 gallery](docs/GALLERY.md). The downloads and walkthrough above are for v0.1.0, which stops at year 500.
@@ -67,7 +77,7 @@ In the [development build](docs/BUILD.md), press **K**, type **1000** and press 
 | Walk and look | **W A S D** and arrow keys, or click to look and **Tab** to release. Right-drag also looks around |
 | Fly, rise and descend | **F**, **E**, **Q** |
 | Set travel speed or move faster temporarily | Mouse wheel or **,** and **.**, hold **Shift** |
-| Move to a landmark | **1**–**6** or **V** for the next one |
+| Move to a landmark | **1**–**7** in the preview or **V** for the next one |
 | Pause, resume or stop a jump | **Space** |
 | Select a rate | Drag the dial or use **−** and **+**. Rates go from real time through minutes, hours, days, months, years and decades per second |
 | Visit a year from 0 to 1,000 | **K**, type the year, **Enter** |
@@ -99,7 +109,7 @@ The default seed, **1979**, places 66 buildings in 20 blocks between the breakwa
 
 In the development build, rusted car bodies fold onto their frames, old paving breaks into islands and collapsed masonry settles beneath fine debris. Try **K** at years **100**, **300** and **1000**. Use **I** over the road or the former footprint of a building to inspect local steel loss, breakup and burial.
 
-New worlds track snow, temperature crossings, tides, tree disease and the extra infiltration and rooting depth opened by fragmented surfaces. Try the [five climate scenarios](docs/CLIMATE.md), including a higher harbour that slows drainage through the eastern gates. Earlier saves reconstruct the missing exposure history once. The first load can take a while. Use a separate slot to keep a copy for your older executable.
+New worlds track snow, temperature crossings, tides, tree disease and the extra infiltration and rooting depth opened by fragmented surfaces. Try the [original climate scenarios](docs/CLIMATE.md) or [station weather and tides](docs/STATIONS.md), including a higher harbour that slows drainage through the eastern gates. Earlier saves reconstruct the missing exposure history once. The first load can take a while. Use a separate slot to keep a copy for your older executable.
 
 This is an illustrative model. Its coefficients cannot predict real structural failures or material lifetimes. Most rooms are glimpses through shop windows and exposed sections. Walking uses simplified collision footprints. Flight can pass through geometry. The district ends at the seawall. The skyline uses the island's weathering as a proxy.
 
