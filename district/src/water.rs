@@ -17,6 +17,9 @@ pub const SNOW_MM: f32 = 4096.;
 pub struct Budget {
     /// External inputs in mm summed across sites.
     pub rain: f64,
+    /// Marine transfer into active inland stores, summed site mm.
+    #[serde(default)]
+    pub marine_in: f64,
     pub snowfall: f64,
     /// Internal transfer from the snow store to liquid water.
     pub melt: f64,

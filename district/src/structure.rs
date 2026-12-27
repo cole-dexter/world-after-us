@@ -1,9 +1,13 @@
 //! Four-column support graph and small bounded rigid fragment model.
 //! Capacities are dimensionless storytelling parameters, not stress calculations.
+mod contact;
+mod frame;
 mod members;
 use crate::{
     CURB_M, Cell, District, FLOOR_M, Forcing, Lot, Style, Surface, index, sample, sign, unit,
 };
+pub(crate) use frame::update as frame_step;
+pub use frame::{Audit, Driver, Fracture, Frame, Impact, Member, Storey};
 pub use members::{Deck, Weathering, mineral_kg};
 use serde::{Deserialize, Serialize};
 
@@ -20,6 +24,8 @@ pub struct Bay {
     pub demand: f32,
     #[serde(default)]
     pub weathering: Weathering,
+    #[serde(default)]
+    pub frame: Frame,
 }
 
 impl Bay {
@@ -36,11 +42,13 @@ impl Bay {
             capacity: 1.,
             demand: 0.55,
             weathering: Weathering::default(),
+            frame: Frame::default(),
         }
     }
     pub fn valid(&self, lot: &Lot) -> bool {
         self.levels <= lot.floors
             && self.weathering.valid(lot)
+            && self.frame.valid(lot)
             && [
                 self.crack,
                 self.corrosion,
@@ -75,6 +83,8 @@ pub struct Failure {
     pub bay: usize,
     pub level: u8,
     pub rubble: [Fragment; PIECES],
+    #[serde(default)]
+    pub fracture: Fracture,
 }
 
 impl Failure {
@@ -86,6 +96,7 @@ impl Failure {
             bay: k,
             level,
             rubble,
+            fracture: Fracture::default(),
         }
     }
     /// Reconstruct the trajectory of one visible fragment without storing
@@ -94,6 +105,9 @@ impl Failure {
     pub fn trajectory(&self, map: &District, j: usize) -> Vec<[f32; 3]> {
         let mut path = Vec::new();
         if j < PIECES && self.lot < map.lots.len() && self.bay < 4 && self.level > 0 {
+            if self.fracture.origin > 0 {
+                return self.replay(map, j);
+            }
             let end = Self::integrate(map, self.time, self.lot, self.bay, self.level, j, |p| {
                 path.push(p)
             });

@@ -255,6 +255,7 @@ mod tests {
             lot: 0,
             bay: 0,
             level: 2,
+            fracture: Default::default(),
             rubble: [Fragment {
                 p: p.to_array(),
                 radius: 0.5,

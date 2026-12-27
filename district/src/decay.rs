@@ -11,6 +11,8 @@ const MONTHS_PER_YEAR: f32 = 12.;
 pub struct Remains {
     /// Penetration of one face of reference carbon steel, in millimetres.
     pub loss_mm: f32,
+    #[serde(default)]
+    pub dose_years: f32,
     /// Fraction of hard wearing course no longer contiguous, after cracking.
     pub breakup: f32,
     /// Local loose cover accumulated above the original substrate, mm.
@@ -59,7 +61,8 @@ fn penetrate(depth: f32, years: f32, first_mm: f32) -> f32 {
 
 impl Remains {
     pub(crate) fn valid(self) -> bool {
-        (0. ..=32.).contains(&self.loss_mm)
+        (0. ..=120.).contains(&self.loss_mm)
+            && (0. ..=12_000.).contains(&self.dose_years)
             && (0. ..=1.).contains(&self.breakup)
             && (0. ..=1.).contains(&self.rubber)
             && (0. ..=1.).contains(&self.glass)
@@ -152,17 +155,63 @@ impl Ruin {
 }
 
 pub(crate) fn advance(map: &District, now: &mut Snapshot, climate: Forcing, sites: &[Site]) {
-    for ((ground, c), site) in now.remains.iter_mut().zip(&now.cells).zip(sites) {
+    let parameter = crate::Parameters::trial(now.trial);
+    for (i, ((ground, c), site)) in now
+        .remains
+        .iter_mut()
+        .zip(&now.cells)
+        .zip(sites)
+        .enumerate()
+    {
+        let stratified = now.version >= crate::STRATA;
+        let first = if stratified {
+            MARINE_MM * parameter.steel
+        } else {
+            MARINE_MM
+        };
+        if stratified {
+            let bed = &now.land.bed[i];
+            // Oxygen limitation beneath dense deposits and exposed salt
+            // spray affect section loss independently of the enamel finish.
+            let moisture = 0.36
+                + 0.91 * c.wet
+                + 0.31 * unit(climate.rain / 120.)
+                + 0.17 * unit(c.pool / 18.)
+                + 0.1 * c.litter;
+            let open = 0.08 + 0.92 * unit(c.metal / 0.13);
+            let oxygen = 1. - 0.62 * unit(bed.thickness() / 0.45) * bed.packing;
+            ground.dose_years += site.salt * moisture * open * oxygen / 12.;
+        }
         ground.advance(
             site,
             c,
             climate,
-            if now.version >= 6 {
-                MARINE_MM
-            } else {
-                LEGACY_MM
-            },
+            if now.version >= 6 { first } else { LEGACY_MM },
         );
+        if stratified {
+            // Finite long-term alternatives bracket the extrapolation
+            // beyond the exposure tests. This is material penetration.
+            let t = ground.dose_years;
+            let knee = t.min(20.);
+            let beyond = (t - 20.).max(0.);
+            let exponent = if now.trial == 3 {
+                0.53
+            } else if now.trial == 4 {
+                1.0
+            } else {
+                0.76
+            };
+            ground.loss_mm = first
+                * (knee.sqrt()
+                    + 20_f32.sqrt() / (2. * exponent) * ((1. + beyond / 20.).powf(exponent) - 1.));
+            if site.surface.road() || site.surface == Surface::Pavement {
+                let b = &now.land.bed[i];
+                let pressure =
+                    unit(b.thickness() / 0.4) + unit(b.sag_m * 2.) + unit(b.heave_m / 0.12);
+                ground.breakup =
+                    unit(ground.breakup + (1. - ground.breakup) * pressure * c.damage * 0.00048);
+            }
+        }
         if now.version >= crate::STORM_VERSION {
             ground.fittings(site, c, climate);
         }

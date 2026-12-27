@@ -212,9 +212,26 @@ fn millennium_remains_bounded() {
             let path = event.trajectory(&t.map, j);
             assert!(path.len() <= MAX_FALL_STEPS + 1);
             assert_eq!(path.last(), Some(&fragment.p));
+            // The quay datum is no longer an infinite collision plane.
+            // Even an open cellar at full scour has a finite floor.
+            let floor = if event.fracture.origin > 0 {
+                let contact = event.fracture.impacts[j];
+                let mut touched = false;
+                for (step, elevation) in contact.hits {
+                    if step > 0 {
+                        assert_eq!(path[step as usize][1], elevation);
+                        assert!(elevation >= -1.68 - 1.36 + 0.63 * fragment.radius);
+                        touched = true;
+                    }
+                }
+                assert!(contact.trapped || touched);
+                -1.68 - 1.36
+            } else {
+                0.
+            };
             assert!(
                 path.iter()
-                    .all(|p| p[1] >= 0. && p.iter().all(|v| v.is_finite()))
+                    .all(|p| p[1] >= floor && p.iter().all(|v| v.is_finite()))
             );
             bounced |= path
                 .windows(3)

@@ -153,6 +153,7 @@ impl Species {
 
 pub(super) struct Habitat {
     pub calibrated: bool,
+    pub wind_handled: bool,
     pub key: u64,
     pub depth: f32,
     pub soil: f32,
@@ -290,7 +291,11 @@ pub(super) fn advance(
     c.tree = unit(c.tree + (increment * (1. - old.tree / ceiling) - dieback * old.tree) / 12.);
     let lifespan = t.old_age * (0.76 + 0.48 * sample(individual ^ 12));
     let senescence = unit((c.age / lifespan - 1.) * 4.);
-    let storm = unit((met.wind - 6.5) / 3.5);
+    let storm = if h.wind_handled {
+        0.
+    } else {
+        unit((met.wind - 6.5) / 3.5)
+    };
     let windthrow = 0.032
         * storm.powi(3)
         * old.tree.powi(2)
@@ -353,6 +358,7 @@ mod tests {
     fn sunny() -> Habitat {
         Habitat {
             calibrated: true,
+            wind_handled: false,
             key: 1,
             depth: 1.,
             soil: 1.,

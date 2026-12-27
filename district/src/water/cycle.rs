@@ -231,14 +231,14 @@ impl Link {
             volume: 0.,
         }
     }
-    pub(super) fn divert(&mut self, c: &Cell, hours: f32, water: &mut f32) {
+    pub(super) fn divert(&mut self, c: &Cell, hours: f32, water: f32) -> f32 {
         if self.count == 0 {
-            return;
+            return 0.;
         }
-        let pressure = (*water - 8.).max(0.);
+        let pressure = (water - 8.).max(0.);
         let transfer = (pressure * (0.09 + 0.29 * c.clog)).min(hours * 2.1);
         self.volume += transfer;
-        *water -= transfer;
+        transfer
     }
     pub(super) fn deliver(&mut self, cells: &mut [Cell], b: &mut Budget) {
         if self.volume <= 0. {

@@ -2,6 +2,10 @@
 //! One unit on the map is one metre. Time zero is a late spring afternoon.
 
 mod access;
+mod experiment;
+mod land;
+pub use experiment::*;
+pub use land::*;
 mod climate;
 mod decay;
 mod ecology;

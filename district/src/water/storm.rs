@@ -48,6 +48,11 @@ fn tide_gate(level_m: f32) -> f32 {
     unit((level_m + 0.95) / 0.35)
 }
 
+/// One-way outfall rated at a clear 0.35 m head. The receiving tide
+/// and ponded inland water both enter the orifice head difference.
+pub fn outfall_factor(sea_m: f32, inland_mm: f32) -> f32 {
+    unit((-0.60 + inland_mm.max(0.) * 0.001 - sea_m) / 0.35).sqrt()
+}
 /// Eight half-metre strips along either axis of a four-metre site.
 pub const TILES: usize = 8;
 const COUNT: usize = TILES * TILES;
@@ -151,6 +156,7 @@ pub(super) struct Event {
     hours: f32,
     fraction: f32,
     gated_hours: f32,
+    open_hours: [f32; 5],
     pub(super) rain: f32,
     snow: Snow,
     et: f32,
@@ -189,8 +195,16 @@ fn events(seed: u64, scenario: Climate, time: u64, duration: u64) -> ([Event; MA
             ) {
                 let dt = 3600. * f64::from(hours);
                 let mid = time + (elapsed + 0.5 * dt).round() as u64;
-                pulse.gated_hours += hours * tide_gate(scenario.sea_level_m(mid));
+                let h = scenario.sea_level_m(mid);
+                pulse.gated_hours += hours * tide_gate(h);
+                for (j, open) in pulse.open_hours.iter_mut().enumerate() {
+                    *open += hours * outfall_factor(h, j as f32 * 16.);
+                }
                 elapsed += dt;
+            } else {
+                for open in &mut pulse.open_hours {
+                    *open += hours;
+                }
             }
             pulse.hours += hours;
             pulse.rain += rain;
@@ -218,11 +232,24 @@ pub(super) struct State {
     deposit: f32,
 }
 
+#[derive(Clone, Copy, Default)]
+struct Flux {
+    // Connected ponds can send the runoff of thousands of cells through
+    // one channel. Carry this total at double precision between receivers.
+    water: f64,
+    leaves: f32,
+}
+
 pub struct Stormwater {
     order: Vec<usize>,
     capacity: Vec<f32>,
+    pond: Vec<f32>,
+    faces: Vec<[f32; 4]>,
+    priority: std::collections::BinaryHeap<std::cmp::Reverse<(i32, usize)>>,
     routed: Vec<State>,
-    routed_flux: Vec<[f32; 2]>,
+    routed_flux: Vec<Flux>,
+    pub(crate) runoff: Vec<f32>,
+    evolving: bool,
     season: cycle::Season,
     links: Vec<cycle::Link>,
     inlets: Vec<usize>,
@@ -245,6 +272,9 @@ impl Stormwater {
         });
         Self {
             order,
+            pond: vec![0.; sites.len()],
+            faces: Vec::new(),
+            priority: std::collections::BinaryHeap::with_capacity(sites.len()),
             capacity: sites
                 .iter()
                 .enumerate()
@@ -252,6 +282,8 @@ impl Stormwater {
                 .collect(),
             routed: vec![State::default(); sites.len()],
             routed_flux: Vec::new(),
+            runoff: vec![0.; sites.len()],
+            evolving: false,
             season: cycle::Season::default(),
             links: (0..sites.len())
                 .map(|i| cycle::Link::new(i, sites))
@@ -260,6 +292,65 @@ impl Stormwater {
         }
     }
 
+    /// Priority-Flood from the open district perimeter. A depression stores
+    /// water up to its spill sill (within POOL_MM), then delivers excess to
+    /// the next downstream cell, even across equal-height saddles. Use the
+    /// reverse discovery tree to prevent cycles. Intact roofs keep gutters.
+    pub(crate) fn regrade(&mut self, sites: &mut [Site]) {
+        use std::cmp::Reverse;
+        self.evolving = true;
+        if self.faces.is_empty() {
+            // Sub-tile relief is fixed, but changing grade can switch the
+            // outlet. Compute each face once, not in every simulated month.
+            self.faces.extend(sites.iter().enumerate().map(|(i, s)| {
+                s.neighbors
+                    .map(|n| Basin::new(i, &Site { outlet: n, ..*s }).capacity)
+            }));
+        }
+        self.order.clear();
+        self.priority.clear();
+        self.pond.fill(-1.);
+        // Use tenths of millimetres for ordering. Indices break ties.
+        let mm10 = |h: f32| (h * 10.).round() as i32;
+        for (i, s) in sites.iter_mut().enumerate() {
+            if s.surface != Surface::Roof && s.neighbors.contains(&i) {
+                self.priority.push(Reverse((mm10(s.grade), i)));
+                self.pond[i] = 0.;
+                s.outlet = i;
+            }
+        }
+        while let Some(Reverse((head, i))) = self.priority.pop() {
+            self.order.push(i);
+            for (dir, n) in sites[i].neighbors.into_iter().enumerate() {
+                if self.pond[n] >= 0. || sites[n].surface == Surface::Roof {
+                    continue;
+                }
+                let grade = mm10(sites[n].grade);
+                let crest = grade.max(head);
+                self.pond[n] = ((crest - grade) as f32 * 0.1).min(POOL_MM);
+                self.capacity[n] = self.faces[n][dir ^ 1];
+                sites[n].outlet = i;
+                self.priority.push(Reverse((crest, n)));
+            }
+        }
+        // Isolated courtyards are closed. Keep their original limit. At
+        // the end, put every roof upstream of every possible downspout.
+        for (i, s) in sites.iter_mut().enumerate() {
+            if self.pond[i] < 0. && s.surface != Surface::Roof {
+                self.pond[i] = POOL_MM;
+                s.outlet = i;
+                self.order.push(i);
+            }
+        }
+        for (i, s) in sites.iter().enumerate() {
+            if s.surface == Surface::Roof {
+                self.pond[i] = 0.;
+                self.order.push(i);
+            }
+        }
+        self.order.reverse();
+        debug_assert_eq!(self.order.len(), sites.len());
+    }
     // The playback path discards the audit budget. Inlining allows the
     // compiler to remove its f64 reductions in long-running seeks.
     #[inline(always)]
@@ -317,7 +408,17 @@ impl Stormwater {
     ) -> Budget {
         let mut b = Budget::default();
         self.routed_flux.clear();
-        self.routed_flux.resize(cells.len() * steps.len(), [0.; 2]);
+        self.routed_flux
+            .resize(cells.len() * steps.len(), Flux::default());
+        // Restore the original arithmetic at each former rounding
+        // boundary for old save versions, including interrupted storms.
+        let round = |v: f64| {
+            if self.evolving {
+                v
+            } else {
+                f64::from(v as f32)
+            }
+        };
         if coupled {
             self.season
                 .drop_leaves(sites, cells, &mut self.routed, &mut b);
@@ -360,16 +461,19 @@ impl Stormwater {
             let shade = (0.4 + 0.6 * s.light) * (1. - 0.3 * cover);
             let plants = 0.42 + c.grass * 0.44 + leaf * 0.58 + c.scrub * 0.34;
             let coastal_grate = s.drain && center(i)[0] >= crate::HALF_X - 24.;
+            self.runoff[i] = 0.;
             let mut drain = if s.drain {
                 11.25 * (1. - c.clog).powi(2)
             } else {
                 0.
             };
             // Once a bay is gone, so is its downspout.
-            let trap = if c.exposed || i == s.outlet {
+            let trap = if (c.exposed && !self.evolving) || i == s.outlet {
                 POOL_MM
             } else if roof {
                 0.3
+            } else if self.evolving {
+                (self.capacity[i] * Basin::scale(c, r) + self.pond[i]).min(POOL_MM)
             } else {
                 self.capacity[i] * Basin::scale(c, r)
             };
@@ -380,38 +484,51 @@ impl Stormwater {
             for (k, e) in steps.iter().enumerate() {
                 let mut et = e.et * shade;
                 let mut fresh = 0.;
-                let mut water = c.pool
-                    + if overhead { 0. } else { e.rain }
-                    + self.routed_flux[i * steps.len() + k][0];
+                let delivered = self.routed_flux[i * steps.len() + k];
+                let mut water =
+                    round(f64::from(c.pool + if overhead { 0. } else { e.rain }) + delivered.water);
                 if c.snow > 0. || e.snow.snowfall > 0. {
                     let light = s.light * (1. - 0.35 * cover);
                     let melt = e.snow.melt(&mut c.snow, light);
                     if overhead && e.snow.snowfall > 0. {
                         e.snow.melt(&mut fresh, light);
                     }
-                    water += melt;
+                    water = round(water + f64::from(melt));
                     b.melt += f64::from(melt);
                 }
                 if overhead {
-                    water += c
-                        .cycle
-                        .intercept(cover, e, fresh, &mut c.snow, &mut et, &mut b);
+                    water = round(
+                        water
+                            + f64::from(c.cycle.intercept(
+                                cover,
+                                e,
+                                fresh,
+                                &mut c.snow,
+                                &mut et,
+                                &mut b,
+                            )),
+                    );
                 }
                 if c.snow > SNOW_MM {
                     b.exported += f64::from(c.snow - SNOW_MM);
                     c.snow = SNOW_MM;
                 }
-                let soak = (intake * e.hours).min(water).min(SOIL_MM - c.soil);
+                let soak = (intake * e.hours).min(water as f32).min(SOIL_MM - c.soil);
                 c.soil += soak;
-                water -= soak;
-                let film = water.min(et * 0.55);
+                water = round(water - f64::from(soak)).max(0.);
+                let film = (water as f32).min(et * 0.55);
                 let uptake = c.soil.min((et - film) * plants);
-                water -= film;
+                water = round(water - f64::from(film)).max(0.);
                 c.soil -= uptake;
                 b.evaporated += f64::from(film + uptake);
                 let leach = ((c.soil - 45.).max(0.) * 0.29 + c.soil * 0.018) * (e.hours / 120.);
                 c.soil -= leach;
-                let open_hours = if coastal_grate {
+                let open_hours = if coastal_grate && self.evolving {
+                    let level = (water as f32).min(POOL_MM) / 16.;
+                    let lo = (level as usize).min(3);
+                    e.open_hours[lo]
+                        + (level - lo as f32) * (e.open_hours[lo + 1] - e.open_hours[lo])
+                } else if coastal_grate {
                     e.hours - e.gated_hours
                 } else {
                     e.hours
@@ -419,39 +536,42 @@ impl Stormwater {
                 if coupled {
                     // Apportion the seasonal loss across the events so
                     // early runoff cannot transport the entire step's litter.
-                    c.cycle.leaves_kg +=
-                        self.routed_flux[i * steps.len() + k][1] + state.fall * e.fraction;
+                    c.cycle.leaves_kg += delivered.leaves + state.fall * e.fraction;
                     if s.drain {
-                        cycle::trap(c, water, e.hours, &mut b);
+                        cycle::trap(c, water as f32, e.hours, &mut b);
                         drain = 11.25 * (1. - c.clog).powi(2);
                     }
                 }
-                let outfall = (drain * open_hours).min(water);
-                water -= outfall;
+                let outfall = (drain * open_hours * s.pipe).min(water as f32);
+                water = round(water - f64::from(outfall)).max(0.);
                 if coupled && s.drain {
-                    self.links[i].divert(c, e.hours, &mut water);
+                    let diverted = self.links[i].divert(c, e.hours, water as f32);
+                    water = round(water - f64::from(diverted)).max(0.);
                 }
                 recharge += leach;
                 b.exported += f64::from(outfall);
-                if water > trap && s.outlet != i && !c.exposed {
-                    let sent = water - trap;
-                    self.routed_flux[s.outlet * steps.len() + k][0] += sent;
+                if water > f64::from(trap) && s.outlet != i && (!c.exposed || self.evolving) {
+                    let amount = round(water - f64::from(trap));
+                    let sent = amount as f32;
+                    self.runoff[i] += sent;
+                    let next = &mut self.routed_flux[s.outlet * steps.len() + k];
+                    next.water = round(next.water + amount);
                     if coupled && c.cycle.leaves_kg > 0. {
                         let ground = if s.surface.soil() { 0.32 } else { 0.88 };
                         let mobile = ground * (1. - 0.71 * c.roots) * unit(sent / 12.);
                         let washed = c.cycle.leaves_kg * mobile;
                         c.cycle.leaves_kg -= washed;
-                        self.routed_flux[s.outlet * steps.len() + k][1] += washed;
+                        next.leaves += washed;
                         b.washed_kg += f64::from(washed);
                     }
-                    water = trap;
+                    water = f64::from(trap);
                     // Equivalent thickness entrained by overland flow. Rain
                     // intensity above 1 mm/h increases detachment. Rooted
                     // material resists scour. Settle only after all events.
                     sediment += sent * (sent / e.hours.max(0.01) - 1.).clamp(0., 8.);
                 }
-                c.pool = water.min(POOL_MM);
-                b.exported += f64::from(water - c.pool);
+                c.pool = (water as f32).min(POOL_MM);
+                b.exported += round(water - f64::from(POOL_MM)).max(0.);
                 exposure += e.hours * unit(c.soil / SOIL_MM + c.pool / 23.);
             }
             // Slow reservoir feedback is evaluated once after the events.
@@ -511,6 +631,7 @@ impl Stormwater {
 /// once by the worker as usual, regardless of camera, pause or frame rate.
 pub struct WaterView {
     solver: Stormwater,
+    terrain: crate::land::Catchment,
     access: Access,
     cells: Vec<Cell>,
     remains: Vec<Remains>,
@@ -520,6 +641,7 @@ impl WaterView {
     pub fn new(map: &crate::District, state: &Snapshot) -> Self {
         Self {
             solver: Stormwater::new(&map.sites),
+            terrain: crate::land::Catchment::new(),
             access: Access::new(map, &state.buildings),
             cells: Vec::new(),
             remains: Vec::new(),
@@ -537,14 +659,25 @@ impl WaterView {
         if duration != 0 && state.version >= 5 {
             self.access.refresh(map, &state.buildings, false);
             let (steps, n) = events(map.seed, state.climate, seconds - duration, duration);
-            let coupled = state.version >= crate::SNAPSHOT_VERSION;
+            let coupled = state.version >= crate::CYCLE_VERSION;
+            let sites = if state.version >= crate::STRATA {
+                self.terrain.refresh(&self.access.sites, state);
+                self.terrain.update_stores(map, &state.land);
+                self.solver.regrade(&mut self.terrain.sites);
+                &self.terrain.sites
+            } else {
+                if self.solver.evolving {
+                    self.solver = Stormwater::new(&map.sites);
+                }
+                &self.access.sites
+            };
             if coupled {
                 self.solver
                     .season
                     .sample(map.seed, state.climate, seconds - duration, duration);
             }
             self.solver.solve_for(
-                &self.access.sites,
+                sites,
                 &mut self.cells,
                 &mut self.remains,
                 &steps[..n],
@@ -559,6 +692,34 @@ impl WaterView {
 mod tests {
     use super::*;
     use crate::{CELLS, DEFAULT_SEED, YEAR};
+
+    #[test]
+    fn rain_spills_over_a_saddle_and_never_routs_in_circles() {
+        let mut sites = crate::District::new(13).sites;
+        let i = crate::index(0., 0.);
+        for (j, s) in sites.iter_mut().enumerate() {
+            s.surface = Surface::Pavement;
+            s.grade = if i == j { -26. } else { 0. };
+        }
+        let mut solver = Stormwater::new(&sites);
+        solver.regrade(&mut sites);
+        assert!((solver.pond[i] - 26.).abs() < 0.001);
+        let mut index = vec![0usize; sites.len()];
+        for (rank, &j) in solver.order.iter().enumerate() {
+            index[j] = rank;
+        }
+        for (j, s) in sites.iter().enumerate() {
+            assert!(s.outlet == j || index[j] < index[s.outlet]);
+        }
+        let n = sites[i].outlet;
+        sites[n].grade = 50.;
+        solver.regrade(&mut sites);
+        assert_ne!(n, sites[i].outlet);
+        assert_eq!(solver.capacity[i], Basin::new(i, &sites[i]).capacity);
+        sites[i].grade = -300.;
+        solver.regrade(&mut sites);
+        assert_eq!(solver.pond[i], POOL_MM);
+    }
 
     #[test]
     fn subgrid_stages_match_summed_tile_volume_even_on_partial_wetting() {

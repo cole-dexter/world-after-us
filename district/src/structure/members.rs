@@ -84,6 +84,11 @@ pub fn mineral_kg(lot: &Lot) -> f32 {
 }
 
 pub(super) fn update(lot: &Lot, bays: &mut [Bay; 4], cells: &[Cell], met: Forcing) {
+    age(lot, bays, cells, met);
+    redistribute(bays);
+}
+
+pub(super) fn age(lot: &Lot, bays: &mut [Bay; 4], cells: &[Cell], met: Forcing) {
     let before = *bays;
     for (k, b) in bays.iter_mut().enumerate() {
         let foot = cells[lot.feet[k]];
@@ -250,7 +255,6 @@ pub(super) fn update(lot: &Lot, bays: &mut [Bay; 4], cells: &[Cell], met: Forcin
             + 0.042 * unit(roof.snow / 160.)
             + 0.00024 * met.wind.min(18.).powi(2);
     }
-    redistribute(bays);
 }
 
 // Each supporting node has at most two adjacent requests. Allocate no more

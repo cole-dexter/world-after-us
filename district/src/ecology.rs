@@ -1,6 +1,6 @@
 mod forest;
 use crate::{Forcing, POOL_MM, SNOW_MM, SOIL_MM, Site, Surface, hash, sample, unit};
-pub use forest::{Cohort, Species};
+pub use forest::{Cohort, SPECIES as TREE_TYPES, Species};
 use serde::{Deserialize, Serialize};
 
 const INITIAL_AGE_SCALE: f32 = 38.;
@@ -157,6 +157,7 @@ pub(crate) enum Forest {
     Original,
     Cohorts,
     Seasonal([f32; 5]),
+    Individual([f32; 5]),
 }
 
 pub(crate) fn recruit(
@@ -170,7 +171,7 @@ pub(crate) fn recruit(
 ) {
     let modern = !matches!(forest, Forest::Original);
     let seasonal = match forest {
-        Forest::Seasonal(cover) => Some(cover),
+        Forest::Seasonal(cover) | Forest::Individual(cover) => Some(cover),
         _ => None,
     };
     previous.clear();
@@ -212,7 +213,7 @@ pub(crate) fn recruit(
         };
         let depth = s.depth + remains.map_or(0., |r| r[i].rooting_gain());
         let light = s.light * (1. - shade);
-        let water = unit(c.wet * 2.6 + 0.09);
+        let water = unit(c.wet * 2.6 + 0.09) * (1. - 0.83 * s.coastal_stress);
         let inundated = unit((c.pool - 25.) / 38.);
         let spring = met.growing * water;
         let key = hash(s.key ^ month.wrapping_mul(1_909_817));
@@ -246,6 +247,7 @@ pub(crate) fn recruit(
                     i,
                     forest::Habitat {
                         calibrated: seasonal.is_some(),
+                        wind_handled: matches!(forest, Forest::Individual(_)),
                         key,
                         depth,
                         soil,
