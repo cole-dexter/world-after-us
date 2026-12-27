@@ -50,7 +50,8 @@ def sources():
     walls = {"brick_wall_005", "stone_brick_wall_001", "worn_cracked_plaster",
              "plaster_brick_01"}
     surfaces = walls | {"asphalt_01", "bark_brown_01", "concrete_floor_02",
-                        "forest_leaves_02", "green_metal_rust", "rusty_metal_02"}
+                        "forest_leaves_02", "green_metal_rust", "rusty_metal_02",
+                        "red_oak_veneer", "aerial_mud_1", "aerial_grass_rock"}
     for asset in sorted(surfaces):
         for channel in ("diff", "nor_gl", "rough", "disp"):
             if channel == "disp" and asset not in walls:

@@ -16,6 +16,9 @@ The neighborhood, street names, signs, transit livery, cinema artwork, plan, car
 
 | Source | Artists | Use |
 | --- | --- | --- |
+| [Red Oak Veneer](https://polyhaven.com/a/red_oak_veneer) | Jenelle van Heerden | Seats, cab joinery and tram floor, 1 m repeat |
+| [Aerial Mud 1](https://polyhaven.com/a/aerial_mud_1) | Rob Tuytel | Waterlogged earth and exposed sediment, 8 m repeat |
+| [Aerial Grass Rock](https://polyhaven.com/a/aerial_grass_rock) | Rob Tuytel | Heath and exposed rock on the outlying islands, 15 m repeat |
 | [Asphalt 01](https://polyhaven.com/a/asphalt_01) | Charlotte Baglioni, Dario Barresi | Street surface, 2.08 m repeat |
 | [Brick Wall 005](https://polyhaven.com/a/brick_wall_005) | Dimitrios Savva, Dario Barresi | Masonry, 1.44 m repeat |
 | [Concrete Floor 02](https://polyhaven.com/a/concrete_floor_02) | Rob Tuytel | Pale stone, concrete and paving, 2 m repeat |
