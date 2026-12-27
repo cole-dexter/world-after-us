@@ -28,6 +28,19 @@ import bevy_pbr::render::{
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(106) var clouds: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(107) var cloud_sampler: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(111) var<uniform> waves: array<vec4<f32>,10>;
+
+// Slope from the same ten dispersive wave components as the still camera.
+fn harbour(p: vec2<f32>, width: f32) -> vec2<f32> {
+    var offset = vec2<f32>(0.0);
+    for(var i=0; i<10; i++){
+        let v = waves[i];
+        let blur = dot(v.xy,v.xy)*width*width;
+        let response = 1.0 / (1.0+0.137*blur+0.014*blur*blur);
+        offset += v.xy * (v.w*cos(dot(p,v.xy)+v.z)*response);
+    }
+    return offset;
+}
 
 // World metres, never screen UVs. Adjacent blocks share the same pattern.
 fn hash(p: vec2<f32>) -> f32 {
@@ -332,11 +345,14 @@ fn respond(pbr: ptr<function, PbrInput>) {
         let sea = family==4.0;
         mirror = select(0.91,0.0,sea);
         let wind = p.xz * select(6.4,1.0,sea);
-        let swell = vec2<f32>(sin(dot(wind,vec2<f32>(1.2,3.5))+t*1.58),
-            sin(dot(wind,vec2<f32>(-2.5,6.9))-t*2.4));
+        var swell = vec2<f32>(0.0);
+        if sea {
+            let foreshorten = sqrt(max(0.13,abs(dot(n,(*pbr).V))));
+            swell = harbour(wind,1.21*dist/(foreshorten*view.viewport.w));
+        }
         let micro = vec2<f32>(grain(wind*vec2<f32>(1.62,5.5) + vec2<f32>(0.0,t*0.57)),
                               grain(wind*vec2<f32>(2.15,8.4) - vec2<f32>(0.0,t*0.81)))-0.5;
-        var offset = (swell*0.38+micro)*select(0.013,0.126,sea);
+        var offset = swell + micro*select(0.011+0.055*rain,0.034+0.036*rain,sea);
         if rain>0.0 && detail>0.0 {
             offset += (ring(p.xz*1.8,t*1.8)+ring(p.xz*2.47+0.3,t*1.41))*(0.14*rain*detail);
         }

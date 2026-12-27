@@ -147,17 +147,40 @@ pub(super) fn substrate(m: &mut Canvas, s: Scene, road: Tone, concrete: Tone) {
                             vec3(a, datum + 0.004 + raised(a, b), b)
                         };
                         let corners = [p(u, v + 2.), p(u + 2., v + 2.), p(u + 2., v), p(u, v)];
-                        m.gradient(
-                            if rocks > 0.36 {
-                                Spall
-                            } else if amount > 0.39 {
-                                Silt
-                            } else {
-                                Road
-                            },
-                            corners,
-                            corners.map(|v| earth(s, v, base)),
-                        );
+                        let tint = corners.map(|v| earth(s, v, base));
+                        if amount > 0.39 && s.state.version >= district::STRATA {
+                            // Sediment and rubble share one continuous, gently
+                            // distorted world projection. A different spall map
+                            // per catchment leaves a visible grid at low tide.
+                            let uv = corners.map(|p| {
+                                let c = p.xz();
+                                c / 10.7
+                                    + vec2(
+                                        (c.y * 0.25 + c.x * 0.32).sin(),
+                                        (c.x * 0.37 - c.y * 0.25).cos(),
+                                    ) * 0.065
+                            });
+                            let relief = corners.map(|p| {
+                                let h = |x, z| {
+                                    super::super::terrain::datum(
+                                        s.map,
+                                        s.state,
+                                        x,
+                                        z,
+                                        site.surface.height(),
+                                    )
+                                };
+                                vec3(
+                                    h(p.x - 0.23, p.z) - h(p.x + 0.23, p.z),
+                                    0.46,
+                                    h(p.x, p.z - 0.23) - h(p.x, p.z + 0.23),
+                                )
+                                .normalize()
+                            });
+                            m.square(Silt, corners, relief, uv, tint);
+                        } else {
+                            m.gradient(if rocks > 0.36 { Spall } else { Road }, corners, tint);
+                        }
                     }
                 }
             } else {
@@ -254,7 +277,7 @@ pub(super) fn bank(m: &mut Canvas, s: Scene, key: u64) {
     for pair in edge.windows(2) {
         let (a, b, u, ta) = pair[0];
         let (c, d, v, tb) = pair[1];
-        if ta.max(tb) < 0.09 {
+        if ta.max(tb) < 0.09 || (!s.state.land.bed.is_empty() && ta.min(tb) > 0.87) {
             continue;
         }
         m.gradient(Road, [b, d, c, a], [u * 0.62, v * 0.62, v, u]);

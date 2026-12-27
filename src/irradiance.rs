@@ -40,6 +40,8 @@ pub struct SiteLight {
     #[texture(106)]
     #[sampler(107)]
     clouds: Option<Handle<Image>>,
+    #[uniform(111)]
+    waves: [Vec4; crate::swell::COUNT],
 }
 impl MaterialExtension for SiteLight {
     fn fragment_shader() -> ShaderRef {
@@ -73,6 +75,7 @@ impl SiteLight {
             sun: Vec4::ZERO,
             winds: Vec4::ZERO,
             clouds: None,
+            waves: [Vec4::ZERO; crate::swell::COUNT],
         }
     }
 }
@@ -243,6 +246,7 @@ struct State {
     key: Option<(u64, u64, u64, usize)>,
     elapsed: f32,
     phase: f32,
+    origin: Option<(u64, u64)>,
 }
 
 fn update(
@@ -274,10 +278,18 @@ fn update(
         state.elapsed = 0.;
         state.key = Some(key);
     }
+    let anchor = (session.generation, session.shown);
+    if state
+        .origin
+        .is_none_or(|s| s.0 != session.generation || (exact && s != anchor))
+    {
+        state.phase = (session.shown % 10_800) as f32;
+    }
+    state.origin = Some(anchor);
     if let Some(t) = track.time() {
         state.phase = t;
     } else if settings.motion && !session.dial.paused && ui.page == Page::World {
-        state.phase = (state.phase + time.delta_secs().min(0.25)) % 4096.;
+        state.phase = (state.phase + time.delta_secs().min(0.25)) % 10800.;
     }
     let rain = (presentation.air.rain_mm_h * 0.65).min(1.)
         * (1. - district::snow_fraction(presentation.air.temp_c));
@@ -307,6 +319,12 @@ fn update(
             Quality::Ultra => 3.,
         },
         air.daylight,
+    );
+    let waves = crate::swell::train(
+        session.snapshot.climate,
+        session.shown,
+        air.wind_ms,
+        state.phase,
     );
     for id in
         palette
@@ -349,6 +367,7 @@ fn update(
             0.
         };
         if (optics != old
+            || (optics.x == 4. && mat.extension.waves != waves)
             || mat.extension.clouds.is_none()
             || mat.extension.sun != sun
             || mat.extension.winds != winds
@@ -361,6 +380,9 @@ fn update(
             mat.extension.optics = optics;
             mat.extension.sun = sun;
             mat.extension.winds = winds;
+            if optics.x == 4. {
+                mat.extension.waves = waves;
+            }
             mat.extension.clouds = Some(deck.0.clone());
             mat.extension.incident = light;
             if let Some(im) = &changed {

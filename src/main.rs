@@ -18,6 +18,7 @@ mod photo;
 mod reflections;
 mod sequence;
 mod sound;
+mod swell;
 mod world;
 use archive::Archive;
 use args::Options;

@@ -156,7 +156,7 @@ pub(super) struct Library {
     film: f32,
     rain: f32,
     time: f32,
-    wind: f32,
+    waves: [Vec4; crate::swell::COUNT],
     moisture: Vec<Water>,
 }
 
@@ -194,7 +194,7 @@ impl Library {
             film: 0.,
             rain: 0.,
             time: 0.,
-            wind: 0.,
+            waves: [Vec4::ZERO; crate::swell::COUNT],
             moisture: Vec::new(),
         }
     }
@@ -240,7 +240,12 @@ impl Library {
             film: t.pavement,
             rain: (air.rain_mm_h * 0.58).min(1.) * (1. - district::snow_fraction(air.temp_c)),
             time: (still.when % 10_800) as f32,
-            wind: air.wind_ms,
+            waves: crate::swell::train(
+                still.snapshot.climate,
+                still.when,
+                air.wind_ms,
+                (still.when % 10800) as f32,
+            ),
             moisture,
         }
     }
@@ -373,24 +378,30 @@ impl Library {
                 let sea = s.kind == Water;
                 let wind = p.xz() * if sea { 1. } else { 6.4 };
                 let t = self.time;
-                let swell = Vec2::new(
-                    (wind.dot(Vec2::new(1.2, 3.5)) + t * 1.58).sin(),
-                    (wind.dot(Vec2::new(-2.5, 6.9)) - t * 2.4).sin(),
-                );
+                let swell = if sea {
+                    crate::swell::slope(&self.waves, wind, foot / view.z.max(0.13).sqrt())
+                } else {
+                    Vec2::ZERO
+                };
                 let micro = Vec2::new(
                     noise(wind * Vec2::new(1.62, 5.5) + Vec2::Y * (t * 0.57)),
                     noise(wind * Vec2::new(2.15, 8.4) - Vec2::Y * (t * 0.81)),
                 ) - Vec2::splat(0.5);
-                let v = (swell * 0.38 + micro)
-                    * if sea {
-                        (0.065 + 0.013 * self.wind).min(0.27)
-                    } else {
-                        0.011 + self.rain * 0.055
-                    };
+                let v = swell
+                    + micro
+                        * if sea {
+                            0.034 + self.rain * 0.036
+                        } else {
+                            0.011 + self.rain * 0.055
+                        };
                 n = n.lerp(s.normal, 0.64) + Vec3::new(v.x, 0., v.y);
                 f0 = 0.02037;
                 metal = 0.;
-                rough = if sea { 0.135 } else { 0.074 } + self.rain * 0.05;
+                rough = if sea {
+                    0.112 + 0.112 * smooth(0.04, 0.72, foot)
+                } else {
+                    0.074
+                } + self.rain * 0.05;
                 base *= if sea { 0.54 } else { 0.19 };
                 if !sea {
                     let amount = s.opacity.clamp(0., 1.);
@@ -446,7 +457,12 @@ impl Library {
         }
         // Interpolated normals cannot point through the geometric surface.
         n = n.normalize_or(s.normal);
-        if n.dot(d) > -0.022 || n.dot(s.face) < 0.20 {
+        if n.dot(s.face) < 0.20 {
+            n = s.normal;
+        }
+        if rough < 0.46 || matches!(s.kind, Water | Pond | Pane | Glass) {
+            n = visible_reflection(n, s.face, -d);
+        } else if n.dot(d) > -0.022 {
             n = s.normal;
         }
         Response {
@@ -460,6 +476,35 @@ impl Library {
             coat,
         }
     }
+}
+
+/// Normal maps change the direction of reflection without moving the
+/// triangle. At grazing angles a valid wave slope can send the mean ray
+/// straight under the triangle. Find the smallest correction in the plane
+/// of the two normals such that the reflected direction clears the face.
+/// Solve 2*(v.m)*(m.g)/(m.m) - v.g = limit with m = n + x*g.
+#[inline]
+fn visible_reflection(n: Vec3, g: Vec3, v: Vec3) -> Vec3 {
+    let vg = v.dot(g).max(0.);
+    let limit = (vg * 0.65).min(0.042);
+    let nv = n.dot(v);
+    let ng = n.dot(g);
+    let c = 2. * nv * ng - vg - limit;
+    if c >= 0. {
+        return n;
+    }
+    let b = nv - limit * ng;
+    let a = vg - limit;
+    if a < 0.00001 {
+        return g;
+    }
+    let root = (b * b - a * c).sqrt();
+    let x = if b > 0. {
+        -c / (b + root)
+    } else {
+        (root - b) / a
+    };
+    (n + x * g).normalize_or(g)
 }
 
 #[inline]
@@ -492,6 +537,26 @@ pub(super) fn noise(p: Vec2) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn glancing_wave_slopes_stay_above_the_triangle_without_flattening_valid_waves() {
+        let face = Vec3::Y;
+        for i in 0..4096 {
+            let view = Vec3::new(1., district::sample(i).powi(3) + 0.00001, 0.).normalize();
+            let slope = Vec3::new(
+                district::sample(i + 4327) - 0.5,
+                1.,
+                district::sample(i + 9327) - 0.5,
+            )
+            .normalize();
+            let fixed = visible_reflection(slope, face, view);
+            let ray = 2. * fixed * view.dot(fixed) - view;
+            assert!(fixed.is_normalized() && fixed.dot(view) > 0.);
+            assert!(ray.y >= 0.65 * view.y.min(0.04) - 0.00001);
+            if 2. * slope.y * view.dot(slope) - view.y > 0.043 {
+                assert_eq!(slope, fixed);
+            }
+        }
+    }
     #[test]
     fn sampler_wraps_and_selects_exact_mip_level() {
         let tex = Map {
