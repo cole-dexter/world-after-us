@@ -26,8 +26,28 @@ pub fn read(
     if ui.page != Page::World {
         if pad.just_pressed(Pad::East) || pad.just_pressed(Pad::Start) {
             actions.push(A::Page(Page::World));
+        } else if ui.page == Page::Field {
+            let n = crate::field::VISITS.len();
+            if pad.just_pressed(Pad::DPadDown) {
+                ui.selected = (ui.selected + 1) % n;
+            }
+            if pad.just_pressed(Pad::DPadUp) {
+                ui.selected = (ui.selected + n - 1) % n;
+            }
+            if pad.just_pressed(Pad::DPadLeft) || pad.just_pressed(Pad::DPadRight) {
+                ui.selected = (ui.selected + n / 2) % n;
+            }
+            if pad.just_pressed(Pad::South) {
+                actions.push(A::Visit(ui.selected));
+            }
+            if pad.just_pressed(Pad::West) {
+                actions.push(A::Return);
+            }
         } else if matches!(ui.page, Page::Year | Page::Seed) {
             digits(pad, &mut ui.seed_input);
+            if ui.page == Page::Seed && pad.just_pressed(Pad::West) {
+                actions.push(A::Trial);
+            }
             if ui.page == Page::Seed && pad.just_pressed(Pad::North) {
                 actions.push(A::Scenario);
             }
@@ -62,7 +82,11 @@ pub fn read(
     for (button, action) in [
         (
             Pad::South,
-            if ui.tour.is_some() { A::Next } else { A::Pause },
+            if ui.tour.is_some() || ui.visit.is_some() {
+                A::Next
+            } else {
+                A::Pause
+            },
         ),
         (Pad::North, A::Fly),
         (Pad::West, A::Inspect),

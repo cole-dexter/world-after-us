@@ -9,10 +9,7 @@ use crate::{
     exposure::Exposure,
     world::Stream,
 };
-use bevy::{
-    prelude::*,
-    render::view::screenshot::{Screenshot, ScreenshotCaptured},
-};
+use bevy::{prelude::*, render::view::screenshot::ScreenshotCaptured};
 use district::{HALF_X, HALF_Z, LIMIT};
 use serde::Deserialize;
 use std::{
@@ -150,6 +147,7 @@ impl Sequence {
 pub fn photograph(
     mut commands: Commands,
     mut seq: ResMut<Sequence>,
+    captures: Res<crate::diagnostics::Captures>,
     live: Res<Session>,
     ui: Res<Interface>,
     blocks: Res<Stream>,
@@ -182,7 +180,7 @@ pub fn photograph(
     }
     let i = seq.cursor;
     let path = seq.output.join(format!("{i:06}.png"));
-    commands.spawn(Screenshot::primary_window()).observe(
+    commands.spawn(captures.screenshot()).observe(
         move |event: On<ScreenshotCaptured>,
               mut seq: ResMut<Sequence>,
               mut exit: MessageWriter<AppExit>| {

@@ -16,7 +16,7 @@ pub const VIEWS: [(&str, [f32; 3], [f32; 3]); 6] = [
     ),
 ];
 
-#[derive(Resource)]
+#[derive(Resource, Clone)]
 pub struct Observer {
     pub pose: Pose,
     pub view: usize,
@@ -117,7 +117,11 @@ impl Observer {
         if fly {
             p += delta;
             p = p.clamp(
-                vec3(-HALF_X + 1., 0.52, -HALF_Z + 1.),
+                vec3(
+                    -HALF_X + 1.,
+                    0.52 + session.snapshot.land.elevation(p.x, p.z),
+                    -HALF_Z + 1.,
+                ),
                 vec3(HALF_X - 1., 134., HALF_Z - 1.),
             );
         } else {
@@ -136,8 +140,14 @@ impl Observer {
         self.pose.xyz = p.to_array();
     }
 }
-fn eye_height(session: &Session, x: f32, z: f32) -> f32 {
-    1.69 + session.map.sites[index(x, z)].surface.height()
+pub fn eye_height(session: &Session, x: f32, z: f32) -> f32 {
+    let i = index(x, z);
+    let cover = if session.snapshot.version >= district::STRATA {
+        (session.water()[i].snow * 0.003).min(0.65)
+    } else {
+        0.
+    };
+    1.69 + session.map.sites[i].surface.height() + session.snapshot.land.elevation(x, z) + cover
 }
 pub fn sync(observer: Res<Observer>, mut camera: Single<&mut Transform, With<Camera3d>>) {
     let t = observer.transform();

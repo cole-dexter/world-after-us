@@ -26,6 +26,7 @@ pub enum Page {
     Explore,
     Time,
     Options,
+    Field,
     Seed,
     Year,
 }
@@ -73,6 +74,9 @@ pub enum Action {
     Compare,
     Reset,
     Guide,
+    Visit(usize),
+    Return,
+    Trial,
     Next,
     Back,
     Inspect,
@@ -140,6 +144,10 @@ pub struct Interface {
     pub lens: Lens,
     pub hide: bool,
     pub tour: Option<usize>,
+    pub visit: Option<usize>,
+    pub selected: usize,
+    pub can_return: bool,
+    pub trial: u8,
     pub comparison: Option<u64>,
     pub message: String,
     pub remaining: f32,
@@ -158,9 +166,22 @@ impl Interface {
     pub fn new(opts: &Options) -> Self {
         Self {
             hide: opts.hide,
+            visit: opts.field,
+            selected: opts.field.unwrap_or(0),
+            trial: opts.trial,
             opening: if opts.capture.is_some() { 0. } else { 8. },
             ..default()
         }
+    }
+    fn close_field(&mut self) {
+        self.visit = None;
+        self.tour = None;
+        self.comparison = None;
+        self.lens = Lens::Off;
+        self.inspect = false;
+        self.page = Page::World;
+        self.hide = false;
+        self.opening = 0.;
     }
     pub fn toast(&mut self, message: impl Into<String>) {
         self.message = message.into();
@@ -209,6 +230,7 @@ pub struct Devices<'w, 's> {
     motion: Res<'w, AccumulatedMouseMotion>,
     wheel: Res<'w, AccumulatedMouseScroll>,
     typing: MessageReader<'w, 's, KeyboardInput>,
+    drops: MessageReader<'w, 's, bevy::window::FileDragAndDrop>,
     pads: Query<'w, 's, &'static Gamepad>,
 }
 
@@ -256,6 +278,7 @@ fn shortcuts(k: &ButtonInput<KeyCode>, mut push: impl FnMut(Action)) {
         (KeyI, Inspect),
         (KeyO, Lens),
         (F2, Hide),
+        (F3, Page(self::Page::Field)),
         (F5, Save),
         (F6, Slot),
         (F9, Load),
@@ -285,6 +308,7 @@ fn shortcuts(k: &ButtonInput<KeyCode>, mut push: impl FnMut(Action)) {
 
 fn guide(ui: &mut Interface, s: &mut Session, eye: &mut Observer, n: usize) {
     ui.page = Page::World;
+    ui.visit = None;
     ui.inspect = false;
     ui.lens = Lens::Off;
     ui.comparison = None;
@@ -320,6 +344,7 @@ pub fn input(
     mut settings: ResMut<Settings>,
     archive: Res<Archive>,
     mut session: ResMut<Session>,
+    mut book: ResMut<crate::field::ReturnPoint>,
     stream: Res<Stream>,
     track: Res<crate::sequence::Sequence>,
     mut commands: Commands,
@@ -359,6 +384,30 @@ pub fn input(
         track.advance(&mut session, &mut eye);
         return;
     }
+    if let Some(path) = devices.drops.read().find_map(|event| {
+        if let bevy::window::FileDragAndDrop::DroppedFile { path_buf, .. } = event
+            && path_buf
+                .extension()
+                .is_some_and(|x| x.eq_ignore_ascii_case("json"))
+        {
+            Some(path_buf.clone())
+        } else {
+            None
+        }
+    }) {
+        match Archive::restore(&path) {
+            Ok((t, p)) => {
+                ui.close_field();
+                session.replace(t);
+                eye.pose = p;
+                eye.velocity = Vec3::ZERO;
+                eye.departed = true;
+                eye.captured = false;
+                ui.toast("Opened field point   /   F5 saves a copy");
+            }
+            Err(e) => ui.toast(format!("Cannot open file   /   {e}")),
+        }
+    }
     if devices.motion.delta.length_squared() > 0. || devices.button.just_pressed(MouseButton::Left)
     {
         ui.focus = None;
@@ -391,6 +440,7 @@ pub fn input(
                 continue;
             }
             match event.key_code {
+                KeyR if ui.page == Page::Seed && !event.repeat => actions.push(A::Trial),
                 KeyC if ui.page == Page::Seed && !event.repeat => actions.push(A::Scenario),
                 Backspace => {
                     ui.seed_input.pop();
@@ -410,7 +460,27 @@ pub fn input(
         }
     } else {
         devices.typing.clear();
-        if ui.page != Page::World && key.any_just_pressed([ArrowLeft, ArrowRight, Tab]) {
+        if ui.page == Page::Field {
+            let total = crate::field::VISITS.len();
+            if key.just_pressed(ArrowDown) || key.just_pressed(Tab) {
+                ui.selected = (ui.selected + 1) % total;
+            }
+            if key.just_pressed(ArrowUp) {
+                ui.selected = (ui.selected + total - 1) % total;
+            }
+            if key.any_just_pressed([ArrowLeft, ArrowRight]) {
+                ui.selected = (ui.selected + total / 2) % total;
+            }
+            if key.any_just_pressed([Enter, NumpadEnter]) {
+                actions.push(A::Visit(ui.selected));
+            }
+            if key.just_pressed(Backspace) {
+                actions.push(A::Return);
+            }
+            if key.any_just_pressed([F3, Escape]) {
+                actions.push(A::Page(Page::World));
+            }
+        } else if ui.page != Page::World && key.any_just_pressed([ArrowLeft, ArrowRight, Tab]) {
             let back = key.just_pressed(ArrowLeft) || key.any_pressed([ShiftLeft, ShiftRight]);
             actions.push(ui.page_in_direction(back));
         } else if ui.page != Page::World && key.any_just_pressed([ArrowDown, ArrowUp]) {
@@ -442,6 +512,26 @@ pub fn input(
         }
         ui.opening = 0.;
         ui.remaining = 0.;
+        if ui.visit.is_some()
+            && matches!(
+                action,
+                A::Dial(_)
+                    | A::Jump(_)
+                    | A::Season(_)
+                    | A::Pause
+                    | A::Reset
+                    | A::Confirm
+                    | A::Load
+                    | A::Compare
+                    | A::Inspect
+                    | A::Lens
+                    | A::NextView
+                    | A::View(_)
+                    | A::ChangeRate(_)
+            )
+        {
+            ui.visit = None;
+        }
         if matches!(
             action,
             A::Dial(_)
@@ -476,8 +566,9 @@ pub fn input(
         }
         match action {
             A::ToggleMenu => {
-                if ui.tour.is_some() && ui.page == Page::World {
+                if (ui.tour.is_some() || ui.visit.is_some()) && ui.page == Page::World {
                     ui.tour = None;
+                    ui.visit = None;
                 } else {
                     ui.page = if ui.page == Page::World {
                         Page::Explore
@@ -491,6 +582,7 @@ pub fn input(
             A::Page(page) => {
                 ui.page = page;
                 ui.scenario = session.snapshot.climate;
+                ui.trial = session.snapshot.trial;
                 ui.seed_input.clear();
                 ui.hide = false;
             }
@@ -570,8 +662,38 @@ pub fn input(
                     guide(&mut ui, &mut session, &mut eye, 0);
                 }
             }
-            A::Next | A::Back => {
-                if let Some(n) = ui.tour
+            A::Next | A::Back | A::Visit(_) => {
+                let next = if let A::Visit(id) = action {
+                    Some(id)
+                } else if ui.page == Page::World {
+                    ui.visit.map(|n| {
+                        if action == A::Next {
+                            n + 1
+                        } else {
+                            n.saturating_sub(1)
+                        }
+                    })
+                } else {
+                    None
+                };
+                if let Some(id) = next {
+                    if id >= crate::field::VISITS.len() {
+                        ui.page = Page::Field;
+                    } else {
+                        match book.open(&mut session, &mut eye, id, &crate::field::location()) {
+                            Ok(cached) => {
+                                ui.close_field();
+                                ui.can_return = book.available();
+                                ui.selected = id;
+                                ui.visit = Some(id);
+                                if !cached && session.dial.target > 0 {
+                                    ui.toast("Simulating visit   /   Space to stop");
+                                }
+                            }
+                            Err(e) => ui.toast(format!("Cannot open visit   /   {e}")),
+                        }
+                    }
+                } else if let Some(n) = ui.tour
                     && ui.page == Page::World
                 {
                     let page = if action == A::Next {
@@ -581,6 +703,18 @@ pub fn input(
                     };
                     guide(&mut ui, &mut session, &mut eye, page);
                 }
+            }
+            A::Return => {
+                if book.restore(&mut session, &mut eye) {
+                    ui.close_field();
+                    ui.can_return = false;
+                    ui.toast("Returned to your world   /   Paused");
+                } else {
+                    ui.page = Page::World;
+                }
+            }
+            A::Trial => {
+                ui.trial = (ui.trial + 1) % (district::TRIALS + 1);
             }
             A::Inspect => {
                 ui.inspect = !ui.inspect;
@@ -631,7 +765,9 @@ pub fn input(
             }
             A::Confirm => {
                 if let Ok(seed) = ui.seed_input.parse::<u64>() {
-                    session.replace(Timeline::scenario(seed, ui.scenario));
+                    session.replace(
+                        Timeline::trial(seed, ui.scenario, ui.trial).expect("bounded trial"),
+                    );
                     eye.relocate(0);
                     ui.page = Page::World;
                     let climate = ui.scenario.label();
@@ -687,6 +823,7 @@ pub fn input(
                     &mut commands,
                     dir.join(format!("bellwater-{ts}.png")),
                     false,
+                    bevy::render::view::screenshot::Screenshot::primary_window(),
                 );
             }
             A::Quit => {

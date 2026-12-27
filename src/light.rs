@@ -101,8 +101,10 @@ fn setup(
     mut images: ResMut<Assets<Image>>,
     session: Res<Session>,
     eye: Res<crate::camera::Observer>,
+    options: Res<crate::args::Options>,
+    mut captures: ResMut<crate::diagnostics::Captures>,
 ) {
-    commands.spawn((
+    let mut camera = commands.spawn((
         Camera3d::default(),
         crate::reflections::probe(&mut images, &session, &eye),
         Hdr,
@@ -130,6 +132,22 @@ fn setup(
         DistanceFog::default(),
         Transform::from_xyz(-3.37, 1.69, 17.75).looking_at(vec3(0.2, 5.6, -15.), Vec3::Y),
     ));
+    if options.offscreen {
+        let (width, height) = options.size;
+        let mut image = Image::new_target_texture(
+            width,
+            height,
+            bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb,
+            None,
+        );
+        image.texture_descriptor.usage |= bevy::render::render_resource::TextureUsages::COPY_SRC;
+        let target = images.add(image);
+        camera.insert((
+            bevy::camera::RenderTarget::Image(target.clone().into()),
+            IsDefaultUiCamera,
+        ));
+        captures.buffer = Some(target);
+    }
     commands.spawn((
         DirectionalLight {
             shadow_maps_enabled: true,
