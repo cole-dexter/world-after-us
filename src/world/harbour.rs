@@ -33,14 +33,13 @@ pub fn build(m: &mut Canvas, afloat: &mut Canvas, state: &district::Snapshot) ->
     let mut rng = Rng(95_173);
     let iron = ink(0x434a47);
     let tar = ink(0x463a30);
-    for (i, z) in [-52., -6., 28., 77.].into_iter().enumerate() {
-        let width = if i == 1 { 8.4 } else { 5.4 };
-        let length = [31., 51., 39., 58.][i];
+    let decks = crate::swell::decks(state);
+    for (i, (z, width, length)) in crate::swell::BERTHS.into_iter().enumerate() {
         let loss = state.remains[district::index(119.8, z)].loss_mm;
         // The timber retreats from the exposed end. Sample all original
         // boards, pile heads and cargo even if the tide has taken them.
         let decay = (loss / (1.41 + i as f32 * 0.22)).min(1.);
-        let usable = length * (1. - decay * decay);
+        let usable = decks[i].w;
         let iron = iron.lerp(ink(0x843b22), decay);
         m.local(vec3(119.8, 0.1, z), Quat::IDENTITY, |m| {
             if usable > 0.5 {

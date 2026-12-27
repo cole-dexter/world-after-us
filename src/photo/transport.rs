@@ -9,6 +9,7 @@ use super::{
     sample::{Sampler, hemisphere},
     sky::RADIUS,
 };
+use crate::world::Finish;
 use bevy::math::{Vec2, Vec3, vec3};
 use std::f32::consts::FRAC_1_PI;
 
@@ -155,6 +156,41 @@ fn visible_normal(n: Vec3, v: Vec3, alpha: f32, disk: Vec2) -> Vec3 {
     (x * (alpha * p.x) + y * (alpha * p.y) + n * p.z.max(0.)).normalize_or(n)
 }
 
+/// Refract a camera ray at the resolved water surface. The normal points
+/// back into the incident medium. In a shallow sheet, reject perturbed
+/// normals that would send a ray through the wrong side of the triangle.
+fn cross_water(d: Vec3, n: Vec3, face: Vec3, submerged: &mut bool) -> Vec3 {
+    let ratio = if *submerged { 1.333 } else { 1. / 1.333 };
+    let transmit = |normal: Vec3| {
+        let c = (-d.dot(normal)).clamp(0., 1.);
+        let disc = 1. - ratio * ratio * (1. - c * c);
+        (disc >= 0.).then(|| (d * ratio + normal * (ratio * c - disc.sqrt())).normalize_or(d))
+    };
+    let Some(ray) = transmit(n) else {
+        let mirror = d.reflect(n);
+        return if mirror.dot(face) > 0. {
+            mirror
+        } else {
+            d.reflect(face)
+        };
+    };
+    if ray.dot(face) < 0. {
+        *submerged = !*submerged;
+        return ray;
+    }
+    if let Some(ray) = transmit(face) {
+        *submerged = !*submerged;
+        return ray;
+    }
+    d.reflect(face)
+}
+
+// Illustrative red, green and blue extinction coefficients per metre of
+// brackish water. Scattering approaches the radiance of deep harbour water.
+fn visibility_underwater(distance: f32) -> Vec3 {
+    (vec3(-1.42, -0.79, -0.68) * distance.max(0.)).exp()
+}
+
 #[inline]
 fn leave(s: &Surface, dir: Vec3) -> Ray {
     let shift = 0.000135 + 1.5e-6 * s.point.abs().max_element();
@@ -236,9 +272,14 @@ impl Engine {
         let mut sum = Vec3::ZERO;
         let mut distance = 0.;
         let mut primary = from_lens;
+        let mut submerged = false;
         let mut diffuse = 0;
         for step in 0..10 {
             let Some(hit) = self.district.hit(&self.library, r) else {
+                if submerged {
+                    sum += incoming * self.library.deep;
+                    break;
+                }
                 let sky = self.sky.radiance(r.d, primary);
                 sum += incoming * sky;
                 if primary {
@@ -257,7 +298,14 @@ impl Engine {
                 mat.rough = mat.rough.max(0.33);
                 mat.coat *= 0.58;
             }
-            if primary || hit.d > 18. {
+            if submerged {
+                let trans = visibility_underwater(hit.d);
+                sum += incoming * self.library.deep * (Vec3::ONE - trans);
+                incoming *= trans;
+                if incoming.max_element() < 0.0001 {
+                    break;
+                }
+            } else if primary || hit.d > 18. {
                 let (air, t) = self.sky.aerial(r.o, r.d, hit.d);
                 sum += incoming * air;
                 incoming *= t;
@@ -265,7 +313,8 @@ impl Engine {
             let n = mat.normal;
             let v = -r.d;
             let mut bsdf = Lobes::split(mat, v);
-            if primary && (mat.through == Vec3::ZERO || step >= 4) {
+            let sea = surface.kind == Finish::Water;
+            if primary && (sea || mat.through == Vec3::ZERO || step >= 4) {
                 guide.n += n;
                 guide.albedo += mat.albedo;
                 guide.inverse_depth += 1. / distance.max(0.02);
@@ -317,7 +366,12 @@ impl Engine {
                         );
                     }
                     incoming *= pass;
-                    r = leave(&surface, r.d);
+                    let dir = if sea {
+                        cross_water(r.d, n, surface.face, &mut submerged)
+                    } else {
+                        r.d
+                    };
+                    r = leave(&surface, dir);
                     continue;
                 }
                 // For dark opaque glazing trace the gloss independently of
@@ -351,11 +405,14 @@ impl Engine {
                 primary = false;
                 continue;
             }
-            let Some((d, scale, angle)) = bsdf.sample(n, v, rng) else {
+            let Some((mut d, scale, angle)) = bsdf.sample(n, v, rng) else {
                 break;
             };
             if (d.dot(n) < 0.) != (d.dot(surface.face) < 0.) {
                 break;
+            }
+            if sea && angle == 0. && d.dot(surface.face) < 0. {
+                d = cross_water(d, n, surface.face, &mut submerged);
             }
             if angle > 0. {
                 primary = false;
@@ -416,6 +473,25 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn water_bends_light_to_the_normal_and_back_and_total_internal_reflection_stays_below() {
+        let mut inside = false;
+        let d = vec3(0.6, -0.8, 0.);
+        let entered = cross_water(d, Vec3::Y, Vec3::Y, &mut inside);
+        assert!(inside && entered.y < -0.8);
+        assert!((entered.x * 1.333 - 0.6).abs() < 1e-6);
+        let exit = cross_water(-entered, Vec3::NEG_Y, Vec3::NEG_Y, &mut inside);
+        assert!(!inside && exit.distance(-d) < 1e-5);
+        inside = true;
+        let tir = cross_water(vec3(0.8, 0.6, 0.), Vec3::NEG_Y, Vec3::NEG_Y, &mut inside);
+        assert!(inside && tir.y < 0.);
+        let a = visibility_underwater(1.);
+        let b = visibility_underwater(2.);
+        assert_eq!(visibility_underwater(0.), Vec3::ONE);
+        assert!(a.x < a.y && a.y < a.z && b.cmplt(a).all());
+        assert!(b.distance(a * a) < 1e-6);
+    }
+
     #[test]
     fn thin_sheet_paths_dont_manufacture_energy_at_normal_incidence() {
         let sheet = Lobes::split(

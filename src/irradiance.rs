@@ -49,6 +49,10 @@ pub struct SiteLight {
     origin: Vec4,
     #[uniform(111)]
     waves: [Vec4; crate::swell::COUNT],
+    #[uniform(112)]
+    berths: [Vec4; 4],
+    #[uniform(113)]
+    tide: Vec4,
 }
 impl MaterialExtension for SiteLight {
     fn fragment_shader() -> ShaderRef {
@@ -87,6 +91,8 @@ impl SiteLight {
             local: None,
             origin: Vec4::ZERO,
             waves: [Vec4::ZERO; crate::swell::COUNT],
+            berths: [Vec4::ZERO; 4],
+            tide: Vec4::ZERO,
         }
     }
 }
@@ -349,6 +355,8 @@ fn update(
             state.phase,
         ),
     );
+    let berths = crate::swell::decks(&session.snapshot);
+    let tide = crate::swell::aeration(session.snapshot.climate, session.shown, air.wind_ms);
     let waves = crate::swell::train(
         session.snapshot.climate,
         session.shown,
@@ -396,7 +404,10 @@ fn update(
             0.
         };
         if (optics != old
-            || (optics.x == 4. && mat.extension.waves != waves)
+            || (optics.x == 4.
+                && (mat.extension.waves != waves
+                    || mat.extension.tide != tide
+                    || mat.extension.berths != berths))
             || mat.extension.local != local.image
             || mat.extension.origin != local.bounds
             || mat.extension.clouds.is_none()
@@ -415,6 +426,8 @@ fn update(
             mat.extension.winds = winds;
             if optics.x == 4. {
                 mat.extension.waves = waves;
+                mat.extension.tide = tide;
+                mat.extension.berths = berths;
             }
             mat.extension.clouds = Some(deck.0.clone());
             mat.extension.incident = light;

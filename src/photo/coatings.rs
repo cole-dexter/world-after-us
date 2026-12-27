@@ -157,6 +157,9 @@ pub(super) struct Library {
     rain: f32,
     time: f32,
     temperature: f32,
+    pub deep: Vec3,
+    tide: Vec4,
+    berths: [Vec4; 4],
     waves: [Vec4; crate::swell::COUNT],
     moisture: Vec<Water>,
 }
@@ -196,6 +199,9 @@ impl Library {
             rain: 0.,
             time: 0.,
             temperature: 0.,
+            deep: Vec3::ZERO,
+            tide: Vec4::ZERO,
+            berths: [Vec4::ZERO; 4],
             waves: [Vec4::ZERO; crate::swell::COUNT],
             moisture: Vec::new(),
         }
@@ -243,6 +249,10 @@ impl Library {
             rain: (air.rain_mm_h * 0.58).min(1.) * (1. - air.solid_fraction),
             time: (still.when % 10_800) as f32,
             temperature: air.temp_c,
+            deep: Vec3::new(0.013, 0.035, 0.036)
+                * (0.035 + air.daylight * (1.18 - 0.66 * air.cloud)),
+            tide: crate::swell::aeration(still.snapshot.climate, still.when, air.wind_ms),
+            berths: crate::swell::decks(&still.snapshot),
             waves: crate::swell::train(
                 still.snapshot.climate,
                 still.when,
@@ -382,7 +392,7 @@ impl Library {
                 let wind = p.xz() * if sea { 1. } else { 6.4 };
                 let t = self.time;
                 let swell = if sea {
-                    crate::swell::slope(&self.waves, wind, foot / view.z.max(0.13).sqrt())
+                    crate::swell::chop(&self.waves, wind, foot / view.z.max(0.13).sqrt(), t)
                 } else {
                     Vec2::ZERO
                 };
@@ -406,7 +416,14 @@ impl Library {
                     0.074
                 } + self.rain * 0.05;
                 base *= if sea { 0.54 } else { 0.19 };
-                if !sea {
+                if sea {
+                    let foam = crate::swell::wash(p, &self.berths, self.tide, t, noise);
+                    // An aerated surface scatters the part that no longer
+                    // enters the water column. Keep clean water dielectric.
+                    through = Vec3::splat(0.962 * (1. - foam));
+                    base = base.lerp(Vec3::new(0.63, 0.68, 0.65), smooth(0., 0.29, foam));
+                    rough += foam * 0.56;
+                } else {
                     let amount = s.opacity.clamp(0., 1.);
                     through = Vec3::ONE.lerp(Vec3::new(0.70, 0.78, 0.77), amount);
                     f0 *= amount;

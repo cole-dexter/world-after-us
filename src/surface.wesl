@@ -33,8 +33,16 @@ import bevy_pbr::render::{
 @group(constants::MATERIAL_BIND_GROUP) @binding(110) var<uniform> grid_origin: vec4<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(111) var<uniform> waves: array<vec4<f32>,10>;
 
+@group(constants::MATERIAL_BIND_GROUP) @binding(112) var<uniform> berths: array<vec4<f32>,4>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(113) var<uniform> tide: vec4<f32>;
+
 // Slope from the same ten dispersive wave components as the still camera.
-fn harbour(p: vec2<f32>, width: f32) -> vec2<f32> {
+fn harbour(at: vec2<f32>, width: f32, t: f32) -> vec2<f32> {
+    let a = vec2<f32>(0.87,1.08);
+    let b = vec2<f32>(1.39,-0.62);
+    let phi = dot(a,at)+t*0.392699082;
+    let psi = dot(b,at)-t*0.261799388;
+    let p = at + vec2<f32>(sin(phi),cos(psi))*0.21;
     var offset = vec2<f32>(0.0);
     for(var i=0; i<10; i++){
         let v = waves[i];
@@ -42,7 +50,7 @@ fn harbour(p: vec2<f32>, width: f32) -> vec2<f32> {
         let response = 1.0 / (1.0+0.137*blur+0.014*blur*blur);
         offset += v.xy * (v.w*cos(dot(p,v.xy)+v.z)*response);
     }
-    return offset;
+    return offset + 0.21*(offset.x*cos(phi)*a - offset.y*sin(psi)*b);
 }
 
 // World metres, never screen UVs. Adjacent blocks share the same pattern.
@@ -335,6 +343,38 @@ fn return_light(pbr: ptr<function, PbrInput>) {
     (*pbr).material.emissive = vec4<f32>(moved,(*pbr).material.emissive.a);
 }
 
+// Wash over the surviving length of each pier. Small-scale grain is
+// optical. The weight draws from local wind, the resolved crest and deck.
+fn aerated(p: vec3<f32>, t:f32) -> f32 {
+    let x = p.x - 119.8;
+    if x < -1.6 || x > 87.0 || abs(p.z)>124.0 {return 0.0;}
+    let along = tide.zw;
+    let gust = tide.y;
+    let frame = vec2<f32>(dot(p.xz,along),dot(p.xz,vec2<f32>(-along.y,along.x)));
+    let q = frame - vec2<f32>(t*(0.095+0.32*gust),0.0);
+    let stream = grain(q*vec2<f32>(0.87,2.98));
+    let broken = grain(q*5.1+stream*0.83);
+    let froth = 0.48*stream + 0.34*broken + 0.18*grain(q*23.1);
+    var contact = 0.0;
+    if x<62.0 {
+        for(var j=0; j<4; j++){
+            let h = berths[j];
+            if h.w < 0.5 || x>h.w+2.5 {continue;}
+            let y=abs(p.z-h.x)-h.y;
+            if abs(y)>3.3 {continue;}
+            let dx = x-h.z*max(round(x/h.z),0.0);
+            let r = length(vec2<f32>(dx,y));
+            let swirl = 1.0-smoothstep(0.21,1.41,r+0.41*(broken-0.5));
+            let rail = (1.0-smoothstep(0.05,1.83,abs(y)))*(1.0-smoothstep(0.16,1.24,abs(p.y)));
+            contact = max(contact,(swirl+rail*0.57)*(1.0-smoothstep(h.w,h.w+1.5,x)));
+        }
+    }
+    let whitecap = smoothstep(0.029,0.118,p.y-tide.x) * smoothstep(0.19,0.88,gust);
+    let strength = max(whitecap,contact * (0.43+0.61*gust));
+    let lather=smoothstep(0.79,1.135,froth+0.52*strength);
+    return min(lather * strength * (0.68+0.32*broken),1.0);
+}
+
 fn respond(pbr: ptr<function, PbrInput>) {
     let family = optics.x;
     let film = optics.y;
@@ -406,12 +446,12 @@ fn respond(pbr: ptr<function, PbrInput>) {
         mirror = 0.83;
     } else if family == 4.0 || family == 5.0 {
         let sea = family==4.0;
-        mirror = select(0.91,0.0,sea);
+        mirror = select(0.91,0.43,sea);
         let wind = p.xz * select(6.4,1.0,sea);
         var swell = vec2<f32>(0.0);
         if sea {
             let foreshorten = sqrt(max(0.13,abs(dot(n,(*pbr).V))));
-            swell = harbour(wind,1.21*dist/(foreshorten*view.viewport.w));
+            swell = harbour(wind,1.21*dist/(foreshorten*view.viewport.w),t);
         }
         let micro = vec2<f32>(grain(wind*vec2<f32>(1.62,5.5) + vec2<f32>(0.0,t*0.57)),
                               grain(wind*vec2<f32>(2.15,8.4) - vec2<f32>(0.0,t*0.81)))-0.5;
@@ -421,6 +461,12 @@ fn respond(pbr: ptr<function, PbrInput>) {
         }
         (*pbr).N = normalize(mix((*pbr).N,n,0.54)+vec3<f32>(offset.x,0.0,offset.y));
         (*pbr).material.perceptual_roughness = select(0.078,0.12,sea) + 0.046*rain;
+        if sea {
+            let foam = aerated(p,t);
+            tint = mix(tint*vec3<f32>(0.49,0.54,0.55),vec3<f32>(0.63,0.68,0.65),foam);
+            (*pbr).material.perceptual_roughness += foam*0.56;
+            mirror *= 1.0-foam;
+        }
     } else if family == 6.0 {
         let variation = grain(wall*1.73);
         let cluster = grain(wall*13.1);

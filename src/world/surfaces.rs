@@ -145,8 +145,10 @@ pub(crate) fn coating(
                 surface.metallic = 0.39;
                 surface.perceptual_roughness = 0.5;
             } else if kind == Water {
-                surface.metallic = 0.19;
-                surface.reflectance = 0.75;
+                // Dielectric water. F0 = 0.16 × reflectance² ≈ 0.0204.
+                surface.metallic = 0.;
+                surface.reflectance = 0.357;
+                surface.ior = 1.333;
                 surface.perceptual_roughness = 0.17;
             }
         }

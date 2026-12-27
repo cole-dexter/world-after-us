@@ -73,7 +73,18 @@ impl Exposure {
         a.hour = (a.hour + delta * blend).rem_euclid(24.);
         a.cloud = mix(a.cloud, b.cloud);
         a.temp_c = mix(a.temp_c, b.temp_c);
+        // Match the humidity-dependent phase already used by the solver.
+        // Blending the rates separately keeps dry time from diluting snow.
+        let solid_rate = mix(
+            a.rain_mm_h * a.solid_fraction,
+            b.rain_mm_h * b.solid_fraction,
+        );
         a.rain_mm_h = mix(a.rain_mm_h, b.rain_mm_h);
+        a.solid_fraction = if a.rain_mm_h > 1e-5 {
+            (solid_rate / a.rain_mm_h).clamp(0., 1.)
+        } else {
+            b.solid_fraction
+        };
         a.summer = mix(a.summer, b.summer);
         a.sun_height = mix(a.sun_height, b.sun_height);
         a.declination = mix(a.declination, b.declination);
@@ -143,9 +154,11 @@ mod tests {
     fn wet_sheen_lingers_after_rain_and_dries_faster_in_sun() {
         let mut air = district::weather(DEFAULT_SEED, 0);
         air.temp_c = -3.;
+        air.solid_fraction = district::snow_fraction(air.temp_c);
         air.rain_mm_h = 2.;
         assert_eq!(film_step(0., air, 0.5), 0.);
         air.temp_c = 18.;
+        air.solid_fraction = district::snow_fraction(air.temp_c);
         let wet = film_step(0., air, 0.5);
         assert_eq!(wet, FILM_MM);
         air.rain_mm_h = 0.;
@@ -156,6 +169,28 @@ mod tests {
         assert!(0. < sun && sun < shade && shade < wet);
         assert_eq!(film_step(wet, air, 8.), 0.);
     }
+    #[test]
+    fn blended_weather_mixes_precipitation_mass_and_tracks_changing_phase() {
+        let mut dry = Exposure::at(Climate::Hourly, DEFAULT_SEED, 0, 0);
+        dry.air.rain_mm_h = 0.;
+        dry.air.solid_fraction = 0.;
+        let mut snow = dry;
+        snow.air.solid_fraction = 0.85;
+        snow.air.rain_mm_h = 4.;
+        dry.track(snow, 0.12, true);
+        assert!(dry.air.rain_mm_h > 0. && (dry.air.solid_fraction - 0.85).abs() < 1e-5);
+        let mut rain = snow;
+        rain.air.solid_fraction = 0.;
+        rain.air.rain_mm_h = 0.1;
+        snow.track(rain, 0.12, true);
+        assert!((0.83..0.85).contains(&snow.air.solid_fraction));
+        assert!(film_step(0., snow.air, 1.) > 0.);
+        for _ in 0..100 {
+            snow.track(rain, 0.12, true);
+        }
+        assert!(snow.air.solid_fraction < 0.001);
+    }
+
     #[test]
     fn rapid_light_changes_are_bounded_and_cross_midnight() {
         let mut scene = Exposure::at(Climate::default(), DEFAULT_SEED, 0, 0);

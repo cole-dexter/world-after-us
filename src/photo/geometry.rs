@@ -393,6 +393,12 @@ impl District {
                                     *transmission *= 0.77;
                                     continue;
                                 }
+                                Finish::Water => {
+                                    // Approximate straight sunlight below a
+                                    // free surface, without focusing caustics.
+                                    *transmission *= 0.94 * (-0.82 * d).exp();
+                                    continue;
+                                }
                                 Finish::Pond => {
                                     *transmission *= 0.82;
                                     continue;
