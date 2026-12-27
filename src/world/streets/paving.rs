@@ -25,6 +25,22 @@ pub(super) fn visible(m: &Canvas, s: Scene, p: Vec3, limit: f32) -> bool {
     obscured(r) <= limit && r.loss_mm < 3.2
 }
 
+// The rubble layer can cover an otherwise sound road. The ratios here
+// describe exposed area, separate from the conserved inventory in Land.
+fn talus(s: Scene, i: usize) -> (f32, Tone) {
+    let Some(b) = s.state.land.bed.get(i) else {
+        return (0., Vec3::ZERO);
+    };
+    let thick = b.thickness();
+    let cover = s.state.remains[i].cover_mm * 0.001 + b.humus * 0.005;
+    let fresh = (thick / 0.076).min(1.) / (1. + cover * 12.);
+    let coarse = (b.blocks_kg / (b.blocks_kg + b.sand_kg + 1.)) as f32;
+    let tint = ink(0xb59b79)
+        .lerp(ink(0x99827a), coarse)
+        .lerp(ink(0x715349), sample(s.map.sites[i].key ^ 0x231) * 0.63);
+    (fresh, tint)
+}
+
 /// Shared corners blend the four adjoining samples, including across
 /// chunk boundaries. Moist shade, leaf litter and pioneer grass affect
 /// the colour of the new ground independently of the hard surface below.
@@ -38,10 +54,13 @@ fn earth(s: Scene, v: Vec3, original: Tone) -> Tone {
             let tint = ink(0xa08056)
                 .lerp(ink(0x54412b), (c.litter + c.wet * 0.46).min(1.))
                 .lerp(ink(0x6d783f), c.grass * 0.82);
-            sum += original.lerp(
-                tint * (0.71 + sample(s.map.sites[i].key) * 0.54),
-                obscured(r),
-            );
+            let (cover, mineral) = talus(s, i);
+            sum += original
+                .lerp(
+                    tint * (0.71 + sample(s.map.sites[i].key) * 0.54),
+                    obscured(r),
+                )
+                .lerp(mineral, cover);
         }
     }
     sum * 0.25
@@ -91,7 +110,8 @@ pub(super) fn substrate(m: &mut Canvas, s: Scene, road: Tone, concrete: Tone) {
             let site = s.map.sites[i];
             let c = s.state.cells[i];
             let r = s.state.remains[i];
-            let amount = obscured(r);
+            let (rocks, _) = talus(s, i);
+            let amount = obscured(r).max(rocks);
             if amount < 0.012 || (site.lot.is_some() && !c.exposed) {
                 continue;
             }
@@ -118,7 +138,11 @@ pub(super) fn substrate(m: &mut Canvas, s: Scene, road: Tone, concrete: Tone) {
                         let v = lo.z + 2. * b as f32;
                         let p = |a, b| vec3(a, lo.y + raised(a, b), b);
                         let corners = [p(u, v + 2.), p(u + 2., v + 2.), p(u + 2., v), p(u, v)];
-                        m.gradient(Road, corners, corners.map(|v| earth(s, v, base)));
+                        m.gradient(
+                            if rocks > 0.36 { Spall } else { Road },
+                            corners,
+                            corners.map(|v| earth(s, v, base)),
+                        );
                     }
                 }
             } else {
@@ -126,7 +150,12 @@ pub(super) fn substrate(m: &mut Canvas, s: Scene, road: Tone, concrete: Tone) {
                 m.gradient(Road, corners, corners.map(|v| earth(s, v, base)));
             }
             // One deterministic owner for details on shared boundaries.
-            if district::block_at(x, z) != s.block || amount < 0.055 {
+            if district::block_at(x, z) != s.block
+                || amount < 0.055
+                || x.abs() >= district::HALF_X
+                || z.abs() >= district::HALF_Z
+                || rocks > 0.54
+            {
                 continue;
             }
             let mut rng = Rng(hash(site.key ^ 0xa12));

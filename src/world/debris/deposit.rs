@@ -25,8 +25,8 @@ fn talus(m: &mut Canvas, s: Scene) {
             s.state.cells[i].litter * 0.67 + b.fungi * 0.26,
         );
         let n = match s.detail {
-            crate::world::Detail::Near => 16,
-            crate::world::Detail::Middle => 6,
+            crate::world::Detail::Near => 34,
+            crate::world::Detail::Middle => 10,
             _ => 2,
         };
         for j in 0..n {
@@ -35,8 +35,8 @@ fn talus(m: &mut Canvas, s: Scene) {
             let p = vec3(x, 0., z) + rng.dir() * rng.range(0.12, 1.96);
             let (h, g) = super::super::terrain::ground(&s.state.land, p.x, p.z);
             // Coarser fragments stand proud on the stripped side of a slope.
-            let size = (0.12 + 0.37 * relief) * concentration.sqrt() * rng.range(0.48, 1.28)
-                / (1. + 0.22 * j as f32);
+            let size = (0.12 + 0.37 * relief) * concentration.sqrt() * rng.range(0.55, 1.47)
+                / (1. + 0.13 * j as f32);
             let burial = cover * (0.33 + 0.44 * rng.range(0., 1.)) / (1. + g.length());
             if size - burial
                 < if s.far() {
@@ -51,10 +51,16 @@ fn talus(m: &mut Canvas, s: Scene) {
             }
             let at = p.with_y(h + site.surface.height() - burial * 0.67);
             let tint = tone * rng.range(0.61, 1.36);
-            if j == 0 && s.near() && size > 0.17 && coarse > 0.28 {
+            if j < 4 && s.near() && size > 0.14 && coarse > 0.28 {
                 let turn = Quat::from_rotation_y(rng.range(0., TAU))
                     * Quat::from_rotation_z(rng.range(-0.49, 0.49));
-                m.local(at, turn, |m| slab(m, key, size, tint));
+                m.local(at, turn, |m| {
+                    if j == 1 && size > 0.22 {
+                        brickwork(m, key, size, 1. - coarse, tint)
+                    } else {
+                        slab(m, key, size, tint)
+                    }
+                });
             } else {
                 mineral(m, at, size, key, tint);
             }

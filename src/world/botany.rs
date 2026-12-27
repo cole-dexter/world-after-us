@@ -1,5 +1,6 @@
 //! Reusable crown and trunk meshes, undergrowth and climbing plants.
 mod fallen;
+mod stand;
 mod wood;
 use super::{
     Detail, Scene,
@@ -13,9 +14,12 @@ use district::{Cell, Site, Surface, center, hash, sample};
 use std::f32::consts::TAU;
 
 pub const SPECIES: usize = 5;
+pub const FORMS: usize = 4;
+pub const PROTOTYPES: usize = SPECIES * FORMS;
 pub struct Tree {
     pub transform: Transform,
     pub variety: usize,
+    pub variant: usize,
     pub detail: Detail,
 }
 pub fn root(i: usize, site: Site) -> Vec3 {
@@ -26,9 +30,11 @@ pub fn root(i: usize, site: Site) -> Vec3 {
         2.32
     };
     vec3(
-        x + d * (sample(site.key ^ 562) - 0.5),
+        (x + d * (sample(site.key ^ 562) - 0.5))
+            .clamp(-district::HALF_X + 0.97, district::HALF_X - 0.97),
         site.surface.height(),
-        z + d * (sample(site.key ^ 563) - 0.5),
+        (z + d * (sample(site.key ^ 563) - 0.5))
+            .clamp(-district::HALF_Z + 0.97, district::HALF_Z - 0.97),
     )
 }
 pub fn growth(c: &Cell) -> f32 {
@@ -69,7 +75,12 @@ pub fn trees(m: &mut Canvas, s: Scene) -> Vec<Tree> {
             (Detail::Near, v) if v < 0.48 => Detail::Middle,
             (q, _) => q,
         };
+        if s.state.version >= district::STRATA {
+            trees.push(stand::specimen(m, s, i, p, detail, key));
+            continue;
+        }
         trees.push(Tree {
+            variant: 0,
             variety,
             transform: Transform {
                 translation: p,
@@ -185,9 +196,11 @@ fn spray(
 }
 
 /// Independent meshes let Bevy instance canopy and woody parts separately.
-pub fn prototype(variety: usize, detail: Detail) -> Vec<(Finish, Mesh)> {
+pub fn prototype(id: usize, detail: Detail) -> Vec<(Finish, Mesh)> {
     let mut m = Canvas::default();
-    let seed = 661 + variety as u64 * 3743;
+    let variety = id % SPECIES;
+    let variant = id / SPECIES;
+    let seed = 661 + variety as u64 * 3743 + variant.saturating_sub(1) as u64 * 25037;
     let mut rng = Rng(seed);
     // Broad, vase-shaped, tiered evergreen, columnar, and weeping habits.
     let (wood, leaf, height, spread, lift) = match variety {
@@ -209,13 +222,21 @@ pub fn prototype(variety: usize, detail: Detail) -> Vec<(Finish, Mesh)> {
     let axis = [
         Vec3::NEG_Y * 0.065,
         Vec3::Y * 0.48 + lean * 0.07,
-        Vec3::Y * height * 0.2 + lean * 0.34,
+        Vec3::Y * height * 0.2 + if variant > 0 { Vec3::ZERO } else { lean * 0.34 },
         Vec3::Y * height * 0.36 + lean * 0.82 + bend * 0.38,
         Vec3::Y * height * 0.55 + lean + bend * 0.17,
         Vec3::Y * height * 0.74 + lean * 1.56 - bend * 0.24,
         Vec3::Y * height * 0.92 + lean * 1.42,
     ];
-    if far {
+    if variant > 0 {
+        let trunk: [_; 5] =
+            std::array::from_fn(|i| (axis[i + 2], [0.134, 0.108, 0.075, 0.048, 0.009][i] * girth));
+        if far {
+            wood_mesh.limb(&[trunk[0], trunk[2], trunk[4]], 4, bark);
+        } else {
+            wood_mesh.limb(&trunk, if near { 13 } else { 6 }, bark);
+        }
+    } else if far {
         wood_mesh.limb(
             &[
                 (axis[0], 0.26 * girth),
@@ -413,8 +434,15 @@ pub fn understory(m: &mut Canvas, s: Scene) {
         } else {
             super::streets::lift(s, x, z)
         };
-        let center = vec3(x, site.surface.height() + lift, z);
-        if cell.cohort.deadwood > 0. {
+        let rim = x.abs() >= district::HALF_X || z.abs() >= district::HALF_Z;
+        let center = vec3(
+            x.clamp(-district::HALF_X + 1.35, district::HALF_X - 1.35),
+            site.surface.height() + lift,
+            z.clamp(-district::HALF_Z + 1.35, district::HALF_Z - 1.35),
+        );
+        if s.state.version >= district::STRATA {
+            fallen::remnant(m, s, i, root(i, site));
+        } else if cell.cohort.deadwood > 0. {
             fallen::nurse_log(m, s, i, root(i, site) + Vec3::Y * lift);
         }
         if cell.grass < 0.03 && cell.scrub < 0.03 {
@@ -424,13 +452,19 @@ pub fn understory(m: &mut Canvas, s: Scene) {
         let garden = site.surface == Surface::Garden;
         let pit = site.surface == Surface::Planter;
         let strength = (cell.grass * 1.14 + cell.scrub * 0.99 + cell.litter * 0.45).min(1.);
-        let cover = if pit { 0.63 + cell.damage * 1.2 } else { 1.82 };
+        let cover = if rim {
+            0.83
+        } else if pit {
+            0.63 + cell.damage * 1.2
+        } else {
+            1.82
+        };
         let depth = site.depth + s.state.remains[i].rooting_gain();
         let tint = ink(0x758345).lerp(ink(0x685638), (cell.litter * 0.93).min(0.88));
         let shade = vec3(1.09, 1.02, 0.84).lerp(vec3(0.78, 0.92, 1.04), cell.wet);
         let dry = vec3(1.16, 0.98, 0.77);
         let grass_tint = shade.lerp(dry, cell.litter * (1. - cell.wet));
-        if strength > 0.1 && (!garden || !s.far()) {
+        if strength > 0.1 && (!garden || !s.far()) && !rim {
             for _ in 0..(if s.near() { 5 } else { 2 }) {
                 let p = center
                     + rng.dir() * rng.range(0., cover * 0.85)
@@ -453,7 +487,7 @@ pub fn understory(m: &mut Canvas, s: Scene) {
         if s.far() {
             continue;
         }
-        if s.near() && !pit {
+        if s.near() && !pit && !rim {
             m.deadwood(center, site.key, cell.litter, cell.wet);
         }
         let count = if s.near() { 64. } else { 12. };
@@ -619,13 +653,14 @@ mod tests {
 
     #[test]
     fn bounded_instanced_tree_meshes() {
-        for variety in 0..SPECIES {
+        for id in 0..PROTOTYPES {
+            let variety = id % SPECIES;
             for (detail, budget) in [
                 (Detail::Near, 2850),
                 (Detail::Middle, 1000),
                 (Detail::Far, 150),
             ] {
-                let meshes = prototype(variety, detail);
+                let meshes = prototype(id, detail);
                 assert_eq!(meshes.len(), 2);
                 let leaves = if variety == 2 { Evergreen } else { Leaf };
                 let (_, wood) = meshes.iter().find(|(finish, _)| *finish == Bark).unwrap();

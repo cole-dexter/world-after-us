@@ -273,7 +273,14 @@ impl Canvas {
                 };
                 let k = z * N + x;
                 let edge = |i: usize| (i as f32 * 0.5 - 2.25).clamp(-2., 2.);
-                let offset = vec3(edge(x), 0., edge(z));
+                let mut offset = vec3(edge(x), 0., edge(z));
+                // A half-cell at the outer quay stops at the retaining wall.
+                if at.x.abs() >= district::HALF_X {
+                    offset.x = offset.x * 0.43 - at.x.signum() * 1.14;
+                }
+                if at.z.abs() >= district::HALF_Z {
+                    offset.z = offset.z * 0.43 - at.z.signum() * 1.14;
+                }
                 let uv =
                     (Vec2::splat(0.5) + spin * offset.xz() * scale).clamp(Vec2::ZERO, Vec2::ONE);
                 let color = tint * (1.25 - (depth * 0.028).min(0.62));

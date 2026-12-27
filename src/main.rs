@@ -138,9 +138,12 @@ fn main() -> AppExit {
         #[cfg(not(any(target_os = "macos", windows)))]
         let plugins =
             plugins.disable::<bevy::render::pipelined_rendering::PipelinedRenderingPlugin>();
-        plugins.disable::<bevy::winit::WinitPlugin>().add(
-            bevy::app::ScheduleRunnerPlugin::run_loop(std::time::Duration::ZERO),
-        )
+        plugins
+            .disable::<bevy::gilrs::GilrsPlugin>()
+            .disable::<bevy::winit::WinitPlugin>()
+            .add(bevy::app::ScheduleRunnerPlugin::run_loop(
+                std::time::Duration::ZERO,
+            ))
     } else {
         plugins
     };

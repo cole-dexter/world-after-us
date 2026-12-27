@@ -1,5 +1,5 @@
 use super::{
-    botany::{self, SPECIES, Tree},
+    botany::{self, PROTOTYPES, SPECIES, Tree},
     *,
 };
 use crate::{
@@ -129,7 +129,7 @@ pub fn verify_meshes(map: &District, state: &Snapshot) -> usize {
     }
     let mut n = 0;
     for detail in [Detail::Far, Detail::Middle, Detail::Near] {
-        for k in 0..SPECIES {
+        for k in 0..PROTOTYPES {
             n += check(&botany::prototype(k, detail));
         }
         for block in 0..BLOCKS {
@@ -184,7 +184,7 @@ pub fn init(
     let palette = Palette::new(&mut images, &mut materials, &session);
     let mut forest = Vec::new();
     for detail in [Detail::Near, Detail::Middle, Detail::Far] {
-        for k in 0..SPECIES {
+        for k in 0..PROTOTYPES {
             let parts = botany::prototype(k, detail)
                 .into_iter()
                 .map(|(f, m)| (f, meshes.add(m)))
@@ -469,7 +469,9 @@ pub fn stream(
                     }
                 }
                 for tree in built.trees {
-                    for (f, part) in &forest.0[tree.detail as usize * SPECIES + tree.variety] {
+                    for (f, part) in &forest.0
+                        [tree.detail as usize * PROTOTYPES + tree.variant * SPECIES + tree.variety]
+                    {
                         let mut e = commands.spawn((
                             Mesh3d(part.clone()),
                             MeshMaterial3d(if matches!(f, Finish::Leaf | Finish::Evergreen) {

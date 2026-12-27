@@ -83,7 +83,14 @@ pub fn blocked(map: &District, state: &Snapshot, x: f32, z: f32) -> bool {
     let i = index(x, z);
     let c = &state.cells[i];
     let tree = botany::root(i, map.sites[i]);
-    if c.tree > 0.18 && (x - tree.x).hypot(z - tree.z) < R + botany::growth(c) * 0.25 {
+    let (solid, radius) = state
+        .land
+        .bed
+        .get(i)
+        .map_or((c.tree > 0.18, botany::growth(c) * 0.25), |b| {
+            (b.stand.dbh_cm >= 5., b.stand.dbh_cm * 0.0055)
+        });
+    if solid && (x - tree.x).hypot(z - tree.z) < R + radius {
         return true;
     }
     state

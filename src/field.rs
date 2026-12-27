@@ -116,7 +116,7 @@ pub const VISITS: [Visit; 16] = [
         0,
     ),
     stop(
-        "East reach",
+        "The last ridge",
         "Reference",
         "The next three views share streets and a date. This one uses the original Bellwater climate.",
         Bellwater,
@@ -124,7 +124,7 @@ pub const VISITS: [Visit; 16] = [
         4,
     ),
     stop(
-        "East reach",
+        "The last ridge",
         "Sheltered",
         "A different weather history, drawn from Portland in three-year stretches. Look at the waterline.",
         Sheltered,
@@ -132,7 +132,7 @@ pub const VISITS: [Visit; 16] = [
         4,
     ),
     stop(
-        "East reach",
+        "The last ridge",
         "Exposed",
         "The same weather as the last stop. A higher tide now finds its way inland over the old quay.",
         Exposed,
@@ -197,7 +197,7 @@ impl Visit {
             1 => Observer::looking_at(5, [-1.1, 8.62, 25.], [-10.30, 8.13, 16.6]),
             2 => Observer::looking_at(0, [1.62, 1.15, 15.55], [4.74, 0.76, 11.64]),
             3 => Observer::at(1),
-            4 => Observer::looking_at(4, [86.2, 23.4, 60.3], [95., 0., 6.57]),
+            4 => Observer::looking_at(4, [-28.1, 25.4, 66.3], [-66.4, 4.6, 21.5]),
             5 => Observer::looking_at(4, [118.98, 3.4, 6.89], [130., -1.2, -2.83]),
             _ => Observer::at(0),
         };
