@@ -36,6 +36,8 @@ pub fn help() -> String {
   --threads N             Photo workers, 1 to 64 (default available cores)
   --unfiltered            Skip photographic noise reduction
   --compare FILE.png      Also save the same samples without noise reduction
+  --scramble N            Change only the photo sample sequence (0..4294967295)
+  --plates DIR            Inspect centre-ray depth, material and normals in a new folder
   --sequence FILE.json    Record a scripted native camera pass into FILE.frames
   --profile N             Measure N frames after warm-up, then exit
   --trace                 Write frame state as JSON lines to stdout
@@ -128,7 +130,14 @@ impl Options {
             viewpoint |= flag == "--view";
             photo_options |= matches!(
                 flag.as_str(),
-                "--samples" | "--threads" | "--ev" | "--focus" | "--unfiltered" | "--compare"
+                "--samples"
+                    | "--threads"
+                    | "--ev"
+                    | "--focus"
+                    | "--unfiltered"
+                    | "--compare"
+                    | "--scramble"
+                    | "--plates"
             );
             let mut next = || {
                 args.next()
@@ -257,6 +266,11 @@ impl Options {
                     }
                     out.listen = Some(p);
                 }
+                "--scramble" => {
+                    out.exposure.scramble = u32::try_from(number(next()?)?)
+                        .map_err(|_| "Expected a 32-bit photo scramble")?;
+                }
+                "--plates" => out.exposure.plates = Some(next()?.into()),
                 "--samples" => {
                     let n = number(next()?)?;
                     if !(1..=4096).contains(&n) {
@@ -335,6 +349,12 @@ impl Options {
                 && (!out.exposure.filter || out.photo.as_ref() == Some(path))
             {
                 return Err("Comparison requires reconstruction and a different PNG path".into());
+            }
+            if let Some(dir) = &out.exposure.plates
+                && (out.photo.as_ref() == Some(dir)
+                    || out.exposure.unfiltered.as_ref() == Some(dir))
+            {
+                return Err("Choose a new folder separate from the photographs".into());
             }
             (out.exposure.width, out.exposure.height) = out.size;
         } else if photo_options {
@@ -415,6 +435,10 @@ mod tests {
         let parse = |s: &str| Options::parse(s.split_whitespace().map(String::from));
         for invalid in [
             "--photo a.png --threads 0",
+            "--photo a.png --scramble 4294967296",
+            "--photo a.png --plates a.png",
+            "--scramble 1979",
+            "--plates x",
             "--photo x.png --ev NaN",
             "--focus 3",
             "--photo x.png --focus inf",
@@ -427,10 +451,12 @@ mod tests {
         ] {
             assert!(parse(invalid).is_err(), "{invalid}");
         }
-        let set=parse("--photo x.png --field 14 --ev -0.4 --focus 7.2 --threads 3 --compare y.png --size 80x45 --samples 512").unwrap();
+        let set=parse("--photo x.png --field 14 --ev -0.4 --focus 7.2 --threads 3 --compare y.png --size 80x45 --samples 512 --scramble 1922 --plates p").unwrap();
         assert_eq!(set.exposure.height, 45);
         assert_eq!(set.exposure.ev, Some(-0.4));
         assert_eq!(set.exposure.threads, Some(3));
+        assert_eq!(set.exposure.scramble, 1922);
+        assert_eq!(set.exposure.plates, Some("p".into()));
         assert!(set.paused);
     }
 

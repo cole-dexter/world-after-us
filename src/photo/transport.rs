@@ -193,6 +193,15 @@ impl Lens {
             middle: Vec2::new(settings.width as f32, settings.height as f32) * 0.5,
         }
     }
+    /// Unjittered first surface for material and depth inspection.
+    pub(super) fn chief(&self, x: u32, y: u32) -> Ray {
+        let q = (Vec2::new(x as f32 + 0.5, y as f32 + 0.5) - self.middle) * self.unit;
+        Ray::new(
+            self.origin,
+            (self.center + self.right * q.x + self.down * q.y).normalize(),
+        )
+    }
+
     #[inline]
     fn ray(&self, p: Vec2, rng: &mut Sampler) -> Ray {
         let q = (p + rng.pair() - self.middle) * self.unit;
@@ -378,7 +387,8 @@ impl Engine {
         let start = range.start;
         let k = 1. / range.len() as f32;
         let p = Vec2::new(x as f32, row as f32);
-        let id = row * self.settings.width + x;
+        // The alternate randomisation changes no geometry, weather or pose.
+        let id = (row * self.settings.width + x) ^ super::sample::hash(self.settings.scramble);
         for i in range {
             let mut rng = Sampler::new(id, i);
             let r = self.lens.ray(p, &mut rng);

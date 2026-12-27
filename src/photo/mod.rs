@@ -5,6 +5,7 @@ mod bvh;
 mod coatings;
 mod develop;
 mod geometry;
+mod plates;
 mod sample;
 pub mod screen;
 mod sky;
@@ -26,6 +27,8 @@ pub struct Settings {
     pub width: u32,
     pub height: u32,
     pub samples: u32,
+    pub scramble: u32,
+    pub plates: Option<std::path::PathBuf>,
     pub focus: Option<f32>,
     pub ev: Option<f32>,
     pub filter: bool,
@@ -38,6 +41,8 @@ impl Default for Settings {
             width: 1280,
             height: 720,
             samples: 32,
+            scramble: 0,
+            plates: None,
             focus: None,
             ev: None,
             filter: true,
@@ -194,6 +199,9 @@ pub fn render(still: Frozen, s: Settings, path: &Path, progress: &Progress) -> i
         district,
         settings: s.clone(),
     };
+    if let Some(dir) = &s.plates {
+        plates::inspect(&engine, dir, progress, workers)?;
+    }
     let pixels = expose(&engine, progress, workers).ok_or_else(quit)?;
     let base = engine.sky.base_exposure;
     drop(engine);
