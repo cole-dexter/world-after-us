@@ -15,17 +15,22 @@ pub enum Quality {
     Medium,
     High,
     Ultra,
+    Extreme,
 }
 impl Quality {
     pub fn advanced(self) -> bool {
-        matches!(self, Self::High | Self::Ultra)
+        matches!(self, Self::High | Self::Ultra | Self::Extreme)
+    }
+    pub fn cinematic(self) -> bool {
+        matches!(self, Self::Ultra | Self::Extreme)
     }
     pub fn next(self) -> Self {
         match self {
             Self::Low => Self::Medium,
             Self::Medium => Self::High,
             Self::High => Self::Ultra,
-            Self::Ultra => Self::Low,
+            Self::Ultra => Self::Extreme,
+            Self::Extreme => Self::Low,
         }
     }
     pub fn name(self) -> &'static str {
@@ -34,6 +39,7 @@ impl Quality {
             Self::Medium => "Balanced",
             Self::High => "High",
             Self::Ultra => "Ultra",
+            Self::Extreme => "Extreme",
         }
     }
 }
@@ -226,6 +232,22 @@ fn write<T: Serialize>(path: &Path, value: &T) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn graphics_cycle_round_trips_the_explicit_extreme_choice() {
+        let mut q = Quality::Low;
+        for label in ["Low", "Balanced", "High", "Ultra", "Extreme"] {
+            assert_eq!(q.name(), label);
+            let pref = Settings {
+                quality: q,
+                ..Settings::default()
+            };
+            let saved = serde_json::to_string(&pref).unwrap();
+            assert_eq!(serde_json::from_str::<Settings>(&saved).unwrap().quality, q);
+            q = q.next();
+        }
+        assert_eq!(q, Quality::Low);
+        assert_eq!(Settings::default().quality, Quality::Medium);
+    }
     #[test]
     fn writes_replace_and_corrupt_files_are_refused() {
         let a = Archive(env::temp_dir().join(format!("bellwater-archive-{}", std::process::id())));

@@ -193,7 +193,7 @@ fn quality(
     mut previous: Local<Option<Quality>>,
 ) {
     let q = settings.quality;
-    let ultra = q == Quality::Ultra;
+    let ultra = q.cinematic();
     if *previous == Some(q) {
         return;
     }
@@ -204,6 +204,7 @@ fn quality(
         Quality::Medium => (2048, 3, 106.),
         Quality::High => (4096, 4, 180.),
         Quality::Ultra => (4096, 4, 224.),
+        Quality::Extreme => (4096, 4, 240.),
     };
     light.shadow_maps_enabled = true;
     light.shadow_normal_bias = if q == Quality::Low { 0.85 } else { 0.54 };
@@ -452,7 +453,7 @@ fn daylight(
     let visibility = match settings.quality {
         Quality::Low => 184. + high * 82.,
         Quality::Medium => 397. + high * 215.,
-        Quality::High | Quality::Ultra => 438. + high * 265.,
+        Quality::High | Quality::Ultra | Quality::Extreme => 438. + high * 265.,
     } * (1. - rain * 0.38 - cloud * 0.14);
     fog.falloff = FogFalloff::from_visibility_squared(visibility);
     if let Some(mut s) = skies.get_mut(&sky.0) {

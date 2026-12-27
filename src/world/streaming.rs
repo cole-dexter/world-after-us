@@ -164,6 +164,40 @@ pub(crate) fn still_block(
     }
 }
 
+/// Build a fixed middle-detail proxy from the same geometry. Leaving out
+/// fine street debris, rain and snow avoids constant voxel uploads as the
+/// camera passes a detail threshold or a surface film changes thickness.
+pub(crate) fn probe_block(map: &District, state: &Snapshot, block: usize) -> StillBatch {
+    let detail = Detail::Middle;
+    let scene = Scene {
+        map,
+        state,
+        block,
+        detail,
+    };
+    let built = compile(
+        scene,
+        Stamp {
+            generation: 0,
+            detail,
+            step: state.seconds / STEP,
+            failures: state.failures.len(),
+        },
+        usize::MAX,
+    );
+    StillBatch {
+        parts: built.geometry,
+        instances: built
+            .trees
+            .into_iter()
+            .map(|t| {
+                let id = Detail::Middle as usize * PROTOTYPES + t.variant * SPECIES + t.variety;
+                (id, t.transform)
+            })
+            .collect(),
+    }
+}
+
 pub(crate) fn still_crown(key: usize) -> (usize, Vec<(Finish, Mesh)>) {
     let detail = [Detail::Near, Detail::Middle, Detail::Far][key / PROTOTYPES];
     (key % SPECIES, botany::prototype(key % PROTOTYPES, detail))
@@ -452,6 +486,7 @@ fn lod(distance: f32, preset: Quality, previous: Option<Detail>) -> Option<Detai
         Quality::Medium => (32., 88., 204.),
         Quality::High => (53., 132., 302.),
         Quality::Ultra => (69., 165., 336.),
+        Quality::Extreme => (76., 181., 355.),
     };
     let keep = |d| if previous == Some(d) { 5. } else { 0. };
     if distance < near + keep(Detail::Near) {

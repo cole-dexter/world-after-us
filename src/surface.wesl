@@ -28,6 +28,9 @@ import bevy_pbr::render::{
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(106) var clouds: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(107) var cloud_sampler: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(108) var radiance_grid: texture_3d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(109) var volume_filter: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(110) var<uniform> grid_origin: vec4<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(111) var<uniform> waves: array<vec4<f32>,10>;
 
 // Slope from the same ten dispersive wave components as the still camera.
@@ -272,6 +275,66 @@ fn exchange(p: vec3<f32>, n: vec3<f32>, pbr: ptr<function,PbrInput>) {
     (*pbr).material.emissive += vec4<f32>(bounced,0.0);
 }
 
+// The coarsest level represents a 6 m footprint. Stop when the cone
+// exits the volume or is opaque, whichever comes first. RGB is already
+// premultiplied by coverage. These are world rays, independent of the view.
+fn cone(p: vec3<f32>, d: vec3<f32>, diameter: f32) -> vec4<f32> {
+    let ext = vec3<f32>(60.0,36.0,60.0);
+    var travelled = 0.31;
+    var light = vec4<f32>(0.0);
+    for (var i=0; i<12; i++) {
+        let tap = (p + d*travelled) / ext;
+        if any(tap <= vec3<f32>(0.0)) || any(tap >= vec3<f32>(1.0)) { break; }
+        let radius = clamp(travelled * diameter,0.375,6.0);
+        let mip = log2(radius*(1.0/0.375));
+        let sample = textureSampleLevel(radiance_grid,volume_filter,tap,mip);
+        light += (1.0-light.a)*sample;
+        if light.a>0.975 || travelled>21.0 { break; }
+        travelled += radius*0.865;
+    }
+    return light;
+}
+
+fn return_light(pbr: ptr<function, PbrInput>) {
+    let pos = (*pbr).world_position.xyz;
+    let p = pos-grid_origin.xyz;
+    let margin = min(p,vec3<f32>(60.0,36.0,60.0)-p);
+    let fade = smoothstep(0.5,6.0,min(margin.x,margin.z))*smoothstep(0.1,2.1,margin.y);
+    if fade<=0.0 {return;}
+    let n = normalize((*pbr).world_normal);
+    let origin = p+n*0.455;
+    // Four cosine-weighted sectors. Construct a continuous basis on
+    // vertical walls, retaining a stable frame for horizontal ground.
+    let reference = select(vec3<f32>(0.0,1.0,0.0),vec3<f32>(0.0,0.0,1.0),abs(n.y)>0.925);
+    let u = normalize(cross(n,reference));
+    let v = cross(n,u);
+    var hemi = cone(origin,normalize(n+u*0.94),0.887);
+    hemi += cone(origin,normalize(n-u*0.94),0.887);
+    hemi += cone(origin,normalize(n+v*0.94),0.887);
+    hemi += cone(origin,normalize(n-v*0.94),0.887);
+    hemi *= 0.25;
+    let albedo = (*pbr).material.base_color.rgb;
+    let diffuse = albedo*(1.0-(*pbr).material.metallic);
+    var bounce = diffuse*hemi.rgb*0.91;
+    let rough = (*pbr).material.perceptual_roughness;
+    let gloss = 1.0-smoothstep(0.18,0.65,rough);
+    if gloss>0.0 {
+        let dir = reflect(-(*pbr).V,(*pbr).N);
+        if dot(dir,n)>0.0 {
+            let reflected = cone(origin,dir,0.305+0.47*rough);
+            let f0 = mix(vec3<f32>(0.041),albedo,(*pbr).material.metallic);
+            let f = f0+(1.0-f0)*pow(1.0-clamp(dot((*pbr).V,(*pbr).N),0.0,1.0),5.0);
+            bounce += reflected.rgb*f*(0.73*gloss);
+            (*pbr).specular_occlusion *= 1.0-fade*reflected.a*(gloss*0.52);
+        }
+    }
+    // A high local hit rate replaces some of the outdoor sky probe. Fade
+    // the coarse transfer at the same time to avoid counting it twice.
+    (*pbr).diffuse_occlusion *= 1.0-fade*hemi.a*0.77;
+    let moved = (*pbr).material.emissive.rgb*(1.0-0.68*fade*hemi.a) + fade*bounce;
+    (*pbr).material.emissive = vec4<f32>(moved,(*pbr).material.emissive.a);
+}
+
 fn respond(pbr: ptr<function, PbrInput>) {
     let family = optics.x;
     let film = optics.y;
@@ -400,7 +463,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
     var surface = pbr_input_from_standard_material(in, front);
     surface.material.base_color = alpha_discard(surface.material.flags, surface.material.alpha_cutoff, surface.material.base_color);
     let lit = (surface.material.flags & STANDARD_MATERIAL_FLAGS_UNLIT_BIT) == 0u;
-    if lit { respond(&surface); }
+    if lit {
+        respond(&surface);
+        if grid_origin.w>0.5 { return_light(&surface); }
+    }
 @if(PREPASS_PIPELINE)
     let out = deferred_output(in, surface);
 @if(!PREPASS_PIPELINE)

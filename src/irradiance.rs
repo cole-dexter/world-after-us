@@ -1,6 +1,7 @@
 //! Sky visibility at four heights, interpolated in the material shader.
 //! Derived alongside the meshes, without touching a save or the simulation.
 mod transfer;
+mod volume;
 use crate::{
     archive::{Quality, Settings},
     clock::Session,
@@ -17,6 +18,7 @@ use bevy::{
     shader::ShaderRef,
 };
 use district::{CELL_M, FLOOR_M, H, W, center};
+pub(crate) use volume::Field;
 
 const BANDS: usize = 12;
 pub type Surface = ExtendedMaterial<StandardMaterial, SiteLight>;
@@ -40,6 +42,11 @@ pub struct SiteLight {
     #[texture(106)]
     #[sampler(107)]
     clouds: Option<Handle<Image>>,
+    #[texture(108, dimension = "3d")]
+    #[sampler(109)]
+    local: Option<Handle<Image>>,
+    #[uniform(110)]
+    origin: Vec4,
     #[uniform(111)]
     waves: [Vec4; crate::swell::COUNT],
 }
@@ -75,6 +82,8 @@ impl SiteLight {
             sun: Vec4::ZERO,
             winds: Vec4::ZERO,
             clouds: None,
+            local: None,
+            origin: Vec4::ZERO,
             waves: [Vec4::ZERO; crate::swell::COUNT],
         }
     }
@@ -85,7 +94,14 @@ impl Plugin for LocalLight {
     fn build(&self, app: &mut App) {
         embedded_asset!(app, "surface.wesl");
         app.add_plugins(MaterialPlugin::<Surface>::default())
-            .add_systems(Update, update.after(crate::exposure::adapt));
+            .init_resource::<Field>()
+            .add_systems(
+                Update,
+                (volume::gather, update)
+                    .chain()
+                    .after(crate::exposure::adapt)
+                    .before(crate::diagnostics::record),
+            );
     }
 }
 
@@ -257,6 +273,7 @@ fn update(
     deck: Res<crate::light::CloudMap>,
     mut images: ResMut<Assets<Image>>,
     mut mats: ResMut<Assets<Surface>>,
+    local: Res<Field>,
     mut state: Local<State>,
     time: Res<Time<Real>>,
     track: Res<crate::sequence::Sequence>,
@@ -317,6 +334,7 @@ fn update(
             Quality::Medium => 1.,
             Quality::High => 2.,
             Quality::Ultra => 3.,
+            Quality::Extreme => 4.,
         },
         air.daylight,
     );
@@ -358,7 +376,7 @@ fn update(
             Vec4::ZERO
         };
         let layers = if mat.base.depth_map.is_some() && settings.quality.advanced() {
-            if settings.quality == Quality::Ultra {
+            if settings.quality.cinematic() {
                 32.
             } else {
                 14.
@@ -368,6 +386,8 @@ fn update(
         };
         if (optics != old
             || (optics.x == 4. && mat.extension.waves != waves)
+            || mat.extension.local != local.image
+            || mat.extension.origin != local.bounds
             || mat.extension.clouds.is_none()
             || mat.extension.sun != sun
             || mat.extension.winds != winds
@@ -379,6 +399,8 @@ fn update(
             mat.base.max_parallax_layer_count = layers;
             mat.extension.optics = optics;
             mat.extension.sun = sun;
+            mat.extension.local = local.image.clone();
+            mat.extension.origin = local.bounds;
             mat.extension.winds = winds;
             if optics.x == 4. {
                 mat.extension.waves = waves;

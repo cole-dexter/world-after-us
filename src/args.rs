@@ -19,7 +19,7 @@ pub fn help() -> String {
   --seconds N             Advance by additional seconds
   --view 1..7             Start at a particular viewpoint
   --size WIDTHxHEIGHT     Window dimensions
-  --low | --medium | --high | --ultra
+  --low | --medium | --high | --ultra | --extreme
   --climate NAME          bellwater (default), portland, warm, highwater, historical,
                           sheltered, exposed, gauge or hourly
   --windowed              Override saved fullscreen
@@ -206,6 +206,7 @@ impl Options {
                     }
                 }
                 "--ultra" => out.quality = Some(Quality::Ultra),
+                "--extreme" => out.quality = Some(Quality::Extreme),
                 "--low" => out.quality = Some(Quality::Low),
                 "--medium" => out.quality = Some(Quality::Medium),
                 "--high" => out.quality = Some(Quality::High),

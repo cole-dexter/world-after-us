@@ -229,7 +229,7 @@ fn update(
     let amount = match settings.quality {
         Quality::Low => 0.57,
         Quality::Medium => 0.85,
-        Quality::High | Quality::Ultra => 1.,
+        Quality::High | Quality::Ultra | Quality::Extreme => 1.,
     };
     let density = (0.21 + 0.41 * w.rain_mm_h).min(1.) * amount * (w.rain_mm_h * 8.).min(1.);
     let snow = district::snow_fraction(w.temp_c);

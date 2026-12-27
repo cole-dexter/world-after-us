@@ -134,6 +134,7 @@ pub fn record(
     mut samples: Local<Samples>,
     captures: Res<Captures>,
     stream: Res<Stream>,
+    light: Res<crate::irradiance::Field>,
     moving: Query<(), With<world::Flight>>,
     timings: Res<MainLoop>,
     args: Res<Options>,
@@ -158,11 +159,14 @@ pub fn record(
             "fullscreen":settings.fullscreen, "large_text":settings.large_text,
             "message":ui.message, "scenario":ui.scenario,"seed_input":ui.seed_input, "compile_ms":stream.compiled_ms
         });
+        state["local_light"] = serde_json::json!({"pending":light.pending,"occupied":light.occupied,"uploads":light.uploads,"elapsed_ms":light.cost_ms});
         state["report"] = ui.meter.into();
         state["pin"] = ui.pin.map(|v| format!("{v:?}")).into();
         println!("FRAME {state}");
     }
-    if !ui.ready || (samples.last.is_none() && (session.seeking || stream.pending > 0)) {
+    if !ui.ready
+        || (samples.last.is_none() && (session.seeking || stream.pending > 0 || light.pending))
+    {
         samples.settled = 0;
         return;
     }

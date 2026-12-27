@@ -151,6 +151,7 @@ pub fn photograph(
     live: Res<Session>,
     ui: Res<Interface>,
     blocks: Res<Stream>,
+    light: Res<crate::irradiance::Field>,
     mut exit: MessageWriter<AppExit>,
 ) {
     if !seq.enabled() {
@@ -170,6 +171,7 @@ pub fn photograph(
         || live.seeking
         || live.shown != seq.frames[seq.cursor].pose.seconds
         || blocks.pending > 0
+        || light.pending
         || seq.pending >= 4
     {
         return;
