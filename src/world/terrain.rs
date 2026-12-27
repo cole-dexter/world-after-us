@@ -1,6 +1,7 @@
 //! Continuous surfaces for occupied streets and the relief left by erosion.
 //! The inner faces of a block share their vertices with the adjacent street.
 //! Bilinear elevation and its gradient come from the actual two-by-two sites.
+pub(super) mod basins;
 pub(super) mod tide;
 use super::{
     Canvas, Scene,

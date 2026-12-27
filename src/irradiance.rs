@@ -116,6 +116,12 @@ fn columns(session: &Session) -> Vec<Column> {
             let tree = cell.tree;
             let species = cell.species(site) as usize;
             let phase = season[species];
+            let stand = session.snapshot.land.bed.get(i).map(|b| b.stand);
+            let height = stand.map_or(tree * 14., |t| t.height_m(cell.species(site)));
+            let cover = stand.map_or(1., |s| {
+                let [w, e, n, s] = s.crown;
+                ((w + e) * (n + s) * std::f32::consts::FRAC_PI_4 / district::AREA_M2).min(1.)
+            });
             let paint = site.lot.map_or(Vec3::ZERO, |id| {
                 let l = &session.map.lots[id];
                 crate::world::architecture::reflectance(
@@ -126,10 +132,14 @@ fn columns(session: &Session) -> Vec<Column> {
             Column {
                 roof,
                 paint,
-                foliage: phase.leaves,
+                foliage: phase.leaves * cover,
                 leaf_colour: Vec3::new(0.11, 0.24, 0.055)
                     * crate::light::crown_tint(species, phase),
-                crown: if tree > 0.18 { tree * 14. } else { 0. },
+                crown: if tree > 0.18 && cover > 0.06 {
+                    height
+                } else {
+                    0.
+                },
             }
         })
         .collect()

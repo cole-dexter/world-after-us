@@ -298,6 +298,34 @@ impl Canvas {
         }
     }
 
+    /// One shared point per corner of a wet tile. Omit dry tiles and
+    /// their isolated vertices so a single small puddle stays cheap.
+    pub(super) fn wet_grid(&mut self, vertices: &[(Vec3, Tone, f32)], n: usize) {
+        let b = &mut self.batches[Pond as usize];
+        let mut lookup = vec![u32::MAX; vertices.len()];
+        for y in 1..n {
+            for x in 1..n {
+                let i = y * n + x;
+                let v = [i - 1, i, i - n, i - 1, i - n, i - n - 1];
+                if !v.iter().any(|&j| vertices[j].2 > 0.) {
+                    continue;
+                }
+                for j in v {
+                    if lookup[j] == u32::MAX {
+                        lookup[j] = b.positions.len() as u32;
+                        let (p, tint, alpha) = vertices[j];
+                        // Stay within the opaque part of the legacy mask.
+                        // The measured boundary is entirely vertex alpha.
+                        let uv = Vec2::splat(0.5) + p.xz() * 0.00084;
+                        b.vertex(p, Vec3::Y, Vec3::X, uv, tint);
+                        b.colors.last_mut().unwrap()[3] = alpha;
+                    }
+                    b.indices.push(lookup[j]);
+                }
+            }
+        }
+    }
+
     pub fn shade(&mut self, p: Vec3, w: f32, d: f32, strength: f32) {
         let v = points(p, Vec3::X * w, Vec3::NEG_Z * d);
         self.square(Shade, v, [Vec3::Y; 4], stamp(0, 1), [ink(0x111525); 4]);

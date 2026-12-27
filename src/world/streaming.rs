@@ -158,6 +158,9 @@ pub fn verify_meshes(map: &District, state: &Snapshot) -> usize {
             n += check(&built.geometry);
             let mut deposits = Canvas::default();
             snow::build(&mut deposits, scene);
+            if !scene.far() {
+                streets::wet(&mut deposits, &state.cells, scene);
+            }
             n += check(&deposits.bake());
         }
     }

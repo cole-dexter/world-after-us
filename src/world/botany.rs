@@ -343,6 +343,9 @@ pub fn prototype(id: usize, detail: Detail) -> Vec<(Finish, Mesh)> {
     }
     let mut parts = m.bake();
     parts.push((Bark, wood_mesh.finish()));
+    if variant != 0 {
+        stand::fit_crown(&mut parts, variety);
+    }
     parts
 }
 
