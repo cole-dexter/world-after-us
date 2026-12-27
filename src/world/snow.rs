@@ -15,7 +15,8 @@ use district::{
 };
 
 /// 40 cm samples. These subdivide a 4 m water balance, not ten more
-/// independent water stores in each direction. Snow density 333 kg/m³.
+/// independent water stores in each direction. Interpolate thickness
+/// separately from the supply used to open gaps and tint the slush.
 fn snowfield(m: &mut Canvas, s: Scene, water: &[district::Cell], id: usize) {
     use district::{H, W};
     const SIDE: usize = 11;
@@ -39,6 +40,7 @@ fn snowfield(m: &mut Canvas, s: Scene, water: &[district::Cell], id: usize) {
         let a = r.x - col as f32;
         let b = r.y - row as f32;
         let mut store = 0.;
+        let mut thickness = 0.;
         let mut soil = 0.;
         let mut margin = 2.0_f32;
         for (j, f) in [
@@ -56,6 +58,7 @@ fn snowfield(m: &mut Canvas, s: Scene, water: &[district::Cell], id: usize) {
                 margin = margin.min(offset.max(Vec2::ZERO).length());
             } else {
                 store += c.snow * f;
+                thickness += c.snow_depth_mm() * f;
             }
             soil += f * (c.pool * 0.021 + c.litter * 0.27).min(0.63);
         }
@@ -70,7 +73,7 @@ fn snowfield(m: &mut Canvas, s: Scene, water: &[district::Cell], id: usize) {
             0.
         };
         let hollow = (1. - store / 33.).clamp(0., 1.) * (0.54 - drift) * 0.187;
-        let depth = (store * 0.003 * (0.67 + 0.66 * drift) - hollow - rail).min(0.65);
+        let depth = (thickness * 0.001 * (0.67 + 0.66 * drift) - hollow - rail).min(0.65);
         let edge = (margin * (0.68 + drift * 1.6) - 0.18).clamp(0., 1.);
         let taper = (store * 0.67).min(1.) * edge * edge * (3. - 2. * edge);
         let depth = (depth + 0.004) * taper - 0.034 * (1. - taper);
@@ -208,7 +211,7 @@ pub fn build(m: &mut Canvas, s: Scene, water: &[district::Cell]) {
         let soil = (c.pool * 0.022 + c.litter * 0.27).min(0.55) * (1. - fill * 0.69);
         let tint = ink(0xf1f7ff).lerp(ink(0x918e86), soil) * rng.range(0.89, 1.03);
         let depth = if s.state.version >= district::STRATA {
-            (c.snow * 0.003).min(0.65)
+            (c.snow_depth_mm() * 0.001).min(0.65)
         } else {
             (c.snow * 0.0012).min(0.041)
         };
@@ -269,7 +272,7 @@ fn furniture(m: &mut Canvas, s: Scene, water: &[district::Cell]) {
                     let fill = (c.snow / 17.).min(1.).sqrt();
                     let field =
                         Rect::from_center_size(bounds.center(), bounds.size() * (fill * 1.84));
-                    let rise = 0.007 + (0.0007 * c.snow).min(0.018);
+                    let rise = 0.007 + (0.0007 / 3. * c.snow_depth_mm()).min(0.018);
                     drift(m, field, bounds, y + rise, slope, ink(0xe5eff9));
                 };
                 match prop.what {

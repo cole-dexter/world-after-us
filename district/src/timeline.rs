@@ -98,6 +98,8 @@ impl Snapshot {
         for (i, cell) in self.cells.iter().enumerate() {
             let [x, z] = center(i);
             if (self.version < CYCLE_VERSION && cell.cycle != Cycle::default())
+                || (cell.cycle.snow_density_kg_m3 != 0.
+                    && (self.climate != Climate::Hourly || cell.snow == 0.))
                 || (cell.cycle.grate_kg != 0. && !map.sites[i].drain)
                 || (cell.cycle.basement_mm != 0. && map.sites[i].lot.is_none())
             {

@@ -240,7 +240,7 @@ impl Library {
                     t.canopy[1].colour.max(t.canopy[1].fall),
                 ),
             film: t.pavement,
-            rain: (air.rain_mm_h * 0.58).min(1.) * (1. - district::snow_fraction(air.temp_c)),
+            rain: (air.rain_mm_h * 0.58).min(1.) * (1. - air.solid_fraction),
             time: (still.when % 10_800) as f32,
             temperature: air.temp_c,
             waves: crate::swell::train(

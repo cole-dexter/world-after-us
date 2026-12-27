@@ -148,7 +148,7 @@ impl Observer {
 pub fn eye_height(session: &Session, x: f32, z: f32) -> f32 {
     let i = index(x, z);
     let cover = if session.snapshot.version >= district::STRATA {
-        (session.water()[i].snow * 0.003).min(0.65)
+        (session.water()[i].snow_depth_mm() * 0.001).min(0.65)
     } else {
         0.
     };

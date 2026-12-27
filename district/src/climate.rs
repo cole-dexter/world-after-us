@@ -21,6 +21,8 @@ pub struct Weather {
     pub summer: f32,
     pub cloud: f32,
     pub rain_mm_h: f32,
+    /// Expected fraction of precipitation assigned to snow, 0..1.
+    pub solid_fraction: f32,
     pub temp_c: f32,
     pub wind_ms: f32,
     pub daylight: f32,
@@ -107,9 +109,26 @@ fn temperature(previous: Day, d: Day, hour: f32) -> f32 {
 }
 
 /// Fraction of precipitation falling as snow, from all snow at -1°C to
-/// all rain at +1°C. Applies to both precipitation particles and the pack.
+/// all rain at +1°C. Daily climatologies and missing humidity use this rule.
 pub fn snow_fraction(temp_c: f32) -> f32 {
     unit(0.5 - 0.5 * temp_c)
+}
+
+/// Portland event probability estimated from unambiguous SN and RA codes
+/// through June 2010. Treat that expectation as the fraction of the water
+/// input. Temperature-only forcing remains the fallback for unreported RH.
+pub fn phase_fraction(temp_c: f32, rh: Option<f32>) -> f32 {
+    let Some(h) = rh.filter(|r| (0.20..=1.).contains(r)) else {
+        return snow_fraction(temp_c);
+    };
+    let score = -0.20695 - 1.62931 * temp_c + 9.06576 * (1. - h);
+    if score >= 4.6 || temp_c <= -6. {
+        1.
+    } else if score <= -4.6 || temp_c >= 8. {
+        0.
+    } else {
+        1. / (1. + (-score).exp())
+    }
 }
 
 pub fn weather(seed: u64, seconds: u64) -> Weather {
@@ -135,8 +154,10 @@ impl Climate {
         let height = crate::solar_direction(hour, declination)[1];
         let cloud = previous.cloud + (d.cloud - previous.cloud) * blend;
         let wind = previous.wind + (d.wind - previous.wind) * blend;
+        let mut humidity = None;
         let (temp, wind, cloud, rain) = if self == Self::Hourly {
             let (station, temp, wind, cloud) = station::interval(t, t % 3600, (temp, wind, cloud));
+            humidity = station.humidity;
             (temp, wind, cloud, station.rate_mm_h.unwrap_or(rain))
         } else {
             (temp, wind, cloud, rain)
@@ -149,6 +170,7 @@ impl Climate {
             cloud,
             rain_mm_h: rain,
             temp_c: temp,
+            solid_fraction: phase_fraction(temp, humidity),
             wind_ms: wind,
             daylight: unit(height * 4. + 0.2),
             sun_height: height,
@@ -285,6 +307,7 @@ pub(crate) fn accumulate(
             };
             let cloud = previous.cloud + (d.cloud - previous.cloud) * (mid / 8.).min(1.);
             let mut et = dt * (0.45 + (0.16 * t).max(0.) * (1.25 - 0.58 * cloud));
+            let mut humidity = None;
             if climate == Climate::Hourly {
                 let base = day * DAY + a.floor() as u64 * 3600;
                 let (station, temp, wind, sky) = station::interval(
@@ -292,6 +315,7 @@ pub(crate) fn accumulate(
                     ((mid - a.floor()) * 3600.).round() as u64,
                     (t, d.wind, cloud),
                 );
+                humidity = station.humidity;
                 t = temp;
                 next = station::interval(
                     base,
@@ -311,10 +335,14 @@ pub(crate) fn accumulate(
                 acc.wind = acc.wind.max(wind);
             }
             crossings += u32::from(temp <= 0. && next > 0.);
-            let snow = snow_fraction(t) * precipitation;
+            let snow = phase_fraction(t, humidity) * precipitation;
             acc.rain += precipitation - snow;
-            acc.snow.advance(snow, dt * t.max(0.));
-            interval(b - a, precipitation - snow, snow, dt * t.max(0.), et);
+            // Selected against 250 paired positive water-equivalent and
+            // depth reports through June 2010. Heating is one melt dose
+            // shared by the pack, channels and branch interception.
+            let melt = dt * t.max(0.) * if climate == Climate::Hourly { 0.8 } else { 1. };
+            acc.snow.advance(snow, melt);
+            interval(b - a, precipitation - snow, snow, melt, et);
             acc.et += et;
             acc.growing += dt * unit((t - 4.) / 15.) / 5.;
             acc.warmth += dt * unit((t + 6.) / 25.) / 5.;

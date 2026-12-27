@@ -310,8 +310,7 @@ fn update(
     } else if settings.motion && !session.dial.paused && ui.page == Page::World {
         state.phase = (state.phase + time.delta_secs().min(0.25)) % 10800.;
     }
-    let rain = (presentation.air.rain_mm_h * 0.65).min(1.)
-        * (1. - district::snow_fraction(presentation.air.temp_c));
+    let rain = (presentation.air.rain_mm_h * 0.65).min(1.) * (1. - presentation.air.solid_fraction);
     let air = presentation.air;
     let sunset = (1. - 2.25 * air.sun_height.abs()).max(0.);
     let incident = Vec3::new(0.025, 0.041, 0.075).lerp(

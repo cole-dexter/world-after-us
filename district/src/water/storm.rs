@@ -159,6 +159,7 @@ pub(super) struct Event {
     open_hours: [f32; 5],
     pub(super) rain: f32,
     snow: Snow,
+    packing: Option<super::settlement::Settlement>,
     et: f32,
 }
 
@@ -217,7 +218,11 @@ fn events(seed: u64, scenario: Climate, time: u64, duration: u64) -> ([Event; MA
     for pulse in &mut pulses[..=n] {
         pulse.fraction = pulse.hours * (3600. / duration as f32);
         let duration = (pulse.hours * 3600.).round() as u64;
-        let wind = scenario.weather(seed, mid + duration / 2).wind_ms;
+        let air = scenario.weather(seed, mid + duration / 2);
+        let wind = air.wind_ms;
+        if scenario == Climate::Hourly {
+            pulse.packing = Some(super::settlement::Settlement::at(air.temp_c, wind));
+        }
         pulse.retention = 1. / (1. + pulse.hours * (0.003 + (wind - 4.).max(0.) * 0.003));
         pulse.drain = pulse.hours / (3. + pulse.hours);
         mid += duration;
@@ -495,15 +500,17 @@ impl Stormwater {
             for (k, e) in steps.iter().enumerate() {
                 let mut et = e.et * shade;
                 let mut fresh = 0.;
+                let mut surviving = 0.;
                 let delivered = self.routed_flux[i * steps.len() + k];
                 let mut water =
                     round(f64::from(c.pool + if overhead { 0. } else { e.rain }) + delivered.water);
                 if c.snow > 0. || e.snow.snowfall > 0. {
                     let light = s.light * (1. - 0.35 * cover);
                     let melt = e.snow.melt(&mut c.snow, light);
-                    if overhead && e.snow.snowfall > 0. {
+                    if (overhead || e.packing.is_some()) && e.snow.snowfall > 0. {
                         e.snow.melt(&mut fresh, light);
                     }
+                    surviving = (c.snow - fresh).max(0.);
                     water = round(water + f64::from(melt));
                     b.melt += f64::from(melt);
                 }
@@ -523,6 +530,12 @@ impl Stormwater {
                 if c.snow > SNOW_MM {
                     b.exported += f64::from(c.snow - SNOW_MM);
                     c.snow = SNOW_MM;
+                }
+                if let Some(pack) = e.packing
+                    && (c.snow > 0. || c.cycle.snow_density_kg_m3 > 0.)
+                {
+                    c.cycle.snow_density_kg_m3 =
+                        pack.apply(c.cycle.snow_density_kg_m3, surviving, c.snow, e.hours);
                 }
                 let soak = (intake * e.hours).min(water as f32).min(SOIL_MM - c.soil);
                 c.soil += soak;

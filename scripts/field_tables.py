@@ -166,13 +166,14 @@ def visits_at(paths):
         r = dict(visit=i, climate=point["climate"], seconds=point["seconds"], committed_s=point["committed_seconds"],
                  year=round(point["seconds"]/YEAR, 7), temp_c=round(point["air"]["temp_c"], 4),
                  rain_mm_h=round(point["air"]["rain_mm_h"], 5),
+                 solid_fraction=round(point["air"]["solid_fraction"], 5), hour=round(point["air"]["hour"], 5),
                  stage_m=round(point["harbour"]["stage_m"], 6), source=point["harbour"]["tide_source"],
                  connected=sum(s["flooded"] for s in sites),
                  max_depth_m=max(s["depth_m"] for s in sites),
                  pond_sites=sum(s["pond_mm"] > .06 for s in sites),
                  snow_sites=sum(s["snow_water_mm"] >= .1 for s in sites),
                  floors=sum(s["floors"] for s in bays), trees=sum(bool(s["species"]) for s in sites))
-        for key in ["pond_mm", "snow_water_mm", "branch_snow_mm", "basement_mm", "groundwater_mm"]:
+        for key in ["pond_mm", "snow_water_mm", "snow_depth_mm", "branch_snow_mm", "basement_mm", "groundwater_mm"]:
             r[key] = round(st.mean(s[key] for s in sites), 7)
         for category in ("Car", "Tram"):
             items = [v for v in fleet if v["kind"] == category]

@@ -141,7 +141,7 @@ pub fn read(target: Focus, s: &Session) -> Readout {
             } else if coupled && flow.canopy_mm > 0.01 {
                 "The crown holds rain. Only part reaches the ground at once."
             } else if c.snow > 0.1 {
-                "Snow stores water here until thaw releases it."
+                "Snow depth and the water it releases differ as it settles."
             } else if ruin.is_some_and(|r| r.disintegration > 0.65) {
                 "Frost and roots split the rubble. Fine debris buries the base."
             } else if c.exposed {
@@ -241,7 +241,11 @@ pub fn read(target: Focus, s: &Session) -> Readout {
                         )
                     }
                 } else if c.snow > 0.1 {
-                    format!("Snow water {:.1} mm  Pool {:.1} mm", c.snow, c.pool)
+                    format!(
+                        "Snow {:.0} mm   /   Water {:.1} mm",
+                        c.snow_depth_mm(),
+                        c.snow
+                    )
                 } else if let Some(r) = ruin {
                     format!("Burial {:.0} mm   /   Pool {:.1} mm", r.burial_mm, c.pool)
                 } else if !site.surface.soil() && ground.loss_mm > 0.01 {

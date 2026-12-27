@@ -12,12 +12,19 @@ const GRATE_KG: f32 = 2.;
 pub struct Cycle {
     pub canopy_mm: f32,
     pub branch_snow_mm: f32,
+    /// Bulk density for the hourly pack only. Zero means no settled layer.
+    #[serde(default, skip_serializing_if = "empty_layer")]
+    pub snow_density_kg_m3: f32,
     /// Liquid released to the ground since the last step began. A flux, not a store.
     pub drip_mm: f32,
     pub leaves_kg: f32,
     pub grate_kg: f32,
     /// Water below the footprint, indexed by the roof cell above it.
     pub basement_mm: f32,
+}
+
+fn empty_layer(density: &f32) -> bool {
+    *density == 0.
 }
 
 impl Cycle {
@@ -30,6 +37,7 @@ impl Cycle {
     pub(crate) fn valid(self) -> bool {
         (0. ..=2.).contains(&self.canopy_mm)
             && (0. ..=5.).contains(&self.branch_snow_mm)
+            && (self.snow_density_kg_m3 == 0. || (50. ..=550.).contains(&self.snow_density_kg_m3))
             && (0. ..=1024.).contains(&self.drip_mm)
             && (0. ..=LOOSE_KG).contains(&self.leaves_kg)
             && (0. ..=GRATE_KG).contains(&self.grate_kg)

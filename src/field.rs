@@ -166,7 +166,7 @@ pub const VISITS: [Visit; 16] = [
     stop(
         "Late snow",
         "27 March",
-        "A morning in 1993. Look for the difference between the snow on branches and in the street.",
+        "March 1993. Look under the tracks and compare the slopes in sun and shade.",
         Hourly,
         57_272_935,
         0,
@@ -174,7 +174,7 @@ pub const VISITS: [Visit; 16] = [
     stop(
         "After the thaw",
         "31 March",
-        "Four mornings later. Use F3 and Backspace to return to the world you left.",
+        "Four days later. Use F3 and Backspace to return to the world you left.",
         Hourly,
         57_607_386,
         0,

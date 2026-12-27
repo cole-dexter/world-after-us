@@ -232,7 +232,7 @@ fn update(
         Quality::High | Quality::Ultra | Quality::Extreme => 1.,
     };
     let density = (0.21 + 0.41 * w.rain_mm_h).min(1.) * amount * (w.rain_mm_h * 8.).min(1.);
-    let snow = district::snow_fraction(w.temp_c);
+    let snow = w.solid_fraction;
     let light = Vec3::new(0.63, 0.76, 0.88).lerp(Vec3::ONE, snow) * (0.15 + 0.87 * w.daylight);
     drops.data = Conditions {
         fall: Vec4::new(state.phase, w.wind_ms, density, snow),

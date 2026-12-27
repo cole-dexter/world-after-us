@@ -189,7 +189,7 @@ fn scene(
     }
     let local = (1. - (pos.y - 2.).max(0.) / 64.).max(0.);
     let cover = (canopy / mass * 2.5).min(1.);
-    let rain = (w.rain_mm_h * 0.45).min(1.) * (1. - district::snow_fraction(w.temp_c));
+    let rain = (w.rain_mm_h * 0.45).min(1.) * (1. - w.solid_fraction);
     let life = local * cover * (1. - rain) * ((w.temp_c - 3.) / 16.).clamp(0., 1.);
     let port = (1. - (district::HALF_X - pos.x).abs() / 65.).max(0.);
 

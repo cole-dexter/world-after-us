@@ -36,6 +36,8 @@ struct MeasuredSite {
     wet: f32,
     pond_mm: f32,
     snow_water_mm: f32,
+    snow_depth_mm: f32,
+    snow_density_kg_m3: Option<f32>,
     branch_snow_mm: f32,
     canopy_mm: f32,
     basement_mm: f32,
@@ -98,6 +100,9 @@ fn measure(s: &Session) -> io::Result<Value> {
             wet: current.wet,
             pond_mm: current.pool,
             snow_water_mm: current.snow,
+            snow_depth_mm: current.snow_depth_mm(),
+            snow_density_kg_m3: (current.cycle.snow_density_kg_m3 > 0.)
+                .then_some(current.cycle.snow_density_kg_m3),
             branch_snow_mm: current.cycle.branch_snow_mm,
             canopy_mm: current.cycle.canopy_mm,
             basement_mm: current.cycle.basement_mm,
@@ -144,7 +149,7 @@ fn measure(s: &Session) -> io::Result<Value> {
             "gust_ms":sample.gust_ms,"pressure_kpa":sample.pressure_kpa,"relative_humidity":sample.humidity,
             "visibility_km":sample.visibility_km,"rain_rate_mm_h":sample.rate_mm_h,"estimated_timing":sample.estimated_rain})
     });
-    let air = json!({"temp_c":w.temp_c,"rain_mm_h":w.rain_mm_h,"wind_ms":w.wind_ms,"cloud":w.cloud,"daylight":w.daylight});
+    let air = json!({"temp_c":w.temp_c,"rain_mm_h":w.rain_mm_h,"solid_fraction":w.solid_fraction,"hour":w.hour,"wind_ms":w.wind_ms,"cloud":w.cloud,"daylight":w.daylight});
     let harbour = json!({"stage_m":stage,"tide_source":format!("{:?}",tide.source),
         "inundation_enabled":inundation,
         "station_date":climate.archived().then_some([tide.year,u16::from(tide.month),u16::from(tide.date),tide.minute])});

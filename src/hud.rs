@@ -255,7 +255,13 @@ impl Sheet {
         let year = s.shown / YEAR;
         let at_end = s.shown == LIMIT && !s.seeking;
         let season = if climate.rain_mm_h > 0. {
-            if climate.temp_c <= 0. { "Snow" } else { "Rain" }
+            if climate.solid_fraction > 0.75 {
+                "Snow"
+            } else if climate.solid_fraction < 0.25 {
+                "Rain"
+            } else {
+                "Mix"
+            }
         } else if climate.cloud > 0.61 {
             "Overcast"
         } else if climate.sun_height < 0. {

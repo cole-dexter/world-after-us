@@ -10,7 +10,7 @@ fn main() {
     // matching the midpoint mapping used by station_pack.py.
     let epoch = 4 * MONTH + 22 * DAY + 16 * 3600 + 24 * 60;
     println!(
-        "model_day,date,seconds,temp_c,district_mm,streets_mm,gardens_mm,roofs_mm,open_mm,n_open"
+        "model_day,date,seconds,temp_c,district_mm,streets_mm,gardens_mm,roofs_mm,open_mm,n_open,open_depth_mm,district_depth_mm"
     );
     for day in (epoch / DAY + 1)..30 * 360 {
         let s = day * DAY + DAY / 2 - epoch;
@@ -21,6 +21,7 @@ fn main() {
         assert!(s - t.now.seconds < district::STEP);
         let air = climate.weather(DEFAULT_SEED, s);
         let cells = view.at(&t.map, &t.now, s);
+        let mut depths = [0.; 5];
         let mut counts = [0; 5];
         let mut swe = [0.; 5];
         for (i, c) in cells.iter().enumerate() {
@@ -37,6 +38,7 @@ fn main() {
             {
                 if include {
                     counts[k] += 1;
+                    depths[k] += f64::from(c.snow_depth_mm());
                     swe[k] += f64::from(c.snow);
                 }
             }
@@ -49,7 +51,12 @@ fn main() {
         for (n, total) in counts.into_iter().zip(swe) {
             print!(",{:.6}", total / n as f64);
         }
-        println!(",{}", counts[4]);
+        println!(
+            ",{},{:.6},{:.6}",
+            counts[4],
+            depths[4] / counts[4] as f64,
+            depths[0] / counts[0] as f64
+        );
     }
     assert_eq!(t.now.seconds / (YEAR * 30), 0);
 }

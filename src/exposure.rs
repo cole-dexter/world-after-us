@@ -9,7 +9,7 @@ use district::{Climate, Weather};
 // district. The minimum drying rate removes a full film within eight hours.
 const FILM_MM: f32 = 0.45;
 fn film_step(mm: f32, w: Weather, hours: f32) -> f32 {
-    let liquid = w.rain_mm_h * (1. - district::snow_fraction(w.temp_c));
+    let liquid = w.rain_mm_h * (1. - w.solid_fraction);
     let drying = 0.06
         + 0.018 * w.wind_ms
         + w.sun_height.max(0.) * (1. - 0.64 * w.cloud) * (0.12 + w.temp_c.max(0.) * 0.012);
