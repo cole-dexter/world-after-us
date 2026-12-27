@@ -7,7 +7,7 @@ use crate::*;
 pub(crate) use catchment::Catchment;
 use serde::{Deserialize, Serialize};
 pub(crate) use stands::forest_month;
-pub use stands::{Cause, Stand};
+pub use stands::{Cause, Stand, crown_base};
 
 /// Initial relief above the quay datum. A gentle (~3% maximum) ascent
 /// to a 2.35 m bench beyond the tram line. Synthetic, not a surveyed DEM.
@@ -130,7 +130,7 @@ impl Land {
                     detritus: if soil { 0.35 } else { 0. },
                     nitrogen: if soil { 14. } else { 0.28 },
                     fungi: if soil { 0.40 } else { 0.02 },
-                    stand: Stand::from_cell(c),
+                    stand: Stand::from_cell(c, c.species(s)),
                     sill_m: dry_sill(),
                     ..Bed::default()
                 }

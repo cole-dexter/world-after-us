@@ -1,0 +1,4 @@
+code,species,total,trees,plots,min_cm,max_cm,height_a,height_k,radius_a,radius_k,base,height_m_bias,height_m_mae,height_m_rmse,radius_m_bias,radius_m_mae,radius_m_rmse,base_fraction_bias,base_fraction_mae,base_fraction_rmse,prior_height_m_bias,prior_height_m_mae,prior_height_m_rmse,prior_radius_m_bias,prior_radius_m_mae,prior_radius_m_rmse
+querru,Quercus rubra,85,84,28,15.0,65.8,25.9952,0.0535,9,0.015,0.5205,-0.00536,2.53950,3.25066,0.05216,1.20426,1.53881,-0.02420,0.08920,0.12162,-0.10786,2.53455,3.23559,0.50224,1.26869,1.55818
+acerru,Acer rubrum,60,56,30,4.6,45.5,25.195,0.06,9,0.0155,0.4885,-0.04720,2.74962,3.73682,-0.04776,0.76465,1.09271,0.02144,0.12984,0.15331,-3.72736,4.27019,5.20374,0.01623,0.73495,1.05102
+pinust,Pinus strobus,46,42,18,18.0,71.1,29.4392,0.0365,8.8405,0.008,0.6557,-0.06754,1.96793,2.37495,0.09071,0.95013,1.36318,-0.00073,0.08089,0.09866,2.63202,2.84118,3.46419,2.14460,2.37279,2.51151

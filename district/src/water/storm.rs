@@ -451,7 +451,18 @@ impl Stormwater {
             let mut leaf = c.tree;
             if coupled {
                 c.cycle.drip_mm = 0.;
-                if c.tree > 0. {
+                if self.evolving {
+                    // Seasons act on overhanging branches even if there is
+                    // no stem in this sample. Combine gaps multiplicatively.
+                    let mut open = 1.;
+                    let mut light = 1.;
+                    for (branch, season) in s.canopy.into_iter().zip(self.season.cover) {
+                        open *= 1. - branch * (0.12 + 0.88 * season);
+                        light *= 1. - branch * season;
+                    }
+                    cover = 1. - open;
+                    leaf = 1. - light;
+                } else if c.tree > 0. {
                     leaf *= self.season.cover[c.species(s) as usize];
                     cover = 0.12 * c.tree + 0.88 * leaf;
                 }

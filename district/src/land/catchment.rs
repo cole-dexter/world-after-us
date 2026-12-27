@@ -12,6 +12,41 @@ pub(crate) struct Catchment {
     queue: BinaryHeap<Reverse<(i32, usize)>>,
     sill: Vec<i32>,
 }
+/// Replace four quarter-ellipses with their area-equivalent rectangle.
+/// The directional extent is measured from the stem, preserving asymmetry.
+/// Intersect that rectangle with the actual receiving samples. Overlap is
+/// treated as independent crown gaps. No water is intercepted twice.
+fn project_canopy(sites: &mut [Site], s: &Snapshot) {
+    const K: f32 = 0.88622695; // sqrt(pi) / 2
+    for site in &mut *sites {
+        site.canopy = [0.; 5];
+    }
+    for (i, b) in s.land.bed.iter().enumerate() {
+        if b.stand.dbh_cm <= 0. || s.cells[i].tree <= 0. {
+            continue;
+        }
+        let [l, r, n, bottom] = b.stand.crown.map(|v| v * K / CELL_M);
+        let [west, east, north, south] = [l, r, n, bottom].map(|v| (v + 0.5) as usize);
+        let sp = s.cells[i].species(&sites[i]) as usize;
+        let opacity = (1. - 0.53 * b.stand.injury) * (1. - 0.24 * s.cells[i].cohort.disease);
+        let (x, z) = (i % W, i / W);
+        for row in z.saturating_sub(north)..=(z + south).min(H - 1) {
+            let dz = row as f32 - z as f32;
+            let height = (bottom.min(dz + 0.5) - (-n).max(dz - 0.5)).max(0.);
+            for col in x.saturating_sub(west)..=(x + east).min(W - 1) {
+                let j = row * W + col;
+                if sites[j].surface == Surface::Roof && !s.cells[j].exposed {
+                    continue;
+                }
+                let dx = col as f32 - x as f32;
+                let width = (r.min(dx + 0.5) - (-l).max(dx - 0.5)).max(0.);
+                let previous = sites[j].canopy[sp];
+                sites[j].canopy[sp] = unit(previous + (1. - previous) * opacity * height * width);
+            }
+        }
+    }
+}
+
 impl Catchment {
     pub(crate) fn new() -> Self {
         Self {
@@ -28,6 +63,7 @@ impl Catchment {
     pub fn refresh(&mut self, sites: &[Site], state: &Snapshot) {
         self.sites.clear();
         self.sites.extend_from_slice(sites);
+        project_canopy(&mut self.sites, state);
         for (i, s) in self.sites.iter_mut().enumerate() {
             let b = state.land.bed[i];
             if s.surface == Surface::Roof {
@@ -211,6 +247,33 @@ impl Catchment {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn one_crown_spans_paving_without_double_counting() {
+        let map = District::new(DEFAULT_SEED);
+        let mut s = Snapshot::fresh(&map);
+        let mut sites = map.sites.clone();
+        for b in &mut s.land.bed {
+            b.stand = Stand::default();
+        }
+        let i = index(0., 0.);
+        s.cells[i].tree = 0.74;
+        s.cells[i].cohort.generation = 1;
+        s.cells[i].cohort.species = Species::Maple;
+        s.land.bed[i].stand.dbh_cm = 42.;
+        s.land.bed[i].stand.crown = [1., 5., 1., 1.];
+        project_canopy(&mut sites, &s);
+        let closure = |cell: &Site| cell.canopy[Species::Maple as usize];
+        let area: f32 = sites.iter().map(closure).sum::<f32>() * AREA_M2;
+        assert!((area - 3. * std::f32::consts::PI).abs() < 0.0001);
+        assert!(closure(&sites[i + 1]) > 0.2);
+        assert_eq!(closure(&sites[i - 1]), 0.);
+        s.land.bed[i + 1].stand = s.land.bed[i].stand;
+        s.cells[i + 1] = s.cells[i];
+        project_canopy(&mut sites, &s);
+        let both: f32 = sites.iter().map(closure).sum::<f32>() * AREA_M2;
+        assert!(both > area && both < 2. * area);
+        assert!(sites.iter().all(|c| closure(c) <= 1.));
+    }
     #[test]
     fn water_only_reaches_ground_past_connected_sills() {
         let map = District::new(DEFAULT_SEED);

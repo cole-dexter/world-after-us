@@ -36,12 +36,30 @@ pub struct Stand {
     pub chips_kg: f32,
 }
 
+/// Mean radial reach before directional competition. Diameters in cm,
+/// distances in metres. For the first three taxa see scripts/crown_fit.py.
+/// The maple radius retained its prior relation. Species without a field fit
+/// use the same generic relation. Small stems approach zero continuously.
+fn crown_radius(sp: Species, dbh: f32) -> f32 {
+    match sp {
+        Species::Oak => 9. * (1. - (-0.015 * dbh).exp()),
+        Species::Pine => 8.8405 * (1. - (-0.008 * dbh).exp()),
+        _ => (0.17 + 0.11 * dbh).min(5.6) * unit(dbh / 2.5),
+    }
+}
+
+/// Median crown base height / leader height in the same plot sample.
+/// Birch and willow have insufficient matching records and use proxies.
+pub fn crown_base(sp: Species) -> f32 {
+    [0.5205, 0.4885, 0.6557, 0.47, 0.38][sp as usize]
+}
+
 impl Stand {
-    pub(crate) fn from_cell(c: &Cell) -> Self {
+    pub(crate) fn from_cell(c: &Cell, sp: Species) -> Self {
         let dbh_cm = c.tree * 36.;
         Self {
             dbh_cm,
-            crown: [2.9 * c.tree; 4],
+            crown: [crown_radius(sp, dbh_cm) * 1.18; 4],
             thermal: 0.54,
             ..Self::default()
         }
@@ -64,11 +82,19 @@ impl Stand {
         std::f32::consts::PI * (self.dbh_cm * 0.005).powi(2)
     }
     pub fn height_m(&self, sp: Species) -> f32 {
-        let top = [29., 25., 32., 23., 21.][sp as usize];
+        // Plot-held-out errors supported replacing the maple and pine
+        // curves. The prior oak height did equally well on HF339.
+        let (a, k) = match sp {
+            Species::Oak => (29., 0.039),
+            Species::Maple => (25.195, 0.060),
+            Species::Pine => (29.4392, 0.0365),
+            Species::Birch => (23., 0.039),
+            Species::Willow => (21., 0.039),
+        };
         if self.dbh_cm <= 0. {
             0.
         } else {
-            1.3 + top * (1. - (-0.039 * self.dbh_cm).exp())
+            1.3 + a * (1. - (-k * self.dbh_cm).exp())
         }
     }
 
@@ -254,13 +280,16 @@ pub(crate) fn forest_month(
             continue;
         }
         let mut competition = 0.;
+        let radial = crown_radius(sp, s.dbh_cm);
         let potential = 0.51 + 0.40 * unit(bed.nitrogen / 7.) + 0.09 * unit(bed.humus / 2.);
         for (dir, &n) in site.neighbors.iter().enumerate() {
             let next = if n == i { 0. } else { old[n].tree };
             let wall = map.sites[n].lot.is_some() && !old[n].exposed;
             let shade = if wall { 0.93 } else { unit(next * 1.2) };
             competition += shade * 0.25;
-            let target = (0.17 + s.dbh_cm * 0.11).min(5.6) * (1. - 0.61 * shade);
+            // The fit represents forest-grown trees. Release into an
+            // opening and compression against a neighbour are scenarios.
+            let target = radial * (1.24 - 0.54 * shade) * (1. - 0.37 * s.injury);
             s.crown[dir] += (target - s.crown[dir]) * 0.105;
         }
         let health = unit(
@@ -311,6 +340,27 @@ mod tests {
         assert!(wind_risk(42., 44., 1., 1.) < 1.);
     }
 
+    #[test]
+    fn plot_curves_use_centimetres_and_retain_plausible_asymptotes() {
+        for (sp, height, radius) in [
+            (Species::Oak, 21.299, 3.261),
+            (Species::Maple, 22.330, 3.47),
+            (Species::Pine, 20.885, 1.886),
+        ] {
+            let s = Stand {
+                dbh_cm: 30.,
+                ..Default::default()
+            };
+            assert!(
+                (s.height_m(sp) - height).abs() < 0.02,
+                "{sp:?} {}",
+                s.height_m(sp)
+            );
+            assert!((crown_radius(sp, s.dbh_cm) - radius).abs() < 0.01);
+            assert_eq!(crown_radius(sp, 0.), 0.);
+            assert!(crown_radius(sp, 160.) < 9.);
+        }
+    }
     #[test]
     fn biomass_and_basal_area_have_physical_units() {
         let mut s = Stand {

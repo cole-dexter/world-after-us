@@ -84,3 +84,34 @@ fn terrace_water_and_visible_surface_agree_on_direction_of_slope() {
         assert!((0. ..0.032).contains(&(terrace_m(x - 1.) - terrace_m(x))));
     }
 }
+
+#[test]
+fn overhanging_branches_change_water_storage_on_the_adjacent_street() {
+    let map = District::new(DEFAULT_SEED);
+    let mut s = Snapshot::fresh(&map);
+    let origin = index(0., 0.);
+    let n = origin + 1;
+    let cell = &mut s.cells[origin];
+    cell.tree = 0.84;
+    cell.cohort.generation = 1;
+    cell.cohort.species = Species::Maple;
+    s.land.bed[origin].stand.dbh_cm = 46.;
+    s.land.bed[origin].stand.crown = [1.; 4];
+    let mut wide = s.clone();
+    wide.land.bed[origin].stand.crown = [1., 5., 2., 2.];
+    let mut small = Timeline::load(s).unwrap();
+    let mut broad = Timeline::load(wide).unwrap();
+    let mut differs = false;
+    for i in 1..6 {
+        small.seek(i * STEP);
+        broad.seek(i * STEP);
+        let a = small.now.cells[n].cycle;
+        let b = broad.now.cells[n].cycle;
+        assert_eq!(small.last_budget.rain, broad.last_budget.rain);
+        if b.drip_mm > a.drip_mm || b.canopy_mm > a.canopy_mm {
+            differs = true;
+        }
+        assert!(broad.last_budget.intercepted >= small.last_budget.intercepted);
+    }
+    assert!(differs, "overhang did not reach the next site");
+}

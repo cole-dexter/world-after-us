@@ -211,6 +211,9 @@ pub struct Site {
     pub pipe: f32,
     /// Salt and waterlogging stress in the current interval.
     pub coastal_stress: f32,
+    /// Fractional closure above this sample, by species. Rebuilt from
+    /// overlapping crowns on the same cadence as the terrain cache.
+    pub canopy: [f32; 5],
 }
 
 #[derive(Clone, Debug)]
@@ -295,6 +298,7 @@ impl District {
                 depth,
                 pipe: 1.,
                 coastal_stress: 0.,
+                canopy: [0.; 5],
                 surface,
                 lot,
                 neighbors,
