@@ -156,6 +156,7 @@ pub(super) struct Library {
     film: f32,
     rain: f32,
     time: f32,
+    temperature: f32,
     waves: [Vec4; crate::swell::COUNT],
     moisture: Vec<Water>,
 }
@@ -194,6 +195,7 @@ impl Library {
             film: 0.,
             rain: 0.,
             time: 0.,
+            temperature: 0.,
             waves: [Vec4::ZERO; crate::swell::COUNT],
             moisture: Vec::new(),
         }
@@ -240,6 +242,7 @@ impl Library {
             film: t.pavement,
             rain: (air.rain_mm_h * 0.58).min(1.) * (1. - district::snow_fraction(air.temp_c)),
             time: (still.when % 10_800) as f32,
+            temperature: air.temp_c,
             waves: crate::swell::train(
                 still.snapshot.climate,
                 still.when,
@@ -317,7 +320,7 @@ impl Library {
         let h = s.normal.y.abs();
         let film = self.film;
         match s.kind {
-            Stone | Brick | Render | Spall | Ashlar | Oxide | Bark | Deadwood => {
+            Stone | Brick | Render | Spall | Ashlar | Oxide | Bark | Deadwood | Scree => {
                 let fleck = noise(wall * 0.72) * 0.58
                     + noise(wall * 2.17) * 0.27
                     + noise(wall * 9.57) * 0.15;
@@ -434,7 +437,16 @@ impl Library {
             Varnish => {
                 coat = 0.38;
             }
-            Silt => {
+            Snow | Powder => {
+                let thaw =
+                    (smooth(-1., 4., self.temperature) * cell.wet + 0.36 * cell.pool).min(1.);
+                let glaze = 0.24 * noise(wall * 1.8) * thaw;
+                base *= 1. - glaze;
+                rough = rough * (1. - 0.49 * thaw) + 0.05;
+                scatter = 0.031;
+                f0 = 0.019;
+            }
+            Silt | Loam => {
                 let saturation =
                     (self.saturation(p.xz()) + film * 0.32 + 0.13 * (noise(p.xz() * 1.34) - 0.5))
                         .clamp(0., 1.);

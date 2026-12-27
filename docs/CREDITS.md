@@ -12,13 +12,16 @@ The neighborhood, street names, signs, transit livery, cinema artwork, plan, car
 
 ## Photographic material sources
 
-[Poly Haven](https://polyhaven.com/license) distributes these sources under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/). The [material and model credits](../assets/scans/CREDITS.txt) and [plant credits](../assets/scans/foliage/CREDITS.txt) ship in the portable notices. No network access is required to build the maps or run the app.
+[Poly Haven](https://polyhaven.com/license) distributes these sources under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/). The [material and model credits](../assets/scans/CREDITS.txt) and [plant credits](../assets/scans/foliage/CREDITS.txt) ship in the portable notices. No network access is required to build the maps or run the app. The new soil, snow and rubble scans omit editor metadata. The acquisition script checks original digests before removing those fields and verifies the bundled digests afterward. The compressed picture data is unchanged.
 
 | Source | Artists | Use |
 | --- | --- | --- |
 | [Red Oak Veneer](https://polyhaven.com/a/red_oak_veneer) | Jenelle van Heerden | Seats, cab joinery and tram floor, 1 m repeat |
-| [Aerial Mud 1](https://polyhaven.com/a/aerial_mud_1) | Rob Tuytel | Waterlogged earth and exposed sediment, 8 m repeat |
-| [Aerial Grass Rock](https://polyhaven.com/a/aerial_grass_rock) | Rob Tuytel | Heath and exposed rock on the outlying islands, 15 m repeat |
+| [Snow 02](https://polyhaven.com/a/snow_02) | Rob Tuytel | Street snow, 2 m repeat |
+| [Brown Mud](https://polyhaven.com/a/brown_mud) | Rob Tuytel | Accumulated soil, 1.3 m repeat |
+| [Rubble](https://polyhaven.com/a/rubble) | Amal Kumar | Broken masonry, 2 m repeat |
+| [Mud Forest](https://polyhaven.com/a/mud_forest) | eye-candy.xyz | Patches of leaf litter on the forest floor |
+| [Aerial Grass Rock](https://polyhaven.com/a/aerial_grass_rock) | Rob Tuytel | Heath and exposed rock on the outlying islands, nominal 25 m repeat |
 | [Asphalt 01](https://polyhaven.com/a/asphalt_01) | Charlotte Baglioni, Dario Barresi | Street surface, 2.08 m repeat |
 | [Brick Wall 005](https://polyhaven.com/a/brick_wall_005) | Dimitrios Savva, Dario Barresi | Masonry, 1.44 m repeat |
 | [Concrete Floor 02](https://polyhaven.com/a/concrete_floor_02) | Rob Tuytel | Pale stone, concrete and paving, 2 m repeat |

@@ -443,6 +443,17 @@ fn respond(pbr: ptr<function, PbrInput>) {
         tint *= mix(vec3<f32>(1.0),vec3<f32>(0.62,0.52,0.44),grime);
         (*pbr).material.perceptual_roughness += grime*0.31 - film*0.08;
         mirror = (0.39+film*0.23)*(1.0-grime);
+    } else if family == 10.0 {
+        let film_depth = textureSampleLevel(visibility,sky_filter,soil_uv+vec2<f32>(0.0,ROW),0.0).b;
+        let saturation = clamp(film_depth*0.67+site.r*0.56+film*0.32+0.13*(grain(p.xz*1.34)-0.5),0.0,1.0);
+        (*pbr).material.perceptual_roughness = mix((*pbr).material.perceptual_roughness,0.21,saturation);
+        (*pbr).N = normalize(mix((*pbr).N,n,0.31*saturation));
+        tint *= 1.0-0.34*saturation;
+        mirror = 0.19*saturation;
+    } else if family == 11.0 {
+        let glaze = site.r*grain(wall*1.8);
+        tint *= 1.0-0.087*glaze;
+        (*pbr).material.perceptual_roughness *= 1.0-0.22*glaze;
     } else if family == 9.0 {
         tint *= 1.0-film*0.28;
         (*pbr).material.perceptual_roughness *= 1.0-film*0.27;

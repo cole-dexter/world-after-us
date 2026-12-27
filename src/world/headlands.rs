@@ -40,7 +40,7 @@ const PROFILE: &[(f32, f32)] = &[
     (562., 68.),
 ];
 
-fn noise(q: Vec2) -> f32 {
+pub(super) fn noise(q: Vec2) -> f32 {
     let p = q.floor();
     let f = q - p;
     let k = f * f * (Vec2::splat(3.) - 2. * f);

@@ -43,11 +43,14 @@ pub enum Finish {
     Varnish,
     Silt,
     Heath,
+    Powder,
+    Scree,
+    Loam,
 }
-pub const FINISHES: [Finish; 27] = [
+pub const FINISHES: [Finish; 30] = [
     Stone, Brick, Road, Metal, Glass, Water, Pane, Shade, Leaf, Herb, Moss, Pond, Evergreen, Sign,
     Bark, Snow, Render, Ashlar, Spall, Enamel, Oxide, Rubber, Deadwood, Stock, Varnish, Silt,
-    Heath,
+    Heath, Powder, Scree, Loam,
 ];
 use Finish::*;
 
@@ -184,7 +187,9 @@ impl Canvas {
             Spall => 2.7,
             Render => 1.8,
             Enamel | Oxide | Varnish => 1.,
-            Silt => 8.,
+            Silt => 1.3,
+            Scree | Powder => 2.,
+            Loam => 2.35,
             Heath => 15.,
             Bark => 1.,
             Stone => 2.,
@@ -340,6 +345,38 @@ impl Canvas {
         }
     }
 
+    /// Ground snow has no texture cut-out or floating edges. Crossing
+    /// triangles taper into the supporting surface. The material is sampled
+    /// in world space even where two ownership chunks meet.
+    pub(super) fn snow_grid(&mut self, vertices: &[(Vec3, Vec3, Tone, bool)], width: usize) {
+        let b = &mut self.batches[Powder as usize];
+        let mut lookup = vec![u32::MAX; vertices.len()];
+        for row in 1..vertices.len() / width {
+            for col in 1..width {
+                let i = row * width + col;
+                let quad = [i - 1, i, i - width, i - 1, i - width, i - width - 1];
+                if vertices[i].0.x == vertices[i - 1].0.x
+                    || vertices[i].0.z == vertices[i - width].0.z
+                    || quad.iter().all(|&j| !vertices[j].3)
+                {
+                    continue;
+                }
+                for j in quad {
+                    if lookup[j] == u32::MAX {
+                        lookup[j] = b.positions.len() as u32;
+                        let (p, n, tint, _) = vertices[j];
+                        let t = (Vec3::X - n * n.x).normalize_or(Vec3::X);
+                        let warp = vec2(
+                            (p.x * 0.77 + p.z * 0.39).sin(),
+                            (p.z * 0.91 - p.x * 0.63).cos(),
+                        );
+                        b.vertex(p, n, t, p.xz() * 0.5 + warp * 0.064, tint);
+                    }
+                    b.indices.push(lookup[j]);
+                }
+            }
+        }
+    }
     pub fn shade(&mut self, p: Vec3, w: f32, d: f32, strength: f32) {
         let v = points(p, Vec3::X * w, Vec3::NEG_Z * d);
         self.square(Shade, v, [Vec3::Y; 4], stamp(0, 1), [ink(0x111525); 4]);

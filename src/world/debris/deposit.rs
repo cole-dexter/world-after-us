@@ -182,7 +182,7 @@ pub(super) fn slab(m: &mut Canvas, key: u64, size: f32, tint: Tone) {
             tint
         };
         m.gradient(
-            Stone,
+            if broken { Scree } else { Stone },
             [lower[j], lower[n], upper[n], upper[j]],
             [col * 0.64, col * 0.64, col, col],
         );

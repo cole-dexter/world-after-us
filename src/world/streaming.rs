@@ -534,17 +534,25 @@ fn overlay(
     palette: &Palette,
 ) -> Option<Entity> {
     let mut parts = m.bake();
-    debug_assert!(parts.len() <= 1);
     let (finish, mesh) = parts.pop()?;
-    Some(
-        commands
-            .spawn((
-                Mesh3d(meshes.add(mesh)),
-                MeshMaterial3d(palette.handle(finish)),
-                NotShadowCaster,
-            ))
-            .id(),
-    )
+    let root = commands
+        .spawn((
+            Mesh3d(meshes.add(mesh)),
+            MeshMaterial3d(palette.handle(finish)),
+            NotShadowCaster,
+        ))
+        .id();
+    // Snow may have opaque ground and a cutout layer on roofs and vehicles.
+    // Keep those batches under one removal and visibility lifetime.
+    for (finish, mesh) in parts {
+        commands.spawn((
+            Mesh3d(meshes.add(mesh)),
+            MeshMaterial3d(palette.handle(finish)),
+            NotShadowCaster,
+            ChildOf(root),
+        ));
+    }
+    Some(root)
 }
 
 pub fn stream(
@@ -601,7 +609,7 @@ pub fn stream(
                         .spawn((Mesh3d(meshes.add(mesh)), MeshMaterial3d(palette.handle(f))));
                     if matches!(
                         f,
-                        Finish::Pane | Finish::Shade | Finish::Herb | Finish::Moss
+                        Finish::Pane | Finish::Shade | Finish::Herb | Finish::Moss | Finish::Loam
                     ) || built.version.detail == Detail::Far
                     {
                         e.insert(NotShadowCaster);

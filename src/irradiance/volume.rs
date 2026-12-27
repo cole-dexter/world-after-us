@@ -193,9 +193,9 @@ impl Grid {
                     (light::crown_tint(s, t) * 0.75, 0.34 * t.leaves, true)
                 }
                 Glass => (Vec3::splat(0.37), 0.43, false),
-                Moss => (Vec3::splat(0.43), 0.21, false),
+                Moss | Loam => (Vec3::splat(0.43), 0.21, false),
                 Metal | Enamel => (Vec3::splat(0.34), 0.91, false),
-                Snow => (Vec3::splat(0.86), 0.72, false),
+                Snow | Powder => (Vec3::splat(0.86), 0.72, false),
                 _ => (Vec3::splat(0.69), 1., false),
             };
             let Some(VertexAttributeValues::Float32x3(xyz)) =

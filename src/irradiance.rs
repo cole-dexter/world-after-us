@@ -64,7 +64,7 @@ impl SiteLight {
     pub fn new(kind: Finish, sky: Handle<Image>) -> Self {
         use Finish::*;
         let family = match kind {
-            Stone | Brick | Render | Ashlar | Spall | Silt => 1.,
+            Stone | Brick | Render | Ashlar | Spall | Scree => 1.,
             Road => 2.,
             Glass | Pane => 3.,
             Water => 4.,
@@ -73,6 +73,8 @@ impl SiteLight {
             Metal => 7.,
             Enamel => 8.,
             Oxide | Rubber | Deadwood => 9.,
+            Silt | Loam => 10.,
+            Powder => 11.,
             _ => 0.,
         };
         Self {

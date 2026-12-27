@@ -154,7 +154,7 @@ pub(super) fn substrate(m: &mut Canvas, s: Scene, road: Tone, concrete: Tone) {
                             // per catchment leaves a visible grid at low tide.
                             let uv = corners.map(|p| {
                                 let c = p.xz();
-                                c / 10.7
+                                c / 1.3
                                     + vec2(
                                         (c.y * 0.25 + c.x * 0.32).sin(),
                                         (c.x * 0.37 - c.y * 0.25).cos(),
@@ -177,7 +177,11 @@ pub(super) fn substrate(m: &mut Canvas, s: Scene, road: Tone, concrete: Tone) {
                                 )
                                 .normalize()
                             });
-                            m.square(Silt, corners, relief, uv, tint);
+                            if rocks > 0.40 && s.state.land.bed[i].blocks_kg > 30. {
+                                m.square(Scree, corners, relief, uv.map(|v| v * 0.65), tint);
+                            } else {
+                                m.square(Silt, corners, relief, uv, tint);
+                            }
                         } else {
                             m.gradient(if rocks > 0.36 { Spall } else { Road }, corners, tint);
                         }
@@ -214,9 +218,26 @@ pub(super) fn substrate(m: &mut Canvas, s: Scene, road: Tone, concrete: Tone) {
                 let soil = ink(0x806443)
                     .lerp(ink(0x514531), c.wet)
                     .lerp(ink(0x718344), c.grass);
+                if size <= 0.02 {
+                    continue;
+                }
+                let forest = s.state.version >= district::STRATA && c.litter + 0.68 * c.tree > 0.53;
+                let mat = if forest { Loam } else { Moss };
+                let mut corners = points(q, axis * size, Vec3::Y.cross(axis) * (size * 0.72));
+                if s.state.version >= district::STRATA {
+                    for v in &mut corners {
+                        v.y += super::super::terrain::datum(
+                            s.map,
+                            s.state,
+                            v.x,
+                            v.z,
+                            site.surface.height(),
+                        ) - site.surface.height();
+                    }
+                }
                 m.square(
-                    Moss,
-                    points(q, axis * size, Vec3::Y.cross(axis) * (size * 0.72)),
+                    mat,
+                    corners,
                     [Vec3::Y; 4],
                     stamp(0, 1),
                     [soil * 0.71, soil, soil * 1.15, soil],

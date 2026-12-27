@@ -109,7 +109,7 @@ pub(crate) fn coating(
         }
         Rubber | Deadwood | Stock => object_material(kind, &mut surface, images),
         Stone | Road | Bark | Brick | Moss | Render | Ashlar | Spall | Enamel | Oxide | Silt
-        | Varnish | Heath => {
+        | Varnish | Heath | Powder | Scree | Loam => {
             if let Some((depth, scale)) = masonry_depth(kind) {
                 surface.depth_map = Some(images.add(depth));
                 surface.parallax_depth_scale = scale;
@@ -124,7 +124,7 @@ pub(crate) fn coating(
                 surface.clearcoat_perceptual_roughness = 0.18;
                 surface.metallic = 0.23;
             }
-            if kind == Moss {
+            if matches!(kind, Moss | Loam) {
                 surface.alpha_mode = AlphaMode::Mask(0.46);
                 surface.reflectance = 0.18;
             }
@@ -344,7 +344,10 @@ fn scan(kind: Finish) -> [Image; 3] {
     }
     let (albedo, normals, roughness, contrast, strength) = match kind {
         Varnish => maps!("red_oak_veneer", 2.7, 0.77),
-        Silt => maps!("aerial_mud_1", 3.19, 1.07),
+        Silt => maps!("brown_mud", 1.86, 0.94),
+        Powder => maps!("snow_02", 0.91, 0.57),
+        Loam => maps!("mud_forest", 1.71, 0.87),
+        Scree => maps!("rubble", 1.48, 1.03),
         Heath => maps!("aerial_grass_rock", 1.98, 1.04),
         Render => maps!("worn_cracked_plaster", 0.93, 0.88),
         Ashlar => maps!("stone_brick_wall_001", 2.15, 1.17),
@@ -369,7 +372,7 @@ fn scan(kind: Finish) -> [Image; 3] {
         means += rgb(p);
     }
     means /= (S * S).div_ceil(13) as f32;
-    let mask = (kind == Moss).then(ground_cover);
+    let mask = matches!(kind, Moss | Loam).then(ground_cover);
     let mut color = Vec::with_capacity(S * S * 4);
     let mut relief = Vec::with_capacity(S * S * 4);
     let mut response = Vec::with_capacity(S * S * 4);
@@ -401,13 +404,15 @@ fn scan(kind: Finish) -> [Image; 3] {
             Enamel => rough[i].saturating_sub(45).max(50),
             Varnish => rough[i].clamp(81, 174),
             Heath => rough[i].max(152),
+            Powder => rough[i].max(193),
+            Scree => rough[i].max(153),
             Oxide => rough[i].saturating_add(84),
             _ => rough[i],
         };
         response.extend([255, r, if kind == Enamel { 255 } else { 0 }, 255]);
     }
     [
-        image(S, color, false, kind == Moss),
+        image(S, color, false, matches!(kind, Moss | Loam)),
         image(S, relief, true, false),
         image(S, response, true, false),
     ]
