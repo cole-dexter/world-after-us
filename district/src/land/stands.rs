@@ -98,9 +98,7 @@ impl Stand {
         self.log_m = self.height_m(sp) * 0.84;
         self.log_dbh_cm = self.dbh_cm;
         self.log_heading = if let Some(deg) = bearing {
-            // Meteorological bearings point *toward* the source. The +Z
-            // axis is south in the game. Heading is measured from +X.
-            std::f32::consts::FRAC_PI_2 + deg.to_radians() + (sample(key ^ 84) - 0.5) * 0.46
+            crate::downwind_radians(deg) + (sample(key ^ 84) - 0.5) * 0.46
         } else {
             (sample(key ^ 84) - 0.5) * std::f32::consts::TAU
         };

@@ -93,7 +93,10 @@ pub(super) fn settled_fragment(
             .origin
             .saturating_sub(1)
             .saturating_sub(levels);
-        p.y -= FLOOR_M * f32::from(lost);
+        let subsidence = (state.buildings[event.lot][event.bay].frame.settlement_m
+            - event.fracture.settlement_m)
+            .max(0.);
+        p.y -= FLOOR_M * f32::from(lost) + subsidence;
     } else if shelf {
         p.y = p.y.min(levels as f32 * FLOOR_M + C + piece.radius * 0.6);
     } else if recorded && wear > 0. {

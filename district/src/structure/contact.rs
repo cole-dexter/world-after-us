@@ -53,7 +53,10 @@ impl Failure {
         let tilt = sample(particle ^ 6) * 2. - 1.;
         let mut x = cx + vx * (dist + radius) + vz * offset;
         let mut z = cz + vz * (dist + radius) + vx * offset;
-        let mut y = crate::terrace_m(lot.x) + CURB_M + f32::from(self.level) * FLOOR_M;
+        // The recorded settlement belongs to the instant of release.
+        // Later damage must not change the parabolic arc on replay.
+        let datum = crate::terrace_m(lot.x) + CURB_M - self.fracture.settlement_m;
+        let mut y = datum + f32::from(self.level) * FLOOR_M;
         let mut up = sample(particle ^ 3) * 1.55;
         let mut speed = 0.6 + sample(particle ^ 4) * 2.25;
         let mut hit = Impact {
@@ -69,10 +72,8 @@ impl Failure {
             ..Impact::default()
         };
         if hit.trapped {
-            let height = crate::terrace_m(lot.x)
-                + CURB_M
-                + FLOOR_M * f32::from(self.fracture.origin.saturating_sub(1))
-                + radius * 0.63;
+            let height =
+                datum + FLOOR_M * f32::from(self.fracture.origin.saturating_sub(1)) + radius * 0.63;
             return (
                 Fragment {
                     p: [cx + offset, height, cz + speed - 1.2],
@@ -153,6 +154,7 @@ mod tests {
         let mut s = Snapshot::fresh(&map);
         let mut event = Failure::fall(&map, MONTH, 0, map.lots[0].corner, 2);
         event.fracture.origin = 1;
+        event.fracture.settlement_m = 0.129;
         for b in &mut s.land.bed {
             b.rise_m = 1.3;
         }
@@ -162,7 +164,10 @@ mod tests {
         }
         for j in 0..PIECES {
             assert!(event.rubble[j].p[1] > 1.29);
-            assert_eq!(event.trajectory(&map, j).last(), Some(&event.rubble[j].p));
+            let trace = event.trajectory(&map, j);
+            let launch = crate::terrace_m(map.lots[0].x) + CURB_M - 0.129 + 2. * FLOOR_M;
+            assert_eq!(trace[0][1], launch);
+            assert_eq!(trace.last(), Some(&event.rubble[j].p));
         }
     }
 }

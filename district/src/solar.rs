@@ -6,6 +6,13 @@ const LATITUDE: f32 = 44_f32.to_radians();
 const OBLIQUITY: f32 = 23.44_f32.to_radians();
 const GRID: f32 = 76_f32.to_radians();
 
+/// Direction of travel, measured from +X towards +Z in the district.
+/// An observed bearing is measured clockwise *from* geographic north
+/// and describes where the wind comes from, not where it pushes the tree.
+pub fn downwind_radians(bearing_deg: f32) -> f32 {
+    std::f32::consts::FRAC_PI_2 + bearing_deg.to_radians() + GRID
+}
+
 pub fn declination(day: f32) -> f32 {
     // Vernal equinox at the start of day 80 (zero based).
     (OBLIQUITY.sin() * ((day - 80.) * TAU / 360.).sin()).asin()
@@ -27,6 +34,16 @@ pub fn solar_direction(hour: f32, declination: f32) -> [f32; 3] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_northerly_wind_moves_with_the_solar_noon_ground_projection() {
+        let [x, _, z] = solar_direction(12., declination(80.));
+        let (s, c) = downwind_radians(0.).sin_cos();
+        assert!(s * z + c * x > 0.69);
+        assert!((s * x - c * z).abs() < 0.000001);
+        let (s1, c1) = downwind_radians(180.).sin_cos();
+        assert!((s + s1).abs() + (c + c1).abs() < 0.000001);
+    }
 
     #[test]
     fn solar_altitudes_agree_with_latitude_and_tilt() {
