@@ -146,7 +146,7 @@ pub fn record(
 ) {
     let now = Instant::now();
     if args.trace {
-        let state = serde_json::json!({
+        let mut state = serde_json::json!({
             "focused":window.focused, "ready":ui.ready, "pending":stream.pending,
             "active":stream.active, "completed":stream.completed, "vertices":stream.vertices,
             "main_ms":timings.previous_ms, "airborne":moving.iter().len(), "failures":session.snapshot.failures.len(),"resident":stream.resident,"building":stream.tasks,"uploads":stream.uploads,
@@ -158,6 +158,8 @@ pub fn record(
             "fullscreen":settings.fullscreen, "large_text":settings.large_text,
             "message":ui.message, "scenario":ui.scenario,"seed_input":ui.seed_input, "compile_ms":stream.compiled_ms
         });
+        state["report"] = ui.meter.into();
+        state["pin"] = ui.pin.map(|v| format!("{v:?}")).into();
         println!("FRAME {state}");
     }
     if !ui.ready || (samples.last.is_none() && (session.seeking || stream.pending > 0)) {

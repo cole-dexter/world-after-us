@@ -403,8 +403,14 @@ impl Sheet {
             );
         }
         if ui.inspect {
-            let panel = inspect::read(eye, s);
-            self.inspector(panel);
+            let target = ui.pin.unwrap_or_else(|| inspect::probe(eye, s));
+            if ui.meter == 0 {
+                let panel = inspect::read(target, s);
+                self.inspector(panel, ui.pin.is_some());
+            } else {
+                let panel = crate::meter::read(s, target, ui.meter);
+                self.instrument(panel, ui.pin.is_some());
+            }
         }
         if ui.lens != Lens::Off {
             self.fill(pad - 7., 65., 222., 72., 5., DEEP.with_alpha(0.86));
@@ -484,7 +490,53 @@ impl Sheet {
         }
     }
 
-    fn inspector(&mut self, p: inspect::Readout) {
+    fn instrument(&mut self, p: crate::meter::Panel, pinned: bool) {
+        let x = self.w - 338.;
+        let y = if self.h < 552. { 58. } else { 78. };
+        if !pinned {
+            for (width, height) in [(2., 12.), (12., 2.)] {
+                self.fill(
+                    (self.w - width) * 0.5,
+                    (self.h - height) * 0.5,
+                    width,
+                    height,
+                    1.,
+                    PAPER,
+                );
+            }
+        }
+        self.hit(x, y, 315., 314., A::None);
+        self.fill(x, y, 315., 314., 6., DEEP.with_alpha(0.935));
+        self.fill(x, y, 2., 314., 0., if pinned { AMBER } else { MINT });
+        self.left(x + 17., y + 14., 228., Mono, 12., MINT, p.coordinate);
+        if pinned {
+            self.right(x + 298., y + 14., 78., Mono, 12., AMBER, "PINNED");
+        }
+        self.left(x + 17., y + 35., 278., Book, 26., PAPER, p.title);
+        for (i, (label, value)) in p.rows.into_iter().enumerate() {
+            let top = y + 74. + i as f32 * 22.;
+            self.left(x + 17., top, 132., Body, 14., PALE, label);
+            self.right(x + 297., top + 1., 166., Mono, 13., PAPER, value);
+        }
+        self.fill(x + 17., y + 211., 279., 1., 0., PAPER.with_alpha(0.22));
+        self.left(x + 17., y + 220., 281., Body, 14., PALE, p.note);
+        self.meter_keys(x + 17., y + 286., pinned);
+    }
+    fn meter_keys(&mut self, x: f32, y: f32, pinned: bool) {
+        for (i, (name, action)) in [
+            ("X  NEXT", A::Report(false)),
+            (if pinned { "Z  UNPIN" } else { "Z  PIN" }, A::Pin),
+            ("I  CLOSE", A::Inspect),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let x = x + 90. * i as f32;
+            let over = self.hit(x - 3., y - 5., 83., 25., action);
+            self.left(x, y, 85., Mono, 12., if over { PAPER } else { AMBER }, name);
+        }
+    }
+    fn inspector(&mut self, p: inspect::Readout, pinned: bool) {
         let h = self.h;
         let x = self.w - 318.;
         let y = if h < 552. { 58. } else { 78. };
@@ -527,15 +579,7 @@ impl Sheet {
         }
         self.left(x + 18., y + 203., 262., Mono, 13., AMBER, p.detail);
         self.left(x + 18., y + 230., 254., Body, 15., PAPER, p.reason);
-        self.left(
-            x + 18.,
-            y + 286.,
-            268.,
-            Mono,
-            11.,
-            PALE,
-            "ILLUSTRATIVE MODEL     I   CLOSE",
-        );
+        self.meter_keys(x + 18., y + 286., pinned);
     }
     fn field_book(&mut self, x: f32, y: f32, ui: &Interface) {
         self.left(

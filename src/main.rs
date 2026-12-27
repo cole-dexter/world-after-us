@@ -13,6 +13,7 @@ mod hud;
 mod inspect;
 mod irradiance;
 mod light;
+mod meter;
 mod reflections;
 mod sequence;
 mod sound;

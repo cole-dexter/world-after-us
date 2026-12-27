@@ -89,6 +89,8 @@ pub fn read(
             },
         ),
         (Pad::North, A::Fly),
+        (Pad::RightThumb, A::Report(false)),
+        (Pad::Mode, A::Pin),
         (Pad::West, A::Inspect),
         (Pad::East, A::Compare),
         (Pad::Start, A::ToggleMenu),

@@ -33,11 +33,20 @@ pub fn probe(eye: &Observer, s: &Session) -> Focus {
         if let Some(lot) = site.lot {
             let k = s.map.lots[lot].bay(p.x, p.z);
             let bay = s.snapshot.buildings[lot][k];
-            if p.y < CURB_M + FLOOR_M * bay.levels as f32 && bay.levels > 0 {
+            if p.y
+                < CURB_M
+                    + FLOOR_M * bay.levels as f32
+                    + (if s.snapshot.version >= district::STRATA {
+                        district::terrace_m(s.map.lots[lot].x)
+                    } else {
+                        0.
+                    })
+                && bay.levels > 0
+            {
                 return Focus::Column(lot, k);
             }
         }
-        if p.y < site.surface.height() + 0.09 {
+        if p.y < site.surface.height() + s.snapshot.land.elevation(p.x, p.z) + 0.09 {
             return ground(p);
         }
     }
@@ -52,8 +61,8 @@ pub struct Readout {
     pub reason: &'static str,
     pub detail: String,
 }
-pub fn read(eye: &Observer, s: &Session) -> Readout {
-    match probe(eye, s) {
+pub fn read(target: Focus, s: &Session) -> Readout {
+    match target {
         Focus::Column(id, k) => {
             let b = s.snapshot.buildings[id][k];
             let lot = &s.map.lots[id];
@@ -256,6 +265,13 @@ pub fn read(eye: &Observer, s: &Session) -> Readout {
 
 fn overlay_value(lens: Lens, i: usize, site: Site, map: &District, state: &Snapshot) -> (f32, f32) {
     let c = state.cells[i];
+    let bed = state.land.bed.get(i).copied().unwrap_or_default();
+    let extra = match lens {
+        Lens::Ground => ((bed.rise_m + 1.) / 2.).clamp(0., 1.),
+        Lens::Salt => bed.brine,
+        Lens::Humus => (bed.humus / 18.).clamp(0., 1.),
+        _ => 0.,
+    };
     if let Some(id) = site.lot
         && !c.exposed
     {
@@ -266,8 +282,14 @@ fn overlay_value(lens: Lens, i: usize, site: Site, map: &District, state: &Snaps
             Lens::Roots => b.ivy,
             Lens::Damage => 1. - b.capacity,
             Lens::Off => 0.,
+            Lens::Ground | Lens::Humus | Lens::Salt => extra,
         };
-        (v, CURB_M + b.levels as f32 * FLOOR_M)
+        let base = if state.land.bed.is_empty() {
+            0.
+        } else {
+            district::terrace_m(map.lots[id].x)
+        };
+        (v, base + CURB_M + b.levels as f32 * FLOOR_M)
     } else {
         let v = match lens {
             Lens::Moisture => c.wet,
@@ -280,8 +302,10 @@ fn overlay_value(lens: Lens, i: usize, site: Site, map: &District, state: &Snaps
                 }
             }
             Lens::Off => 0.,
+            Lens::Ground | Lens::Humus | Lens::Salt => extra,
         };
-        (v, site.surface.height())
+        let [x, z] = center(i);
+        (v, site.surface.height() + state.land.elevation(x, z))
     }
 }
 #[derive(Default)]

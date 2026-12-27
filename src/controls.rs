@@ -37,6 +37,9 @@ pub enum Lens {
     Moisture,
     Roots,
     Damage,
+    Ground,
+    Salt,
+    Humus,
 }
 impl Lens {
     fn next(self) -> Self {
@@ -44,7 +47,10 @@ impl Lens {
             Self::Off => Self::Moisture,
             Self::Moisture => Self::Roots,
             Self::Roots => Self::Damage,
-            Self::Damage => Self::Off,
+            Self::Damage => Self::Ground,
+            Self::Ground => Self::Salt,
+            Self::Salt => Self::Humus,
+            Self::Humus => Self::Off,
         }
     }
     pub fn label(self) -> &'static str {
@@ -53,6 +59,9 @@ impl Lens {
             Self::Moisture => "Moisture",
             Self::Roots => "Roots",
             Self::Damage => "Damage",
+            Self::Ground => "Ground",
+            Self::Salt => "Salt",
+            Self::Humus => "Humus",
         }
     }
 }
@@ -80,6 +89,8 @@ pub enum Action {
     Next,
     Back,
     Inspect,
+    Report(bool),
+    Pin,
     Lens,
     Hide,
     Save,
@@ -141,6 +152,8 @@ pub const TOUR: [(usize, u64, &str, &str); 6] = [
 pub struct Interface {
     pub page: Page,
     pub inspect: bool,
+    pub pin: Option<crate::inspect::Focus>,
+    pub meter: usize,
     pub lens: Lens,
     pub hide: bool,
     pub tour: Option<usize>,
@@ -179,6 +192,8 @@ impl Interface {
         self.comparison = None;
         self.lens = Lens::Off;
         self.inspect = false;
+        self.pin = None;
+        self.meter = 0;
         self.page = Page::World;
         self.hide = false;
         self.opening = 0.;
@@ -276,6 +291,8 @@ fn shortcuts(k: &ButtonInput<KeyCode>, mut push: impl FnMut(Action)) {
         (KeyN, Page(self::Page::Seed)),
         (KeyK, Page(self::Page::Year)),
         (KeyI, Inspect),
+        (KeyX, Report(shift)),
+        (KeyZ, Pin),
         (KeyO, Lens),
         (F2, Hide),
         (F3, Page(self::Page::Field)),
@@ -356,6 +373,7 @@ pub fn input(
     let dt = time.delta_secs().min(0.115);
     let previous = *settings;
     let previous_page = ui.page;
+    let generation = session.generation;
     let key = &devices.keys;
     let mut actions = Vec::with_capacity(2);
     if !window.focused {
@@ -716,6 +734,28 @@ pub fn input(
             A::Trial => {
                 ui.trial = (ui.trial + 1) % (district::TRIALS + 1);
             }
+            A::Report(reverse) => {
+                let count = crate::meter::PAGES;
+                ui.meter = (ui.meter + if reverse { count - 1 } else { 1 }) % count;
+                ui.inspect = true;
+                ui.tour = None;
+                ui.visit = None;
+                ui.page = Page::World;
+                ui.hide = false;
+            }
+            A::Pin => {
+                if ui.pin.take().is_none() {
+                    ui.pin = Some(crate::inspect::probe(&eye, &session));
+                    ui.toast("Site pinned   /   X changes the report");
+                } else {
+                    ui.toast("Following the camera");
+                }
+                ui.inspect = true;
+                ui.page = Page::World;
+                ui.tour = None;
+                ui.visit = None;
+                ui.hide = false;
+            }
             A::Inspect => {
                 ui.inspect = !ui.inspect;
                 ui.tour = None;
@@ -831,6 +871,10 @@ pub fn input(
             }
             A::None => {}
         }
+    }
+    if generation != session.generation {
+        ui.pin = None;
+        ui.meter = 0;
     }
     if previous_page != ui.page {
         ui.focus = None;
