@@ -67,8 +67,7 @@ impl Catchment {
         for i in (W - 1..CELLS).step_by(W) {
             let s = map.sites[i];
             let bed = &state.land.bed[i];
-            let crest =
-                0.38 + 0.41 * sample(s.key ^ 0x381) - bed.retreat_m * 0.55 - bed.abrasion_m * 0.36;
+            let crest = bed.quay_m(s.key);
             let height = crest.max(self.sites[i].grade * 0.001);
             let mm = (height * 1000.).ceil() as i32;
             self.sill[i] = mm;

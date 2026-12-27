@@ -453,11 +453,13 @@ mod tests {
         let flat = sample(&state);
         assert!(!flat.is_empty());
         assert_eq!(flat, sample(&state));
-        for r in &mut state.remains {
-            r.cover_mm = 200.;
+        for b in &mut state.land.bed {
+            b.rise_m += 0.2;
         }
         let raised = sample(&state);
-        assert!(!raised.is_empty());
-        assert!(raised.iter().all(|p| p[1] > 0.12));
+        assert_eq!(raised.len(), flat.len());
+        for (p, q) in raised.iter().zip(flat) {
+            assert!((p[1] - q[1] - 0.2).abs() < 0.00001);
+        }
     }
 }

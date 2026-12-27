@@ -104,7 +104,21 @@ pub fn build(m: &mut Canvas, s: Scene) {
         for (k, b) in bays.into_iter().enumerate() {
             let [cx, cz] = l.bay_center(k);
             let front = Front::new(l, b);
-            m.local(vec3(cx, CURB_M, cz), Quat::IDENTITY, |m| {
+            let datum = if s.state.version >= district::STRATA {
+                district::terrace_m(l.x)
+            } else {
+                0.
+            };
+            m.local(vec3(cx, CURB_M + datum, cz), Quat::IDENTITY, |m| {
+                if b.levels > 0 && datum > 0. {
+                    // A level sill on sloping ground needs a continuous plinth.
+                    m.block(
+                        Stone,
+                        vec3(0., -0.25, 0.),
+                        vec3(l.w - 0.03, 0.51, l.d - 0.03),
+                        ink(0x66635b),
+                    );
+                }
                 let h = b.levels as f32 * F;
                 let width = Vec3::new(l.w, 0., l.d);
                 if b.levels > 0 {
@@ -1031,7 +1045,11 @@ impl Wall<'_> {
                 if size < 0.045 || (!self.s.near() && size < 0.19) {
                     continue;
                 }
-                let at = foot + vec3(rng.range(-0.39, 0.39), 0., rng.range(-0.87, 0.21));
+                let mut at = foot + vec3(rng.range(-0.39, 0.39), 0., rng.range(-0.87, 0.21));
+                if self.s.state.version >= district::STRATA {
+                    let q = m.at(at);
+                    at.y = self.s.state.land.elevation(q.x, q.z) - (q.y - CURB_M);
+                }
                 debris::mineral(m, at, size, key, tint);
                 if self.s.near() && size > 0.13 {
                     let offset = vec3(0.37, 0., rng.range(-0.47, 0.27));
@@ -1425,7 +1443,11 @@ mod tests {
                 else {
                     panic!("missing position data");
                 };
-                assert!(points.iter().all(|p| p[1] <= CURB_M + 0.14));
+                assert!(
+                    points
+                        .iter()
+                        .all(|p| p[1] - state.land.elevation(p[0], p[2]) <= CURB_M + 0.14)
+                );
             }
         }
     }

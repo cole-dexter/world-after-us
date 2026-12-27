@@ -143,20 +143,25 @@ pub fn build(m: &mut Canvas, s: Scene) {
     let ground = s.state.cells[index(bx + 26., bz + 4.)];
     let road = ink(0x646366).lerp(ink(0x554f40), ground.damage * 0.8);
     let concrete = ink(0xbaa993).lerp(ink(0x83715a), ground.damage * 0.8);
-    // Near streets replace the outer band with mitered lane sections.
-    let width = if s.near() {
-        paving::asphalt::INNER * 2.
+    let start = m.mark();
+    if s.state.version >= district::STRATA {
+        super::terrain::apron(m, s, road, concrete);
     } else {
-        60.
-    };
-    m.ground(Road, vec3(bx, 0., bz), width, width, road);
-    m.block(
-        Stone,
-        vec3(bx, C * 0.5, bz),
-        vec3(47.99, C, 47.99),
-        concrete * if s.near() { 0.37 } else { 0.73 },
-    );
-    m.ground(Stone, vec3(bx, C + 0.002, bz), 40., 40., ink(0x6c7543));
+        // Near streets replace the outer band with mitered lane sections.
+        let width = if s.near() {
+            paving::asphalt::INNER * 2.
+        } else {
+            60.
+        };
+        m.ground(Road, vec3(bx, 0., bz), width, width, road);
+        m.block(
+            Stone,
+            vec3(bx, C * 0.5, bz),
+            vec3(47.99, C, 47.99),
+            concrete * if s.near() { 0.37 } else { 0.73 },
+        );
+        m.ground(Stone, vec3(bx, C + 0.002, bz), 40., 40., ink(0x6c7543));
+    }
     paving::substrate(m, s, road, concrete);
     for j in 0_u64..4 {
         m.local(
@@ -358,9 +363,12 @@ pub fn build(m: &mut Canvas, s: Scene) {
             }
         }
     }
+    m.follow(start, &s.state.land, f32::MAX);
     windfall::build(m, s);
     for prop in fixtures(s.block, s.map.seed) {
-        fixtures::draw(m, s, &prop);
+        let mut p = prop;
+        p.base = super::terrain::fitting(s, p.base);
+        fixtures::draw(m, s, &p);
     }
 }
 
@@ -373,12 +381,21 @@ pub fn wet(m: &mut Canvas, cells: &[district::Cell], s: Scene) {
                 let [x, z] = center(i);
                 let r = s.state.remains[i];
                 let depth = district::Basin::new(i, &site).depths(&c, &r);
-                let y = site.surface.height() + lift(s, x, z) + 0.009 + c.pool * 0.001;
+                let y = site.surface.height()
+                    + if s.state.version < district::STRATA {
+                        lift(s, x, z)
+                    } else {
+                        0.
+                    }
+                    + 0.009
+                    + c.pool * 0.001;
+                let start = m.mark();
                 let color = ink(0x53656a).lerp(
                     ink(0x4b4432),
                     (0.54 * c.litter + 0.004 * r.cover_mm).min(1.),
                 );
                 m.pool(vec3(x, y, z), depth, color);
+                m.follow(start, &s.state.land, f32::MAX);
             }
             continue;
         }

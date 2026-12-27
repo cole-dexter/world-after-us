@@ -66,21 +66,41 @@ pub(super) fn exposure(state: &Snapshot, event: &Failure, site: usize) -> f32 {
 pub(super) fn settled_fragment(
     state: &Snapshot,
     event: &Failure,
-    piece: &Fragment,
+    fragment: usize,
 ) -> Option<(Vec3, f32)> {
+    let piece = &event.rubble[fragment];
     let mut p = Vec3::from_array(piece.p);
     let site = index(p.x, p.z);
     let local = state.remains[site];
     let ruin = state.ruins[event.lot][event.bay];
     let levels = state.buildings[event.lot][event.bay].levels;
-    let shelf = p.y > C + piece.radius * 0.63 + 0.01;
+    let recorded = event.fracture.origin != 0;
+    let shelf = if recorded {
+        event.fracture.impacts[fragment].trapped
+    } else {
+        p.y > C + piece.radius * 0.63 + 0.01
+    };
     let wear = exposure(state, event, site);
     // Material thrown onto the street experiences local cover. Pieces left
     // on slabs descend with their support and eventually share its burial.
     let mut cover = local.cover_mm;
     let mut decay = wear;
-    if shelf {
+    if shelf && recorded {
+        // The original landing height includes the terrace of the
+        // supporting building. Only subsequent loss of support lowers it.
+        let lost = event
+            .fracture
+            .origin
+            .saturating_sub(1)
+            .saturating_sub(levels);
+        p.y -= FLOOR_M * f32::from(lost);
+    } else if shelf {
         p.y = p.y.min(levels as f32 * FLOOR_M + C + piece.radius * 0.6);
+    } else if recorded && wear > 0. {
+        // A fragment may be buried by later deposition. When its bed is
+        // scoured instead, it cannot hang in mid-air over the cut.
+        let ceiling = state.land.elevation(p.x, p.z) + C + piece.radius * 0.63;
+        p.y = p.y.min(ceiling);
     }
     if levels == 0 && (shelf || event.level == 1) {
         cover = cover.max(ruin.burial_mm);
@@ -92,7 +112,7 @@ pub(super) fn settled_fragment(
     if radius < 0.036 {
         return None;
     }
-    p.y -= (piece.radius - radius) * if shelf { 0.6 } else { 0.63 };
+    p.y -= (piece.radius - radius) * if shelf && !recorded { 0.6 } else { 0.63 };
     Some((p, radius))
 }
 
@@ -109,7 +129,7 @@ pub(super) fn build(m: &mut Canvas, s: Scene, animate_from: usize) -> Vec<Piece>
         .enumerate()
     {
         for (i, r) in f.rubble.iter().enumerate() {
-            let Some((p, radius)) = settled_fragment(s.state, f, r) else {
+            let Some((p, radius)) = settled_fragment(s.state, f, i) else {
                 continue;
             };
             if (s.far() && radius < 0.48) || (!s.near() && radius < 0.26) {
@@ -272,20 +292,19 @@ mod tests {
         let p = vec3(0., 0.315, 0.);
         let event = fallen(p);
         let original = event.clone();
-        let piece = &event.rubble[0];
         let site = index(p.x, p.z);
         state.seconds = event.time;
-        assert_eq!(settled_fragment(&state, &event, piece), Some((p, 0.5)));
+        assert_eq!(settled_fragment(&state, &event, 0), Some((p, 0.5)));
         state.seconds += 100 * YEAR;
-        let (settled, radius) = settled_fragment(&state, &event, piece).unwrap();
+        let (settled, radius) = settled_fragment(&state, &event, 0).unwrap();
         assert!(settled.y < p.y && radius < 0.37);
         state.remains[site].breakup = 1.;
         state.remains[site].cover_mm = 90.;
-        assert!(settled_fragment(&state, &event, piece).unwrap().1 < radius);
+        assert!(settled_fragment(&state, &event, 0).unwrap().1 < radius);
         state.seconds += 800 * YEAR;
-        assert!(settled_fragment(&state, &event, piece).is_none());
+        assert!(settled_fragment(&state, &event, 0).is_none());
         state.seconds = event.time;
-        assert_eq!(settled_fragment(&state, &event, piece), Some((p, 0.5)));
+        assert_eq!(settled_fragment(&state, &event, 0), Some((p, 0.5)));
         assert_eq!(event, original);
     }
 
@@ -295,16 +314,33 @@ mod tests {
         let mut state = Snapshot::fresh(&map);
         let [x, z] = map.lots[0].bay_center(0);
         let event = fallen(vec3(x, C + FLOOR_M + 0.3, z));
-        let piece = &event.rubble[0];
         state.seconds = event.time + 80 * YEAR;
         state.buildings[0][0].levels = 1;
-        let (high, _) = settled_fragment(&state, &event, piece).unwrap();
+        let (high, _) = settled_fragment(&state, &event, 0).unwrap();
         state.buildings[0][0].levels = 0;
-        let (low, _) = settled_fragment(&state, &event, piece).unwrap();
+        let (low, _) = settled_fragment(&state, &event, 0).unwrap();
         assert!((high.y - low.y - FLOOR_M).abs() < 0.0001);
         state.ruins[0][0].disintegration = 0.9;
         state.ruins[0][0].burial_mm = 230.;
-        assert!(settled_fragment(&state, &event, piece).is_none());
+        assert!(settled_fragment(&state, &event, 0).is_none());
+    }
+
+    #[test]
+    fn raised_ground_is_not_a_shelf_and_storey_loss_keeps_the_terrace() {
+        let mut state = Snapshot::fresh(&district::District::new(district::DEFAULT_SEED));
+        let p = vec3(-120., 2.35 + C + 0.315, 0.);
+        let mut event = fallen(p);
+        event.fracture.origin = 2;
+        event.rubble[1].p[1] += FLOOR_M;
+        event.fracture.impacts[1].trapped = true;
+        state.seconds = event.time;
+        state.buildings[0][0].levels = 1;
+        assert_eq!(settled_fragment(&state, &event, 0).unwrap().0, p);
+        assert!((settled_fragment(&state, &event, 1).unwrap().0.y - p.y - FLOOR_M).abs() < 0.0001);
+        state.buildings[0][0].levels = 0;
+        for j in 0..2 {
+            assert!(settled_fragment(&state, &event, j).unwrap().0.distance(p) < 0.0001);
+        }
     }
 
     #[test]

@@ -6,7 +6,7 @@ use std::f32::consts::{FRAC_PI_2, TAU};
 
 // Off-grid scenery uses the nearest shoreline's steel loss and district
 // damage as proxies. No independent simulation or calendar cutoffs.
-pub fn coastline(m: &mut Canvas, state: &district::Snapshot) {
+pub fn coastline(m: &mut Canvas, map: &district::District, state: &district::Snapshot) {
     let steel = |x, z| state.remains[district::index(x, z)].loss_mm;
     let floors: usize = state
         .buildings
@@ -23,64 +23,67 @@ pub fn coastline(m: &mut Canvas, state: &district::Snapshot) {
         .sum::<f32>()
         / (state.ruins.len().max(1) * 4) as f32;
     let mut rng = Rng(4_191);
-    m.ground(
-        Water,
-        vec3(0., district::MEAN_SEA_M, 0.),
-        1250.,
-        1250.,
-        ink(0x30535a),
-    );
-    m.block(
-        Stone,
-        vec3(0., -1.63, 0.),
-        vec3(240., 3.16, 300.),
-        ink(0x655f52),
-    );
-    for sign in [-1., 1.] {
-        for (x, z, len, angle) in [(120., 0., 300., 0.), (0., 150., 240., FRAC_PI_2)] {
-            m.local(
-                vec3(x * sign, 0., z * sign),
-                Quat::from_rotation_y(angle),
-                |m| {
-                    let cap = 0.64 * (1. - weathered).powi(2);
-                    if cap > 0.04 {
-                        m.block(
-                            Stone,
-                            Vec3::ZERO,
-                            vec3(0.78, cap, len),
-                            ink(0xafa68f).lerp(ink(0x555d42), weathered),
-                        );
-                    }
-                    for j in 0..(len as i32 / 6) {
-                        let p = Vec3::Z * (j as f32 * 6. - len * 0.5);
-                        let a = m.at(p);
-                        let corrosion = steel(a.x, a.z);
-                        let key = u64::from(a.x.to_bits()) << 32 | u64::from(a.z.to_bits());
-                        let grade = district::sample(key);
-                        let rust = ink(0x484a40).lerp(ink(0x824125), corrosion.min(1.));
-                        if corrosion < 1.2 + 1.4 * grade {
-                            m.tube(Metal, p, p + Vec3::Y * 1.13, 0.099, 0.074, 5, rust);
-                            let q = p + Vec3::Y;
-                            if corrosion < 0.32 + 0.74 * grade {
-                                m.rod(Metal, q, q + Vec3::Z * 6., 0.054, rust);
-                            }
-                        } else if grade < weathered {
-                            m.tube(
+    if state.land.bed.is_empty() {
+        m.ground(
+            Water,
+            vec3(0., district::MEAN_SEA_M, 0.),
+            1250.,
+            1250.,
+            ink(0x30535a),
+        );
+        m.block(
+            Stone,
+            vec3(0., -1.63, 0.),
+            vec3(240., 3.16, 300.),
+            ink(0x655f52),
+        );
+        for sign in [-1., 1.] {
+            for (x, z, len, angle) in [(120., 0., 300., 0.), (0., 150., 240., FRAC_PI_2)] {
+                m.local(
+                    vec3(x * sign, 0., z * sign),
+                    Quat::from_rotation_y(angle),
+                    |m| {
+                        let cap = 0.64 * (1. - weathered).powi(2);
+                        if cap > 0.04 {
+                            m.block(
                                 Stone,
-                                p - Vec3::Y * 2.95,
-                                p + Vec3::Y * grade * 0.37,
-                                1.9 + grade,
-                                0.61 + grade,
-                                8,
-                                ink(0x666650),
+                                Vec3::ZERO,
+                                vec3(0.78, cap, len),
+                                ink(0xafa68f).lerp(ink(0x555d42), weathered),
                             );
                         }
-                    }
-                },
-            );
+                        for j in 0..(len as i32 / 6) {
+                            let p = Vec3::Z * (j as f32 * 6. - len * 0.5);
+                            let a = m.at(p);
+                            let corrosion = steel(a.x, a.z);
+                            let key = u64::from(a.x.to_bits()) << 32 | u64::from(a.z.to_bits());
+                            let grade = district::sample(key);
+                            let rust = ink(0x484a40).lerp(ink(0x824125), corrosion.min(1.));
+                            if corrosion < 1.2 + 1.4 * grade {
+                                m.tube(Metal, p, p + Vec3::Y * 1.13, 0.099, 0.074, 5, rust);
+                                let q = p + Vec3::Y;
+                                if corrosion < 0.32 + 0.74 * grade {
+                                    m.rod(Metal, q, q + Vec3::Z * 6., 0.054, rust);
+                                }
+                            } else if grade < weathered {
+                                m.tube(
+                                    Stone,
+                                    p - Vec3::Y * 2.95,
+                                    p + Vec3::Y * grade * 0.37,
+                                    1.9 + grade,
+                                    0.61 + grade,
+                                    8,
+                                    ink(0x666650),
+                                );
+                            }
+                        }
+                    },
+                );
+            }
         }
+    } else {
+        super::terrain::tide::perimeter(m, map, state, weathered);
     }
-
     // Compression arches built from paired stone voussoirs.
     let arch = |bay: i32| {
         steel(bay as f32 * 19., -180.) + lost * 0.81

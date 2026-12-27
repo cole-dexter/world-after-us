@@ -87,7 +87,9 @@ fn compile(s: Scene, version: Stamp, animate_from: usize) -> Built {
     streets::build(&mut m, s);
     let loose = debris::build(&mut m, s, animate_from);
     architecture::build(&mut m, s);
+    let plants = m.mark();
     botany::understory(&mut m, s);
+    m.follow(plants, &s.state.land, f32::MAX);
     let trees = botany::trees(&mut m, s);
     Built {
         version,
@@ -160,7 +162,8 @@ pub fn verify_meshes(map: &District, state: &Snapshot) -> usize {
         }
     }
     let mut m = Canvas::default();
-    horizon::coastline(&mut m, state);
+    horizon::coastline(&mut m, map, state);
+    terrain::tide::flood(&mut m, state, state.climate.sea_level_m(state.seconds));
     let mut afloat = Canvas::default();
     for line in harbour::build(&mut m, &mut afloat, state) {
         line.draw(
@@ -204,6 +207,8 @@ struct Coast {
     floating: Vec<Entity>,
     lines: Vec<harbour::Mooring>,
     rope_mesh: Option<Entity>,
+    overtopping: Option<Entity>,
+    extent: Option<(u64, u64, i32)>,
     last_mm: Option<i32>,
 }
 impl Coast {
@@ -218,6 +223,39 @@ impl Coast {
         let exact = !session.seeking && (session.dial.paused || session.dial.rate < 4);
         let tide = session.snapshot.climate.sea_level_m(session.shown);
         let offset_mm = ((tide - district::MEAN_SEA_M) * 1000.).round() as i32;
+        if !session.snapshot.land.bed.is_empty()
+            && (session.snapshot.climate.has_gauge()
+                || session.snapshot.climate == district::Climate::Exposed)
+        {
+            // Only remesh the wet/dry boundary at a new centimetre in
+            // motion. Translate the whole surface at millimetre precision.
+            let bin = if exact {
+                offset_mm
+            } else {
+                offset_mm.div_euclid(10) * 10
+            };
+            let stamp = (session.generation, session.shown / STEP, bin);
+            if self.extent != Some(stamp) {
+                self.extent = Some(stamp);
+                if let Some(id) = self.overtopping.take() {
+                    commands.entity(id).despawn();
+                }
+                let mut incoming = Canvas::default();
+                let stage = district::MEAN_SEA_M + bin as f32 * 0.001;
+                terrain::tide::flood(&mut incoming, &session.snapshot, stage);
+                self.overtopping = overlay(incoming, commands, meshes, palette);
+            }
+            if let Some(id) = self.overtopping {
+                commands.entity(id).insert(Transform::from_xyz(
+                    0.,
+                    (offset_mm - bin) as f32 * 0.001,
+                    0.,
+                ));
+            }
+        } else if let Some(id) = self.overtopping.take() {
+            commands.entity(id).despawn();
+            self.extent = None;
+        }
         if self.stamp.is_some_and(|(generation, previous)| {
             generation == session.generation
                 && (previous == month || (!exact && previous / 120 == month / 120))
@@ -233,7 +271,7 @@ impl Coast {
         self.last_mm = None;
         // Keep the breakwater's bounds separate for culling and shadows.
         let mut coast = Canvas::default();
-        horizon::coastline(&mut coast, &session.snapshot);
+        horizon::coastline(&mut coast, &session.map, &session.snapshot);
         let mut wharf = Canvas::default();
         let mut boats = Canvas::default();
         self.lines = harbour::build(&mut wharf, &mut boats, &session.snapshot);

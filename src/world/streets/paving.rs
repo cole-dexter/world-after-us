@@ -50,6 +50,9 @@ fn earth(s: Scene, v: Vec3, original: Tone) -> Tone {
 /// Shared elevations on the two-metre lattice. Compress deep cover into
 /// the wearing course as well as above it; avoid burying the entire understory.
 pub(crate) fn lift(s: Scene, x: f32, z: f32) -> f32 {
+    if s.state.version >= district::STRATA {
+        return s.state.land.elevation(x, z);
+    }
     if s.state.version < 5 {
         return 0.;
     }
@@ -70,6 +73,15 @@ pub(crate) fn lift(s: Scene, x: f32, z: f32) -> f32 {
 /// The original road and raised slab remain the physical datum. Clip
 /// half-samples at the edge of the block, not at the centre of the street.
 pub(super) fn substrate(m: &mut Canvas, s: Scene, road: Tone, concrete: Tone) {
+    // In recent models the entire street, including these details, gets
+    // one continuous deformation after all four corners have been joined.
+    let raised = |x, z| {
+        if s.state.version >= district::STRATA {
+            0.
+        } else {
+            lift(s, x, z)
+        }
+    };
     let [bx, bz] = block_center(s.block);
     for j in 0..=15 {
         for k in 0..=15 {
@@ -96,7 +108,7 @@ pub(super) fn substrate(m: &mut Canvas, s: Scene, road: Tone, concrete: Tone) {
                 (z - 2.).max(bz - 30.),
             );
             let hi = vec3((x + 2.).min(bx + 30.), lo.y, (z + 2.).min(bz + 30.));
-            let displacement = lift(s, x, z);
+            let displacement = raised(x, z);
             if s.state.version >= 5 {
                 // Split the substrate on site centres and block borders.
                 // Adjacent meshes evaluate the same shared edge positions.
@@ -104,7 +116,7 @@ pub(super) fn substrate(m: &mut Canvas, s: Scene, road: Tone, concrete: Tone) {
                     let u = lo.x + 2. * a as f32;
                     for b in 0..((hi.z - lo.z) as usize / 2) {
                         let v = lo.z + 2. * b as f32;
-                        let p = |a, b| vec3(a, lo.y + lift(s, a, b), b);
+                        let p = |a, b| vec3(a, lo.y + raised(a, b), b);
                         let corners = [p(u, v + 2.), p(u + 2., v + 2.), p(u + 2., v), p(u, v)];
                         m.gradient(Road, corners, corners.map(|v| earth(s, v, base)));
                     }

@@ -14,6 +14,7 @@ mod snow;
 mod streaming;
 mod streets;
 pub(crate) mod surfaces;
+mod terrain;
 pub use debris::{Flight, play};
 pub use mesh::{Canvas, Finish, ink};
 pub use streaming::*;
@@ -91,15 +92,19 @@ pub fn blocked(map: &District, state: &Snapshot, x: f32, z: f32) -> bool {
         .rev()
         .filter(|e| map.lots[e.lot].block == block)
         .any(|e| {
-            e.rubble.iter().any(|piece| {
+            e.rubble.iter().enumerate().any(|(j, piece)| {
                 if piece.radius <= 0.37
                     || (piece.p[0] - x).abs() >= piece.radius + R
                     || (piece.p[2] - z).abs() >= piece.radius + R
                 {
                     return false;
                 }
-                debris::settled_fragment(state, e, piece).is_some_and(|(p, radius)| {
-                    radius > 0.37 && p.y < 1. && (p.x - x).hypot(p.z - z) < radius + R
+                debris::settled_fragment(state, e, j).is_some_and(|(p, radius)| {
+                    let h = p.y - state.land.elevation(x, z) - map.sites[i].surface.height();
+                    radius > 0.37
+                        && h < 1.
+                        && h + 0.63 * radius > 0.14
+                        && (p.x - x).hypot(p.z - z) < radius + R
                 })
             })
         })
@@ -159,7 +164,8 @@ mod decay_tests {
             .flat_map(|e| {
                 e.rubble
                     .iter()
-                    .filter_map(|f| debris::settled_fragment(&t.now, e, f))
+                    .enumerate()
+                    .filter_map(|(j, _)| debris::settled_fragment(&t.now, e, j))
             })
             .filter(|(_, r)| *r > 0.37)
             .count();

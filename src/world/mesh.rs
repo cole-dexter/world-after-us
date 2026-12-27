@@ -98,6 +98,43 @@ pub struct Canvas {
     frame: Affine3A,
 }
 impl Canvas {
+    pub(super) fn mark(&self) -> [usize; FINISHES.len()] {
+        std::array::from_fn(|i| self.batches[i].positions.len())
+    }
+    /// Change just the vertices added since a mark, with independent
+    /// inverse-transpose normals and forward tangents under y += f(x,z).
+    pub(super) fn follow(
+        &mut self,
+        start: [usize; FINISHES.len()],
+        land: &district::Land,
+        limit: f32,
+    ) {
+        if land.bed.is_empty() {
+            return;
+        }
+        for (b, lo) in self.batches.iter_mut().zip(start) {
+            for i in lo..b.positions.len() {
+                let [x, y, z] = b.positions[i];
+                if y > limit {
+                    continue;
+                }
+                let (dy, g) = super::terrain::ground(land, x, z);
+                b.positions[i][1] += dy;
+                if g.length_squared() < 1e-11 {
+                    continue;
+                }
+                let [a, bn, c] = b.normals[i];
+                b.normals[i] = vec3(a - bn * g.x, bn, c - bn * g.y)
+                    .normalize_or_zero()
+                    .to_array();
+                let [a, t, c, w] = b.tangents[i];
+                b.tangents[i] = vec3(a, t + a * g.x + c * g.y, c)
+                    .normalize_or_zero()
+                    .extend(w)
+                    .to_array();
+            }
+        }
+    }
     pub fn bake(self) -> Vec<(Finish, Mesh)> {
         FINISHES
             .into_iter()

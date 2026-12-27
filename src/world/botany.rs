@@ -408,7 +408,11 @@ pub fn understory(m: &mut Canvas, s: Scene) {
             continue;
         }
         let [x, z] = center(i);
-        let lift = super::streets::lift(s, x, z);
+        let lift = if s.state.version >= district::STRATA {
+            0.
+        } else {
+            super::streets::lift(s, x, z)
+        };
         let center = vec3(x, site.surface.height() + lift, z);
         if cell.cohort.deadwood > 0. {
             fallen::nurse_log(m, s, i, root(i, site) + Vec3::Y * lift);

@@ -71,6 +71,11 @@ fn dry_sill() -> f32 {
 }
 
 impl Bed {
+    /// Surviving height of the east quay cap above the district datum.
+    pub fn quay_m(&self, site_key: u64) -> f32 {
+        0.38 + 0.41 * sample(site_key ^ 0x381) - self.retreat_m * 0.55 - self.abrasion_m * 0.36
+    }
+
     pub fn thickness(&self) -> f32 {
         let rho = LOOSE + f64::from(self.packing) * (COMPACT - LOOSE);
         ((self.blocks_kg / rho + self.sand_kg / (rho + 90.)) / f64::from(AREA_M2)) as f32

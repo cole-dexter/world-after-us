@@ -37,6 +37,9 @@ fn rooftop(m: &mut Canvas, s: Scene, lot: usize, field: Rect, rise: f32, tint: V
     for (k, bay) in s.state.buildings[lot].iter().enumerate() {
         let support = Rect::from_center_size(l.bay_center(k).into(), vec2(l.w, l.d));
         let mut h = CURB_M + FLOOR_M * bay.levels as f32 + rise;
+        if s.state.version >= district::STRATA && bay.levels > 0 {
+            h += district::terrace_m(l.x);
+        }
         let mut slope = 0.;
         if bay.levels == l.floors
             && matches!(l.style, Style::Market | Style::Foundry | Style::Terrace)
@@ -73,6 +76,7 @@ fn street_bounds(p: Vec2, block: Vec2, surface: Surface) -> Rect {
 }
 
 pub fn build(m: &mut Canvas, s: Scene) {
+    let start = m.mark();
     let block = Vec2::from_array(block_center(s.block));
     let mut snowy = false;
     for &i in &s.map.chunks[s.block] {
@@ -106,7 +110,11 @@ pub fn build(m: &mut Canvas, s: Scene) {
         let fill = (c.snow / 38.).min(1.).sqrt();
         let soil = (c.pool * 0.022 + c.litter * 0.27).min(0.55) * (1. - fill * 0.69);
         let tint = ink(0xf1f7ff).lerp(ink(0x918e86), soil) * rng.range(0.89, 1.03);
-        let depth = (c.snow * 0.0012).min(0.041);
+        let depth = if s.state.version >= district::STRATA {
+            (c.snow * 0.003).min(0.65)
+        } else {
+            (c.snow * 0.0012).min(0.041)
+        };
         let count = if s.near() {
             3
         } else if s.far() {
@@ -142,6 +150,7 @@ pub fn build(m: &mut Canvas, s: Scene) {
         }
     }
     if snowy {
+        m.follow(start, &s.state.land, 1.);
         furniture(m, s);
     }
 }
@@ -154,40 +163,47 @@ fn furniture(m: &mut Canvas, s: Scene) {
             continue;
         }
         let key = s.map.sites[i].key;
-        m.local(prop.base, Quat::from_rotation_y(prop.angle), |m| {
-            let mut cap = |z: f32, y, w, d, slope| {
-                let bounds = Rect::from_center_size(vec2(0., z), vec2(w, d));
-                let fill = (c.snow / 17.).min(1.).sqrt();
-                let field = Rect::from_center_size(bounds.center(), bounds.size() * (fill * 1.84));
-                let rise = 0.007 + (0.0007 * c.snow).min(0.018);
-                drift(m, field, bounds, y + rise, slope, ink(0xe5eff9));
-            };
-            match prop.what {
-                Fixture::Tram => cap(0., 3.55, 1.94, 10.48, 0.),
-                Fixture::Car => {
-                    let rear = if key % 5 == 1 { -1.37 } else { -0.95 };
-                    let sag = fixtures::tyre_drop(fixtures::rubber_wear(s.state, i));
-                    // The tapered A and C pillar returns shed snow.
-                    cap(
-                        (rear + 0.53) * 0.5,
-                        1.52 - sag,
-                        1.13,
-                        (0.53 - rear) * 0.63,
-                        0.,
-                    );
-                    cap(
-                        1.5,
-                        0.957 - c.metal * 0.009 - sag,
-                        1.33,
-                        0.59,
-                        -0.052 / 0.62,
-                    );
+        m.local(
+            super::terrain::fitting(s, prop.base),
+            Quat::from_rotation_y(prop.angle),
+            |m| {
+                let mut cap = |z: f32, y, w, d, slope| {
+                    let bounds = Rect::from_center_size(vec2(0., z), vec2(w, d));
+                    let fill = (c.snow / 17.).min(1.).sqrt();
+                    let field =
+                        Rect::from_center_size(bounds.center(), bounds.size() * (fill * 1.84));
+                    let rise = 0.007 + (0.0007 * c.snow).min(0.018);
+                    drift(m, field, bounds, y + rise, slope, ink(0xe5eff9));
+                };
+                match prop.what {
+                    Fixture::Tram => cap(0., 3.55, 1.94, 10.48, 0.),
+                    Fixture::Car => {
+                        let rear = if key % 5 == 1 { -1.37 } else { -0.95 };
+                        let sag = fixtures::tyre_drop(fixtures::rubber_wear(s.state, i));
+                        // The tapered A and C pillar returns shed snow.
+                        cap(
+                            (rear + 0.53) * 0.5,
+                            1.52 - sag,
+                            1.13,
+                            (0.53 - rear) * 0.63,
+                            0.,
+                        );
+                        cap(
+                            1.5,
+                            0.957 - c.metal * 0.009 - sag,
+                            1.33,
+                            0.59,
+                            -0.052 / 0.62,
+                        );
+                    }
+                    Fixture::Shelter if !s.far() => cap(0., 2.735, 5., 1.8, 0.),
+                    Fixture::Bench if !s.far() && c.metal <= 0.55 => {
+                        cap(0.04, 0.52, 2.11, 0.56, 0.)
+                    }
+                    _ => {}
                 }
-                Fixture::Shelter if !s.far() => cap(0., 2.735, 5., 1.8, 0.),
-                Fixture::Bench if !s.far() && c.metal <= 0.55 => cap(0.04, 0.52, 2.11, 0.56, 0.),
-                _ => {}
-            }
-        });
+            },
+        );
     }
 }
 
@@ -262,7 +278,9 @@ mod tests {
                 panic!("expected positions");
             };
             for quad in vertices.as_chunks::<4>().0 {
-                assert!(quad.iter().all(|v| v[1] > 0. && v[1] < CURB_M));
+                // 55 mm water equivalent at 333 kg / m³, with the
+                // local drift multiplier and a small render offset.
+                assert!(quad.iter().all(|v| (0.123..=0.201).contains(&v[1])));
                 for rail in [-0.79, 0.79] {
                     assert!(quad[0][0] > rail + 0.08 || quad[1][0] < rail - 0.08);
                 }

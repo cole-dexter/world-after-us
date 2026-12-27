@@ -5,7 +5,66 @@ use crate::world::streets::lift;
 use district::mineral_kg;
 use std::f32::consts::TAU;
 
+/// The continuous terrain already accounts for the *volume* of the
+/// rubble. Expose only the surviving angular fraction here. Individual
+/// outcrops keep their locations through transport, burial and LOD.
+fn talus(m: &mut Canvas, s: Scene) {
+    for &i in &s.map.chunks[s.block] {
+        let site = s.map.sites[i];
+        let b = &s.state.land.bed[i];
+        if b.blocks_kg < 17. || (site.lot.is_some() && !s.state.cells[i].exposed) {
+            continue;
+        }
+        let [x, z] = district::center(i);
+        let cover = s.state.remains[i].cover_mm * 0.001 + 0.005 * b.humus;
+        let coarse = (b.blocks_kg / (b.blocks_kg + b.sand_kg + 80.)) as f32;
+        let relief = (b.thickness() * coarse).sqrt().min(1.1);
+        let concentration = (b.blocks_kg / (b.blocks_kg + 4500.)) as f32;
+        let tone = ink(0x976858).lerp(ink(0x706961), 0.73 * coarse).lerp(
+            ink(0x515035),
+            s.state.cells[i].litter * 0.67 + b.fungi * 0.26,
+        );
+        let n = match s.detail {
+            crate::world::Detail::Near => 16,
+            crate::world::Detail::Middle => 6,
+            _ => 2,
+        };
+        for j in 0..n {
+            let key = district::hash(site.key ^ (7893 + j * 37));
+            let mut rng = Rng(key);
+            let p = vec3(x, 0., z) + rng.dir() * rng.range(0.12, 1.96);
+            let (h, g) = super::super::terrain::ground(&s.state.land, p.x, p.z);
+            // Coarser fragments stand proud on the stripped side of a slope.
+            let size = (0.12 + 0.37 * relief) * concentration.sqrt() * rng.range(0.48, 1.28)
+                / (1. + 0.22 * j as f32);
+            let burial = cover * (0.33 + 0.44 * rng.range(0., 1.)) / (1. + g.length());
+            if size - burial
+                < if s.far() {
+                    0.33
+                } else if s.near() {
+                    0.035
+                } else {
+                    0.18
+                }
+            {
+                continue;
+            }
+            let at = p.with_y(h + site.surface.height() - burial * 0.67);
+            let tint = tone * rng.range(0.61, 1.36);
+            if j == 0 && s.near() && size > 0.17 && coarse > 0.28 {
+                let turn = Quat::from_rotation_y(rng.range(0., TAU))
+                    * Quat::from_rotation_z(rng.range(-0.49, 0.49));
+                m.local(at, turn, |m| slab(m, key, size, tint));
+            } else {
+                mineral(m, at, size, key, tint);
+            }
+        }
+    }
+}
 pub(super) fn build(m: &mut Canvas, s: Scene) {
+    if s.state.version >= district::STRATA {
+        return talus(m, s);
+    }
     for (id, lot) in s
         .map
         .lots
