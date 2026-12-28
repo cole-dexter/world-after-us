@@ -16,7 +16,7 @@ Press **F3** to open a visit. Try **02 and 03** for a bakery before and after a 
 
 * **Z** pins a site. **X** turns the instrument page. Check the load path, sea level or tree history.
 * **P** changes the live graphics preset. Start on Balanced, then try High, Ultra and Extreme. **F8** starts or cancels a CPU-traced photograph. **F7** reviews it.
-* [Read the 59 scenario results](docs/evidence/outcomes.csv), [follow individual floor failures](docs/evidence/fractures.csv) or compare [snow observations](docs/SNOW.md) and [tree measurements](docs/GROVES.md). Long-term outcomes remain illustrative.
+* [Read the preview verification report](docs/evidence/README.md), [follow individual floor failures](docs/evidence/fractures.csv) or compare [snow observations](docs/SNOW.md) and [tree measurements](docs/GROVES.md). Long-term outcomes remain illustrative.
 
 ## Explore Bellwater
 

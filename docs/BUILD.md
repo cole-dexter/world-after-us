@@ -116,7 +116,7 @@ python3 scripts/rehearsal.py --binary "$app" --directory dist/keyboard
 cmp dist/point.json dist/reopened.json
 ```
 
-Reproduce the [59 local runs](evidence/outcomes.csv) and audit the same solver and visits. This is optional and CPU intensive. It runs on the local machine and makes no network requests once the Rust dependencies are in the cache.
+Reproduce the [59 local runs](evidence/README.md) and audit the same solver and visits. This is optional and CPU intensive. It runs on the local machine and makes no network requests once the Rust dependencies are in the cache.
 
 ```sh
 python3 scripts/strata_runs.py dist/runs --jobs 3

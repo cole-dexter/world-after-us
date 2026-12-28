@@ -1,5 +1,7 @@
 # Measuring Bellwater
 
+See [Strata preview verification](evidence/README.md) for the current desktop test and limitations. The earlier measurements below describe their named revisions.
+
 ## Watershed preview
 
 The [build source](https://github.com/cole-dexter/world-after-us/commit/50c80d9bbe6d61cb0aac5478eac8e145af6d3742) uses Rust 1.101.0 and the locked release profile. Both unsigned local ZIPs include their Git revision and executable digest in BUILD.txt. These previews have the same package version as the older public v0.1.0 downloads. Check the revision or ZIP digest to distinguish them.
