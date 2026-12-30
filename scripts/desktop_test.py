@@ -11,15 +11,18 @@ import tempfile
 import threading
 import time
 import zipfile
+from render_log import check_renderer
 
 YEAR = 360 * 86400
+# First bakery loss in the "century" example at seed 1979, snapshot version 6.
+BAKERY_LOSS = 24330 * 86400
 
 
 def xdo(*args):
     return subprocess.check_output(["xdotool", *map(str, args)], text=True).strip()
 
 
-def test(archive, results, full, collapse=False):
+def test(archive, results, full, collapse=False, lighting=False, seasons=False, watershed=False):
     results.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as temp:
         home = Path(temp) / "save-test"
@@ -29,10 +32,11 @@ def test(archive, results, full, collapse=False):
         app.chmod(0o755)
         env = dict(os.environ, WORLD_AFTER_US_HOME=str(home), WGPU_BACKEND="vulkan")
         args = [app, "--low", "--size", "800x450", "--windowed", "--paused", "--trace"]
+        if watershed:
+            args += ["--days", "175"]
         if collapse:
-            # The default seed's first bakery corner loses its upper floor
-            # on model day 18,660. Approach that boundary in real time.
-            args += ["--view", "6", "--seconds", str(18660 * 86400 - 5)]
+            # Approach the measured transition in real time.
+            args += ["--view", "6", "--seconds", str(BAKERY_LOSS - 5)]
         events = Queue()
         start = time.monotonic()
         with (
@@ -99,6 +103,7 @@ def test(archive, results, full, collapse=False):
                 xdo("key", "q")
                 assert process.wait(timeout=30) == 0
                 xdo("keyup", "ctrl")
+                check_renderer((results / "renderer.log").read_text(errors="replace").splitlines())
                 print("PASS  Clean exit through Ctrl+Q", flush=True)
 
             def photo(name):
@@ -121,13 +126,82 @@ def test(archive, results, full, collapse=False):
                 window = xdo("search", "--name", "^The World After Us$").splitlines()[0]
                 xdo("windowfocus", "--sync", window)
                 initial = still("opening settled")
+                if watershed:
+                    assert initial["age"] == 175 * 86400 and initial["paused"]
+                    key("F5", "save wet district", lambda e: "Saved point 1" in e["message"])
+                    path = home / "point-1.json"
+                    before = json.loads(path.read_text())["world"]
+                    assert before["version"] == 6
+                    trapped = before["cells"][2377]["cycle"]["grate_kg"]
+                    assert 1.9 < trapped <= 2.0
+                    assert any(c["cycle"]["basement_mm"] > 0 for c in before["cells"])
+                    print(f"Grate 2377 at day 175 holds {trapped:.3f} kg", flush=True)
+                    key("n", "climate panel", lambda e: e["menu"] == "Seed")
+                    for scenario in ["Portland", "Warm", "HighWater", "Historical"]:
+                        key("c", scenario, lambda e, s=scenario: e["scenario"] == s)
+                    xdo("type", "--delay", 40, "1979")
+                    wait("seed entered", lambda e: e["seed_input"] == "1979")
+                    photo("observed")
+                    key("Return", "start 1991", lambda e: e["climate"] == "Historical" and e["age"] == 0)
+                    still("historical world ready")
+                    key("i", "inspect", lambda e: e["inspect"])
+                    photo("historical")
+                    key("F9", "back to Bellwater", lambda e: "Restored point 1" in e["message"])
+                    loaded = still("settle after restore")
+                    assert loaded["age"] == initial["age"] and loaded["climate"] == "Bellwater"
+                    key("F5", "resave Bellwater", lambda e: "Saved point 1" in e["message"])
+                    assert json.loads(path.read_text())["world"] == before
+                    quit_cleanly()
+                    return
+                if seasons:
+                    key("h", "open menu", lambda e: e["menu"] == "Explore")
+                    key("Tab", "time menu", lambda e: e["menu"] == "Time")
+                    photo("seasons-panel")
+                    key("Escape", "close menu", lambda e: e["menu"] == "World")
+                    first = 55 * 86400 - 4 * 3600 - 24 * 60
+                    visits = []
+                    for i, name in enumerate(["summer", "autumn", "winter", "spring"]):
+                        target = first + i * YEAR // 4
+                        key("r", name, lambda e, t=target: e["age"] == t and e["paused"] and not e["seeking"])
+                        scene = still(f"{name} settled")
+                        assert scene["pose"] == initial["pose"]
+                        visits.append(scene)
+                        photo(name)
+                        if name == "autumn":
+                            key("F5", "save October", lambda e: "Saved point 1" in e["message"])
+                    xdo("keydown", "Shift_L")
+                    try:
+                        wait("hold shift", lambda e: True)
+                        key("r", "back to January", lambda e: e["age"] == visits[2]["age"])
+                    finally:
+                        xdo("keyup", "Shift_L")
+                    assert still("winter rewind")["vertices"] == visits[2]["vertices"]
+                    key("F9", "restore October", lambda e: "Restored point 1" in e["message"])
+                    loaded = still("restored autumn")
+                    for field in ("age", "pose", "vertices", "resident"):
+                        assert loaded[field] == visits[1][field], field
+                    quit_cleanly()
+                    return
+                if lighting:
+                    # A cut between views invalidates temporal history. A
+                    # return to Low must also remove the deferred prepass.
+                    key("F2", "photo mode", lambda e: e["hide"])
+                    for quality, view in [("Medium", 5), ("High", 1), ("Ultra", 1), ("Low", 6)]:
+                        key("p", quality, lambda e: e["quality"] == quality)
+                        key(str(view), f"view {view}", lambda e: e["view"] == view)
+                        still("scene settled")
+                        for _ in range(3):
+                            wait("history", lambda e: not e["pending"])
+                        photo(quality.lower())
+                    quit_cleanly()
+                    return
                 if collapse:
                     assert initial["seed"] == 1979 and initial["view"] == 6
                     photo("before")
                     key("space", "resume in real time", lambda e: not e["paused"])
                     flight = wait("localized failure", lambda e: e["airborne"] > 0, timeout=45)
                     assert flight["failures"] > initial["failures"]
-                    assert flight["age"] >= 18660 * 86400
+                    assert flight["age"] >= BAKERY_LOSS
                     photo("fall")
                     wait("fragments at rest", lambda e: e["airborne"] == 0, timeout=45)
                     key("space", "pause at rest", lambda e: e["paused"])
@@ -198,15 +272,43 @@ def test(archive, results, full, collapse=False):
                 if full:
                     photo("time")
                     key("k", "exact anniversary", lambda e: e["menu"] == "Year")
-                    xdo("type", "--delay", 35, "501")
-                    wait("out-of-range year", lambda e: e["seed_input"] == "501")
+                    xdo("type", "--delay", 35, "1001")
+                    wait("out-of-range year", lambda e: e["seed_input"] == "1001")
                     key(
                         "Return",
                         "year refused",
                         lambda e: e["menu"] == "Year" and "between" in e["message"],
                     )
-                    for value in ["50", "5", ""]:
-                        key("BackSpace", "edit year", lambda e: e["seed_input"] == value)
+                    key("BackSpace", "edit year", lambda e: e["seed_input"] == "100")
+                    xdo("type", "--delay", 35, "0")
+                    wait("enter year 1000", lambda e: e["seed_input"] == "1000")
+                    limit = 1000 * YEAR
+                    key(
+                        "Return",
+                        "seek to year 1000",
+                        lambda e: e["menu"] == "World" and e["target"] == limit,
+                    )
+                    wait("millennium reached", lambda e: e["age"] == limit and not e["seeking"], timeout=360)
+                    end = still("millennium meshes settled")
+                    assert end["paused"] and end["age"] == end["target"] == limit
+                    # The changed rate proves this frame followed the playback request.
+                    key("equal", "resume at limit", lambda e: e["rate"] == 1 and e["paused"])
+                    assert current["age"] == current["target"] == limit
+                    key("bracketleft", "rewind from limit", lambda e: e["age"] == 990 * YEAR)
+                    assert current["paused"] and current["target"] == 990 * YEAR
+                    key("j", "clamp century jump", lambda e: e["target"] == limit)
+                    wait("back at limit", lambda e: e["age"] == limit and not e["seeking"])
+                    assert current["paused"]
+                    key("F6", "third save slot", lambda e: e["slot"] == 3)
+                    key("F5", "save millennium", lambda e: "Saved point 3" in e["message"])
+                    third = json.loads((home / "point-3.json").read_text())
+                    final = third["world"]
+                    assert final["seconds"] == limit and final["version"] == 6
+                    assert len(final["remains"]) == len(final["cells"])
+                    assert len(final["ruins"]) == len(final["buildings"])
+                    assert any(r["loss_mm"] > 5 for r in final["remains"])
+                    assert any(r["burial_mm"] > 100 for bays in final["ruins"] for r in bays)
+                    key("k", "earlier anniversary", lambda e: e["menu"] == "Year")
                     xdo("type", "--delay", 35, "23")
                     wait("enter year", lambda e: e["seed_input"] == "23")
                     photo("anniversary")
@@ -215,6 +317,12 @@ def test(archive, results, full, collapse=False):
                         "go to anniversary",
                         lambda e: e["menu"] == "World" and e["age"] == 23 * YEAR,
                     )
+                    key("F9", "restore millennium", lambda e: "Restored point 3" in e["message"])
+                    assert current["paused"] and current["age"] == current["target"] == limit
+                    key("F6", "cycle to first slot", lambda e: e["slot"] == 1)
+                    key("F6", "return to second slot", lambda e: e["slot"] == 2)
+                    key("F9", "restore century", lambda e: "Restored point 2" in e["message"])
+                    assert current["age"] == current["target"] == 100 * YEAR
                     key("h", "return to controls", lambda e: e["menu"] == "Explore")
                     key("Tab", "return to time", lambda e: e["menu"] == "Time")
                 key("Right", "settings menu", lambda e: e["menu"] == "Options")
@@ -227,13 +335,16 @@ def test(archive, results, full, collapse=False):
                     key("Left", "large movement panel", lambda e: e["menu"] == "Explore")
                     photo("large-explore")
                 key("Escape", "close menu", lambda e: e["menu"] == "World")
+                key("b", "mute", lambda e: not e["sound"])
+                key("b", "restore sound", lambda e: e["sound"])
                 key("n", "choose seed", lambda e: e["menu"] == "Seed")
                 xdo("type", "--delay", 40, "847")
                 wait("numeric entry", lambda e: e["seed_input"] == "847")
+                key("c", "coastal climate", lambda e: e["scenario"] == "Portland")
                 if full:
                     photo("seed")
-                key("Return", "new seed", lambda e: e["seed"] == 847 and e["age"] == 0)
-                key("F9", "restore seed", lambda e: e["seed"] == 1979 and e["age"] == 100 * YEAR)
+                key("Return", "new seed", lambda e: e["seed"] == 847 and e["age"] == 0 and e["climate"] == "Portland")
+                key("F9", "restore seed", lambda e: e["climate"] == "Bellwater" and e["seed"] == 1979 and e["age"] == 100 * YEAR)
                 key("g", "guided first stop", lambda e: e["tour"] == 0)
                 key(
                     "Return",
@@ -273,6 +384,8 @@ def test(archive, results, full, collapse=False):
                     still("balanced settled")
                     key("p", "high preset", lambda e: e["quality"] == "High")
                     still("high settled")
+                    key("p", "ultra preset", lambda e: e["quality"] == "Ultra")
+                    still("ultra settled")
                     key("p", "low preset", lambda e: e["quality"] == "Low")
                     still("low settled")
                 saved = json.loads((home / "settings.json").read_text())
@@ -290,7 +403,11 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("archive", type=Path)
     parser.add_argument("results", type=Path)
-    parser.add_argument("--full", action="store_true")
-    parser.add_argument("--collapse", action="store_true", help="Watch one simulated floor failure")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--full", action="store_true")
+    mode.add_argument("--watershed", action="store_true", help="Check coupled water, historical weather and save recovery")
+    mode.add_argument("--seasons", action="store_true", help="Compare four noons, rewind and restore October")
+    mode.add_argument("--lighting", action="store_true", help="Render all presets through live camera cuts")
+    mode.add_argument("--collapse", action="store_true", help="Watch one simulated floor failure")
     args = parser.parse_args()
-    test(args.archive.resolve(), args.results.resolve(), args.full, args.collapse)
+    test(args.archive.resolve(), args.results.resolve(), args.full, args.collapse, args.lighting, args.seasons, args.watershed)

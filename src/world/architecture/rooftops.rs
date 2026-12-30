@@ -253,3 +253,32 @@ pub(super) fn terrace(m: &mut Canvas, s: Scene, l: &Lot, k: usize, b: Bay, f: &F
         }
     });
 }
+
+/// Overlapping terracotta courses and raised channels. A row spans the
+/// whole bay, keeping the vertex count proportional to rows plus columns.
+pub(super) fn pantiles(m: &mut Canvas, span: Vec3, eave: Vec3, ridge: Vec3, tint: Tone, key: u64) {
+    let rise = ridge - eave;
+    let rows = (rise.length() / 0.32).round() as u64;
+    let cols = (span.length() / 0.28).round() as i32;
+    let step = rise / rows as f32;
+    for i in 0..rows {
+        let tint = tint * (0.89 + sample(key ^ (i + 771)) * 0.23);
+        let p = eave + step * (i as f32 + 0.5);
+        m.gradient(
+            Stone,
+            points(p, span, step),
+            [tint * 1.07, tint, tint * 0.51, tint * 0.58],
+        );
+    }
+    let rib = span.normalize() * 0.052;
+    for j in 0..cols {
+        let p = eave + span * ((j as f32 + 0.5) / cols as f32 - 0.5);
+        let crown = p + Vec3::Y * 0.042;
+        m.quad(
+            Stone,
+            [p - rib, crown, crown + rise, p - rib + rise],
+            tint * 0.86,
+        );
+        m.quad(Stone, [crown, p + rib, p + rib + rise, crown + rise], tint);
+    }
+}

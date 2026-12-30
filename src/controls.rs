@@ -16,7 +16,7 @@ use bevy::{
     prelude::*,
     window::{CursorGrabMode, CursorOptions, MonitorSelection, WindowMode},
 };
-use district::{LIMIT, Timeline, YEAR};
+use district::{LIMIT, MAX_YEAR, Timeline, YEAR};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
@@ -26,6 +26,7 @@ pub enum Page {
     Explore,
     Time,
     Options,
+    Field,
     Seed,
     Year,
 }
@@ -36,6 +37,9 @@ pub enum Lens {
     Moisture,
     Roots,
     Damage,
+    Ground,
+    Salt,
+    Humus,
 }
 impl Lens {
     fn next(self) -> Self {
@@ -43,7 +47,10 @@ impl Lens {
             Self::Off => Self::Moisture,
             Self::Moisture => Self::Roots,
             Self::Roots => Self::Damage,
-            Self::Damage => Self::Off,
+            Self::Damage => Self::Ground,
+            Self::Ground => Self::Salt,
+            Self::Salt => Self::Humus,
+            Self::Humus => Self::Off,
         }
     }
     pub fn label(self) -> &'static str {
@@ -52,6 +59,9 @@ impl Lens {
             Self::Moisture => "Moisture",
             Self::Roots => "Roots",
             Self::Damage => "Damage",
+            Self::Ground => "Ground",
+            Self::Salt => "Salt",
+            Self::Humus => "Humus",
         }
     }
 }
@@ -69,12 +79,18 @@ pub enum Action {
     Dial(usize),
     ChangeRate(i32),
     Jump(i32),
+    Season(bool),
     Compare,
     Reset,
     Guide,
+    Visit(usize),
+    Return,
+    Trial,
     Next,
     Back,
     Inspect,
+    Report(bool),
+    Pin,
     Lens,
     Hide,
     Save,
@@ -87,8 +103,12 @@ pub enum Action {
     Sensitivity,
     Invert,
     Motion,
+    Sound,
+    Scenario,
     Quit,
     Capture,
+    Photograph,
+    Review,
     None,
 }
 pub const TOUR: [(usize, u64, &str, &str); 6] = [
@@ -134,14 +154,22 @@ pub const TOUR: [(usize, u64, &str, &str); 6] = [
 pub struct Interface {
     pub page: Page,
     pub inspect: bool,
+    pub pin: Option<crate::inspect::Focus>,
+    pub meter: usize,
     pub lens: Lens,
     pub hide: bool,
     pub tour: Option<usize>,
+    pub visit: Option<usize>,
+    pub selected: usize,
+    pub can_return: bool,
+    pub trial: u8,
     pub comparison: Option<u64>,
+    pub photo_percent: Option<usize>,
     pub message: String,
     pub remaining: f32,
     pub opening: f32,
     pub seed_input: String,
+    pub scenario: district::Climate,
     pub hits: Vec<(Rect, Action)>,
     pub pointer: Option<Vec2>,
     pub ready: bool,
@@ -154,9 +182,24 @@ impl Interface {
     pub fn new(opts: &Options) -> Self {
         Self {
             hide: opts.hide,
+            visit: opts.field,
+            selected: opts.field.unwrap_or(0),
+            trial: opts.trial,
             opening: if opts.capture.is_some() { 0. } else { 8. },
             ..default()
         }
+    }
+    fn close_field(&mut self) {
+        self.visit = None;
+        self.tour = None;
+        self.comparison = None;
+        self.lens = Lens::Off;
+        self.inspect = false;
+        self.pin = None;
+        self.meter = 0;
+        self.page = Page::World;
+        self.hide = false;
+        self.opening = 0.;
     }
     pub fn toast(&mut self, message: impl Into<String>) {
         self.message = message.into();
@@ -201,10 +244,12 @@ impl Interface {
 #[derive(SystemParam)]
 pub struct Devices<'w, 's> {
     keys: Res<'w, ButtonInput<KeyCode>>,
+    captures: Res<'w, crate::diagnostics::Captures>,
     button: Res<'w, ButtonInput<MouseButton>>,
     motion: Res<'w, AccumulatedMouseMotion>,
     wheel: Res<'w, AccumulatedMouseScroll>,
     typing: MessageReader<'w, 's, KeyboardInput>,
+    drops: MessageReader<'w, 's, bevy::window::FileDragAndDrop>,
     pads: Query<'w, 's, &'static Gamepad>,
 }
 
@@ -217,6 +262,12 @@ fn window_shortcuts(k: &ButtonInput<KeyCode>, mut push: impl FnMut(Action)) {
     }
     if k.just_pressed(F11) {
         push(Action::Fullscreen);
+    }
+    if k.just_pressed(F7) {
+        push(Action::Review);
+    }
+    if k.just_pressed(F8) {
+        push(Action::Photograph);
     }
     if k.just_pressed(F12) {
         push(Action::Capture);
@@ -243,14 +294,18 @@ fn shortcuts(k: &ButtonInput<KeyCode>, mut push: impl FnMut(Action)) {
         (BracketRight, Jump(10)),
         (KeyJ, Jump(100 * sign)),
         (KeyY, Jump(sign)),
+        (KeyR, Season(shift)),
         (KeyC, Compare),
         (Home, Reset),
         (KeyG, Guide),
         (KeyN, Page(self::Page::Seed)),
         (KeyK, Page(self::Page::Year)),
         (KeyI, Inspect),
+        (KeyX, Report(shift)),
+        (KeyZ, Pin),
         (KeyO, Lens),
         (F2, Hide),
+        (F3, Page(self::Page::Field)),
         (F5, Save),
         (F6, Slot),
         (F9, Load),
@@ -259,6 +314,7 @@ fn shortcuts(k: &ButtonInput<KeyCode>, mut push: impl FnMut(Action)) {
         (KeyL, Sensitivity),
         (KeyU, Invert),
         (KeyM, Motion),
+        (KeyB, Sound),
         (KeyV, NextView),
         (Enter, Next),
         (Backspace, Back),
@@ -267,7 +323,7 @@ fn shortcuts(k: &ButtonInput<KeyCode>, mut push: impl FnMut(Action)) {
             push(action);
         }
     }
-    for (n, code) in [Digit1, Digit2, Digit3, Digit4, Digit5, Digit6]
+    for (n, code) in [Digit1, Digit2, Digit3, Digit4, Digit5, Digit6, Digit7]
         .iter()
         .enumerate()
     {
@@ -279,6 +335,7 @@ fn shortcuts(k: &ButtonInput<KeyCode>, mut push: impl FnMut(Action)) {
 
 fn guide(ui: &mut Interface, s: &mut Session, eye: &mut Observer, n: usize) {
     ui.page = Page::World;
+    ui.visit = None;
     ui.inspect = false;
     ui.lens = Lens::Off;
     ui.comparison = None;
@@ -314,6 +371,8 @@ pub fn input(
     mut settings: ResMut<Settings>,
     archive: Res<Archive>,
     mut session: ResMut<Session>,
+    mut book: ResMut<crate::field::ReturnPoint>,
+    mut studio: ResMut<crate::photo::screen::Studio>,
     stream: Res<Stream>,
     track: Res<crate::sequence::Sequence>,
     mut commands: Commands,
@@ -325,6 +384,7 @@ pub fn input(
     let dt = time.delta_secs().min(0.115);
     let previous = *settings;
     let previous_page = ui.page;
+    let generation = session.generation;
     let key = &devices.keys;
     let mut actions = Vec::with_capacity(2);
     if !window.focused {
@@ -352,6 +412,41 @@ pub fn input(
         }
         track.advance(&mut session, &mut eye);
         return;
+    }
+    if studio.reviewing {
+        if key.any_just_pressed([Escape, F7, Enter])
+            || devices.button.just_pressed(MouseButton::Left)
+        {
+            studio.reviewing = false;
+        }
+        if key.any_pressed([ControlLeft, ControlRight]) && key.just_pressed(KeyQ) {
+            exit.write(AppExit::Success);
+        }
+        return;
+    }
+    if let Some(path) = devices.drops.read().find_map(|event| {
+        if let bevy::window::FileDragAndDrop::DroppedFile { path_buf, .. } = event
+            && path_buf
+                .extension()
+                .is_some_and(|x| x.eq_ignore_ascii_case("json"))
+        {
+            Some(path_buf.clone())
+        } else {
+            None
+        }
+    }) {
+        match Archive::restore(&path) {
+            Ok((t, p)) => {
+                ui.close_field();
+                session.replace(t);
+                eye.pose = p;
+                eye.velocity = Vec3::ZERO;
+                eye.departed = true;
+                eye.captured = false;
+                ui.toast("Opened field point   /   F5 saves a copy");
+            }
+            Err(e) => ui.toast(format!("Cannot open file   /   {e}")),
+        }
     }
     if devices.motion.delta.length_squared() > 0. || devices.button.just_pressed(MouseButton::Left)
     {
@@ -385,6 +480,8 @@ pub fn input(
                 continue;
             }
             match event.key_code {
+                KeyR if ui.page == Page::Seed && !event.repeat => actions.push(A::Trial),
+                KeyC if ui.page == Page::Seed && !event.repeat => actions.push(A::Scenario),
                 Backspace => {
                     ui.seed_input.pop();
                 }
@@ -403,7 +500,27 @@ pub fn input(
         }
     } else {
         devices.typing.clear();
-        if ui.page != Page::World && key.any_just_pressed([ArrowLeft, ArrowRight, Tab]) {
+        if ui.page == Page::Field {
+            let total = crate::field::VISITS.len();
+            if key.just_pressed(ArrowDown) || key.just_pressed(Tab) {
+                ui.selected = (ui.selected + 1) % total;
+            }
+            if key.just_pressed(ArrowUp) {
+                ui.selected = (ui.selected + total - 1) % total;
+            }
+            if key.any_just_pressed([ArrowLeft, ArrowRight]) {
+                ui.selected = (ui.selected + total / 2) % total;
+            }
+            if key.any_just_pressed([Enter, NumpadEnter]) {
+                actions.push(A::Visit(ui.selected));
+            }
+            if key.just_pressed(Backspace) {
+                actions.push(A::Return);
+            }
+            if key.any_just_pressed([F3, Escape]) {
+                actions.push(A::Page(Page::World));
+            }
+        } else if ui.page != Page::World && key.any_just_pressed([ArrowLeft, ArrowRight, Tab]) {
             let back = key.just_pressed(ArrowLeft) || key.any_pressed([ShiftLeft, ShiftRight]);
             actions.push(ui.page_in_direction(back));
         } else if ui.page != Page::World && key.any_just_pressed([ArrowDown, ArrowUp]) {
@@ -435,9 +552,36 @@ pub fn input(
         }
         ui.opening = 0.;
         ui.remaining = 0.;
+        if ui.visit.is_some()
+            && matches!(
+                action,
+                A::Dial(_)
+                    | A::Jump(_)
+                    | A::Season(_)
+                    | A::Pause
+                    | A::Reset
+                    | A::Confirm
+                    | A::Load
+                    | A::Compare
+                    | A::Inspect
+                    | A::Lens
+                    | A::NextView
+                    | A::View(_)
+                    | A::ChangeRate(_)
+            )
+        {
+            ui.visit = None;
+        }
         if matches!(
             action,
-            A::Dial(_) | A::ChangeRate(_) | A::Jump(_) | A::Reset | A::Pause | A::Load | A::Confirm
+            A::Dial(_)
+                | A::ChangeRate(_)
+                | A::Jump(_)
+                | A::Season(_)
+                | A::Reset
+                | A::Pause
+                | A::Load
+                | A::Confirm
         ) {
             ui.comparison = None;
             ui.tour = None;
@@ -445,6 +589,7 @@ pub fn input(
         if matches!(
             action,
             A::Jump(_)
+                | A::Season(_)
                 | A::Dial(_)
                 | A::Pause
                 | A::Inspect
@@ -461,8 +606,9 @@ pub fn input(
         }
         match action {
             A::ToggleMenu => {
-                if ui.tour.is_some() && ui.page == Page::World {
+                if (ui.tour.is_some() || ui.visit.is_some()) && ui.page == Page::World {
                     ui.tour = None;
+                    ui.visit = None;
                 } else {
                     ui.page = if ui.page == Page::World {
                         Page::Explore
@@ -475,6 +621,8 @@ pub fn input(
             }
             A::Page(page) => {
                 ui.page = page;
+                ui.scenario = session.snapshot.climate;
+                ui.trial = session.snapshot.trial;
                 ui.seed_input.clear();
                 ui.hide = false;
             }
@@ -522,6 +670,23 @@ pub fn input(
                 change_rate(&mut session, d);
             }
             A::Jump(y) => session.seek(i64::from(y) * YEAR as i64),
+            A::Season(reverse) => {
+                let t = session.dial.target;
+                let goal = seasonal_visit(t, reverse);
+                session.seek(goal as i64 - t as i64);
+                if goal == LIMIT {
+                    ui.toast("End of the timeline");
+                } else if goal == 0 {
+                    ui.toast("First afternoon");
+                } else {
+                    let air = session.snapshot.climate.weather(session.map.seed, goal);
+                    ui.toast(format!(
+                        "{} {}   /   Noon",
+                        air.date,
+                        district::MONTHS[air.month]
+                    ));
+                }
+            }
             A::Compare => compare(&mut ui, &mut session),
             A::Reset => {
                 let delta = -(session.dial.target as i64);
@@ -537,8 +702,38 @@ pub fn input(
                     guide(&mut ui, &mut session, &mut eye, 0);
                 }
             }
-            A::Next | A::Back => {
-                if let Some(n) = ui.tour
+            A::Next | A::Back | A::Visit(_) => {
+                let next = if let A::Visit(id) = action {
+                    Some(id)
+                } else if ui.page == Page::World {
+                    ui.visit.map(|n| {
+                        if action == A::Next {
+                            n + 1
+                        } else {
+                            n.saturating_sub(1)
+                        }
+                    })
+                } else {
+                    None
+                };
+                if let Some(id) = next {
+                    if id >= crate::field::VISITS.len() {
+                        ui.page = Page::Field;
+                    } else {
+                        match book.open(&mut session, &mut eye, id, &crate::field::location()) {
+                            Ok(cached) => {
+                                ui.close_field();
+                                ui.can_return = book.available();
+                                ui.selected = id;
+                                ui.visit = Some(id);
+                                if !cached && session.dial.target > 0 {
+                                    ui.toast("Simulating visit   /   Space to stop");
+                                }
+                            }
+                            Err(e) => ui.toast(format!("Cannot open visit   /   {e}")),
+                        }
+                    }
+                } else if let Some(n) = ui.tour
                     && ui.page == Page::World
                 {
                     let page = if action == A::Next {
@@ -548,6 +743,40 @@ pub fn input(
                     };
                     guide(&mut ui, &mut session, &mut eye, page);
                 }
+            }
+            A::Return => {
+                if book.restore(&mut session, &mut eye) {
+                    ui.close_field();
+                    ui.can_return = false;
+                    ui.toast("Returned to your world   /   Paused");
+                } else {
+                    ui.page = Page::World;
+                }
+            }
+            A::Trial => {
+                ui.trial = (ui.trial + 1) % (district::TRIALS + 1);
+            }
+            A::Report(reverse) => {
+                let count = crate::meter::PAGES;
+                ui.meter = (ui.meter + if reverse { count - 1 } else { 1 }) % count;
+                ui.inspect = true;
+                ui.tour = None;
+                ui.visit = None;
+                ui.page = Page::World;
+                ui.hide = false;
+            }
+            A::Pin => {
+                if ui.pin.take().is_none() {
+                    ui.pin = Some(crate::inspect::probe(&eye, &session));
+                    ui.toast("Site pinned   /   X changes the report");
+                } else {
+                    ui.toast("Following the camera");
+                }
+                ui.inspect = true;
+                ui.page = Page::World;
+                ui.tour = None;
+                ui.visit = None;
+                ui.hide = false;
             }
             A::Inspect => {
                 ui.inspect = !ui.inspect;
@@ -587,29 +816,49 @@ pub fn input(
                 Err(e) => ui.toast(format!("Could not load   /   {e}")),
             },
             A::Confirm if ui.page == Page::Year => {
-                if let Some(year) = ui
-                    .seed_input
-                    .parse::<u64>()
-                    .ok()
-                    .filter(|y| *y <= LIMIT / YEAR)
-                {
+                if let Some(year) = ui.seed_input.parse::<u64>().ok().filter(|y| *y <= MAX_YEAR) {
                     let delta = (year * YEAR) as i64 - session.dial.target as i64;
                     session.seek(delta);
                     ui.page = Page::World;
                     ui.toast(format!("Anniversary   /   Year {year}"));
                 } else {
-                    ui.toast("Enter a year between 0 and 500");
+                    ui.toast(format!("Enter a year between 0 and {MAX_YEAR}"));
                 }
             }
             A::Confirm => {
                 if let Ok(seed) = ui.seed_input.parse::<u64>() {
-                    session.replace(Timeline::new(seed));
+                    session.replace(
+                        Timeline::trial(seed, ui.scenario, ui.trial).expect("bounded trial"),
+                    );
                     eye.relocate(0);
                     ui.page = Page::World;
-                    ui.toast(format!("New district   /   {seed}"));
+                    let climate = ui.scenario.label();
+                    ui.toast(format!("{climate}   /   Seed {seed}"));
                 } else {
                     ui.toast("Enter a whole number from 0 to 18446744073709551615");
                 }
+            }
+            A::Scenario => {
+                use district::Climate::*;
+                ui.scenario = match ui.scenario {
+                    Bellwater => Portland,
+                    Portland => Warm,
+                    Warm => HighWater,
+                    HighWater => Historical,
+                    Historical => Sheltered,
+                    Sheltered => Exposed,
+                    Exposed => Gauge,
+                    Gauge => Hourly,
+                    Hourly => Bellwater,
+                };
+            }
+            A::Sound => {
+                settings.sound = !settings.sound;
+                ui.toast(if settings.sound {
+                    "Environmental sound on"
+                } else {
+                    "Environmental sound off"
+                });
             }
             A::Graphics => {
                 settings.quality = settings.quality.next();
@@ -626,6 +875,10 @@ pub fn input(
                     0.5
                 }
             }
+            A::Photograph => {
+                ui.toast(studio.toggle(&archive, &session, &eye, window.physical_size()));
+            }
+            A::Review => studio.view(&mut ui),
             A::Capture => {
                 let ts = SystemTime::now()
                     .duration_since(UNIX_EPOCH)
@@ -636,6 +889,7 @@ pub fn input(
                     &mut commands,
                     dir.join(format!("bellwater-{ts}.png")),
                     false,
+                    devices.captures.screenshot(),
                 );
             }
             A::Quit => {
@@ -643,6 +897,10 @@ pub fn input(
             }
             A::None => {}
         }
+    }
+    if generation != session.generation {
+        ui.pin = None;
+        ui.meter = 0;
     }
     if previous_page != ui.page {
         ui.focus = None;
@@ -708,6 +966,24 @@ pub fn input(
     }
 }
 
+/// Noon on the 18th of July, October, January or April. Preserve the camera
+/// and use absolute stops so reversing never accumulates clock drift.
+fn seasonal_visit(t: u64, reverse: bool) -> u64 {
+    let first = 55 * district::DAY - (4 * 3600 + 24 * 60);
+    let step = YEAR / 4;
+    if reverse {
+        if t <= first {
+            0
+        } else {
+            first + ((t - 1 - first) / step) * step
+        }
+    } else if t < first {
+        first
+    } else {
+        (first + ((t - first) / step + 1) * step).min(LIMIT)
+    }
+}
+
 pub fn window_mode(fullscreen: bool) -> WindowMode {
     if fullscreen {
         WindowMode::BorderlessFullscreen(MonitorSelection::Current)
@@ -719,6 +995,23 @@ pub fn window_mode(fullscreen: bool) -> WindowMode {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn seasonal_stops_are_strict_reversible_and_clamped() {
+        let mut t = 0;
+        for i in 0..4000 {
+            let next = seasonal_visit(t, false);
+            let w = district::weather(1979, next);
+            assert_eq!((w.month, w.date, w.hour), ((6 + 3 * i) % 12, 18, 12.));
+            assert!(next > t);
+            assert_eq!(seasonal_visit(next, true), t);
+            assert_eq!(seasonal_visit(next - 1, false), next);
+            t = next;
+        }
+        assert_eq!(seasonal_visit(t, false), LIMIT);
+        assert_eq!(seasonal_visit(LIMIT, true), t);
+        assert_eq!(seasonal_visit(LIMIT, false), LIMIT);
+        assert_eq!(seasonal_visit(0, true), 0);
+    }
     #[test]
     fn compare_round_trip_and_rate_limits() {
         let mut ui = Interface::default();

@@ -1,10 +1,35 @@
 THE WORLD AFTER US
-Bellwater  /  A coastal district for one visitor
+STRATA PREVIEW   /   Bellwater   /   One visitor
 
-Unpack the folder. Open world-after-us.exe on Windows or The World After Us.app
-on an Apple silicon Mac. On Linux, run ./world-after-us. Everything in the
-scene is embedded. There is no login, network requirement, music or scoring.
-Allow a moment for the first shaders to compile.
+This review build is unsigned. It shares a settings and save folder with
+other builds. Use an empty F6 slot before saving. An older build will
+not open points made by this version. For an isolated test you can set
+WORLD_AFTER_US_HOME to a fresh, writable directory before launch.
+
+Extract the whole ZIP. On Windows, open world-after-us.exe. On Linux, run
+./world-after-us from the extracted folder. The Bellwater folder beside
+the program holds all 16 saved visits. Keep it there for quick jumps.
+No login, network connection or Rust installation is required.
+Allow a moment for the first shaders to compile. For a walk in the rain
+on the default seed, open a terminal in this folder and run the executable
+with --days 34 --hours 13. Press I and follow the water to a grate.
+
+For a first hardware check, start with Balanced in a window at 1280x720.
+Press P once for High and wait for the scene to settle. Try Ultra and then
+Extreme if movement stays smooth. Extreme adds local light tracing. Use
+Start in Low.cmd on Windows or add --low --windowed --size 960x540 on Linux
+if a saved setting is too demanding. F11 toggles fullscreen.
+
+Press F3. Use arrows and Enter to visit a scene. In the scene, Enter and
+Backspace move between visits. Press F3, then Backspace to return to your
+own world. Try the corner bakery before and after a floor fails (02/03),
+the original street and the same view in year 1000 (01/08), three coasts
+(09-11), storm tide and ebb (12/13), station weather (14) and thaw (15/16).
+Try visit 11 on the exposed coast. Pin a tidal grass patch with Z and use
+X to turn to Tidal meadow. Check flood duration, plant cover and scour.
+New worlds use model 10. Old model 9 saves retain their original shoreline.
+A cold jump with K runs the whole history and can take several minutes.
+Space interrupts a long jump.
 
 Stand on the rails, press J and wait for the street to settle. C compares
 this moment to the first afternoon. C again takes you back. For six guided
@@ -14,21 +39,31 @@ stops, press G. Enter advances, Backspace goes back, Esc ends the walk.
     WASD           Move. Click to look, Tab to release. Or use arrow keys.
     Shift          Move faster. Wheel or comma / period adjusts speed.
     F              Fly or land. E rises, Q descends in flight.
-    1 to 6 or V    Landmarks. Try 2 and 4 for a rooftop or aerial view.
+    1 to 7 or V    Landmarks. Try 2 and 4 for a rooftop or aerial view.
     Space          Pause or resume. During a jump, stop at the current time.
     - and +        Change speed from real time up to ten years per second.
-    K              Go to an anniversary between 0 and 500.
+    K              Type a year from 0 to 1000 and press Enter. Time pauses there.
+    R / Shift R    Next or previous seasonal noon. Keeps your camera in place.
     Y / Shift Y    Forward or back one year.
     ] / [          Forward or back ten years.
     J / Shift J    Forward or back one hundred years.
     C              Compare this view with year zero, or year 100 at the start.
-    I              Inspect the wall or ground under the crosshair.
-    O              Map layers for moisture, roots and damage. Again to clear.
+    I              Inspect walls or ground. Check a grate for trapped leaves,
+                   a tree for held water or a building for foundation flooding.
+    Z / X          Pin a place / turn the report page. Shift X goes back.
+    O              Cycle moisture, roots, damage, ground, salt, humus, off.
     F5 / F9        Save or restore. F6 cycles through three points.
     Home           Reset the current world. N enters a different numeric seed.
-    P              Cycle graphics. Use Low on slower hardware.
+    N then C       Choose a climate, type a seed and press Enter to start over.
+                   Use the top controller button to cycle climates.
+                   Historical uses Portland 1991-2020 weather on a 30-year loop.
+    N then R       Change a trial parameter before choosing the seed.
+    P              Cycle Low, Balanced, High, Ultra and Extreme.
+    B              Toggle environmental sound. No music or voice.
     F11            Fullscreen. T changes text size.
     F2 / F12       Hide controls / capture PNG.
+    F8 / F7        Trace a still on CPU / view the latest still. F8 cancels.
+                   Keep the app open until the photograph finishes.
     Ctrl Q         Quit. Save a point first if you want to return.
 
 With a controller, the left stick moves and the right stick looks. Press
@@ -46,12 +81,16 @@ Settings persist. Files live under world-after-us in LocalAppData on Windows,
 on macOS. Screenshots go in captures inside this directory.
 
 For a smaller window, start the application with --low --windowed --size 960x540.
-A hardware graphics driver is recommended. On Linux use an X11 or XWayland
-desktop with Vulkan and libudev. Review builds lack a publisher signature and
-Apple notarization, so your operating system may warn or prevent opening.
+Use current graphics drivers. On Linux use an X11 or XWayland desktop with
+Vulkan, ALSA, glibc 2.35 or newer and libudev. Review builds lack a publisher
+signature, so your operating system may warn or prevent opening.
 Check the ZIP checksum and provenance before you run it.
 
 This simulation illustrates possible changes. It cannot predict real failures.
 
+Try years 100, 300 and 1000 on Tideway. In older saves, the first load
+replays the missing material history and may take a while. Save to a new
+slot to keep the original usable in older versions.
+
 Source, build instructions and limitations
-https://github.com/cole-dexter/world-after-us
+https://github.com/cole-dexter/world-after-us/pull/2

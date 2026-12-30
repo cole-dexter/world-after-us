@@ -9,7 +9,7 @@ use crate::{
     world::Stream,
 };
 use bevy::{prelude::*, text::FontSize, ui::ColorStop};
-use district::{MONTHS, YEAR, weather};
+use district::{LIMIT, MAX_YEAR, MONTHS, YEAR};
 
 const PAPER: Color = Color::srgb_u8(252, 248, 226);
 const AMBER: Color = Color::srgb_u8(255, 199, 117);
@@ -251,10 +251,17 @@ impl Sheet {
         let wide = w > 1000.;
         let pad = if wide { 34. } else { 23. };
         let base = h - 82.;
-        let climate = weather(s.map.seed, s.shown);
+        let climate = s.snapshot.climate.weather(s.map.seed, s.shown);
         let year = s.shown / YEAR;
+        let at_end = s.shown == LIMIT && !s.seeking;
         let season = if climate.rain_mm_h > 0. {
-            if climate.temp_c <= 0. { "Snow" } else { "Rain" }
+            if climate.solid_fraction > 0.75 {
+                "Snow"
+            } else if climate.solid_fraction < 0.25 {
+                "Rain"
+            } else {
+                "Mix"
+            }
         } else if climate.cloud > 0.61 {
             "Overcast"
         } else if climate.sun_height < 0. {
@@ -305,7 +312,31 @@ impl Sheet {
         );
         self.left(w - pad - 84., 23., 57., Body, 16., PAPER, "Menu");
         self.right(w - pad - 10., 24., 35., Mono, 14., MINT, "H");
-        if ui.opening > 0. && !ui.moved && ui.tour.is_none() && !ui.inspect {
+        if let Some(n) = ui.photo_percent
+            && ui.remaining <= 0.
+        {
+            let left = w - pad - 307.;
+            let selected = self.hit(left, 15., 198., 37., A::Photograph);
+            self.fill(
+                left,
+                15.,
+                198.,
+                37.,
+                4.,
+                if selected { INK } else { DEEP.with_alpha(0.69) },
+            );
+            self.fill(left, 50., 198. * n as f32 * 0.01, 2., 1., AMBER);
+            self.center(
+                left + 99.,
+                24.,
+                190.,
+                Mono,
+                13.,
+                PAPER,
+                format!("PHOTO  {n:>3}%   F8 STOP"),
+            );
+        }
+        if ui.opening > 0. && !ui.moved && ui.tour.is_none() && ui.visit.is_none() && !ui.inspect {
             self.left(pad, 53., 448., Book, 32., PAPER, "The World After Us");
         }
         self.left(
@@ -355,7 +386,31 @@ impl Sheet {
         );
         self.right(w - pad - 2., base + 3., 108., Mono, 13., PALE, "-  TIME  +");
         self.dial(x, base + 28., dial_width, s);
-        if ui.opening > 0. && !ui.moved && ui.tour.is_none() && !ui.inspect {
+        if let Some(n) = ui.photo_percent
+            && ui.remaining <= 0.
+        {
+            let left = w - pad - 307.;
+            let selected = self.hit(left, 15., 198., 37., A::Photograph);
+            self.fill(
+                left,
+                15.,
+                198.,
+                37.,
+                4.,
+                if selected { INK } else { DEEP.with_alpha(0.69) },
+            );
+            self.fill(left, 50., 198. * n as f32 * 0.01, 2., 1., AMBER);
+            self.center(
+                left + 99.,
+                24.,
+                190.,
+                Mono,
+                13.,
+                PAPER,
+                format!("PHOTO  {n:>3}%   F8 STOP"),
+            );
+        }
+        if ui.opening > 0. && !ui.moved && ui.tour.is_none() && ui.visit.is_none() && !ui.inspect {
             self.center(
                 w * 0.5,
                 base + 5.,
@@ -379,7 +434,7 @@ impl Sheet {
                 if over { PAPER } else { AMBER },
                 "G   GUIDED WALK",
             );
-        } else if ui.tour.is_none() && !ui.inspect && wide {
+        } else if ui.tour.is_none() && ui.visit.is_none() && !ui.inspect && (wide || at_end) {
             let over = self.hit(w * 0.5 - 166., base + 14., 332., 47., A::Page(Page::Time));
             self.center(
                 w * 0.5,
@@ -390,18 +445,26 @@ impl Sheet {
                 if over { AMBER } else { PALE },
                 if eye.captured {
                     "TAB   RELEASE MOUSE"
+                } else if at_end && wide {
+                    "SHIFT J   -100 YR    /    K   GO TO YEAR"
+                } else if at_end {
+                    "SHIFT J   -100 YR"
+                } else if s.dial.paused {
+                    "SPACE   PLAY     /    J   +100 YR"
                 } else {
-                    if s.dial.paused {
-                        "SPACE   PLAY     /    J   +100 YR"
-                    } else {
-                        "SPACE   PAUSE    /    J   +100 YR"
-                    }
+                    "SPACE   PAUSE    /    J   +100 YR"
                 },
             );
         }
         if ui.inspect {
-            let panel = inspect::read(eye, s);
-            self.inspector(panel);
+            let target = ui.pin.unwrap_or_else(|| inspect::probe(eye, s));
+            if ui.meter == 0 {
+                let panel = inspect::read(target, s);
+                self.inspector(panel, ui.pin.is_some());
+            } else {
+                let panel = crate::meter::read(s, target, ui.meter);
+                self.instrument(panel, ui.pin.is_some());
+            }
         }
         if ui.lens != Lens::Off {
             self.fill(pad - 7., 65., 222., 72., 5., DEEP.with_alpha(0.86));
@@ -433,8 +496,13 @@ impl Sheet {
             self.left(pad + 5., 108., 71., Mono, 12., PALE, "LOW");
             self.right(pad + 205., 108., 71., Mono, 12., AMBER, "HIGH");
         }
-        if let Some(n) = ui.tour {
-            let (_, _, title, copy) = TOUR[n];
+        if let Some(n) = ui.visit.or(ui.tour) {
+            let (title, copy, total, series) = if ui.visit.is_some() {
+                let visit = crate::field::VISITS[n];
+                (visit.name, visit.copy, crate::field::VISITS.len(), "FIELD")
+            } else {
+                (TOUR[n].2, TOUR[n].3, TOUR.len(), "WALK")
+            };
             let y = h - 239.;
             self.fill(pad - 8., y, 438., 135., 5., DEEP.with_alpha(0.9));
             self.left(
@@ -444,7 +512,7 @@ impl Sheet {
                 Mono,
                 12.,
                 AMBER,
-                format!("WALK   {:02} / 06", n + 1),
+                format!("{series}   {:02} / {total:02}", n + 1),
             );
             self.right(
                 pad + 411.,
@@ -453,14 +521,16 @@ impl Sheet {
                 Mono,
                 12.,
                 PALE,
-                if n == TOUR.len() - 1 {
+                if n + 1 == total && ui.visit.is_some() {
+                    "ENTER   INDEX"
+                } else if n + 1 == total {
                     "ENTER   FINISH"
                 } else {
                     "ENTER   NEXT"
                 },
             );
             self.left(pad + 10., y + 34., 399., Book, 27., PAPER, title);
-            self.left(pad + 10., y + 70., 398., Body, 16., PALE, copy);
+            self.left(pad + 10., y + 69., 398., Body, 15., PALE, copy);
             self.hit(pad - 8., y, 438., 135., A::Next);
         }
         if s.seeking || (stream.pending > 0 && stream.completed > 0 && s.dial.paused) {
@@ -474,7 +544,53 @@ impl Sheet {
         }
     }
 
-    fn inspector(&mut self, p: inspect::Readout) {
+    fn instrument(&mut self, p: crate::meter::Panel, pinned: bool) {
+        let x = self.w - 338.;
+        let y = if self.h < 552. { 58. } else { 78. };
+        if !pinned {
+            for (width, height) in [(2., 12.), (12., 2.)] {
+                self.fill(
+                    (self.w - width) * 0.5,
+                    (self.h - height) * 0.5,
+                    width,
+                    height,
+                    1.,
+                    PAPER,
+                );
+            }
+        }
+        self.hit(x, y, 315., 314., A::None);
+        self.fill(x, y, 315., 314., 6., DEEP.with_alpha(0.935));
+        self.fill(x, y, 2., 314., 0., if pinned { AMBER } else { MINT });
+        self.left(x + 17., y + 14., 228., Mono, 12., MINT, p.coordinate);
+        if pinned {
+            self.right(x + 298., y + 14., 78., Mono, 12., AMBER, "PINNED");
+        }
+        self.left(x + 17., y + 35., 278., Book, 26., PAPER, p.title);
+        for (i, (label, value)) in p.rows.into_iter().enumerate() {
+            let top = y + 74. + i as f32 * 22.;
+            self.left(x + 17., top, 132., Body, 14., PALE, label);
+            self.right(x + 297., top + 1., 166., Mono, 13., PAPER, value);
+        }
+        self.fill(x + 17., y + 211., 279., 1., 0., PAPER.with_alpha(0.22));
+        self.left(x + 17., y + 220., 281., Body, 14., PALE, p.note);
+        self.meter_keys(x + 17., y + 286., pinned);
+    }
+    fn meter_keys(&mut self, x: f32, y: f32, pinned: bool) {
+        for (i, (name, action)) in [
+            ("X  NEXT", A::Report(false)),
+            (if pinned { "Z  UNPIN" } else { "Z  PIN" }, A::Pin),
+            ("I  CLOSE", A::Inspect),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let x = x + 90. * i as f32;
+            let over = self.hit(x - 3., y - 5., 83., 25., action);
+            self.left(x, y, 85., Mono, 12., if over { PAPER } else { AMBER }, name);
+        }
+    }
+    fn inspector(&mut self, p: inspect::Readout, pinned: bool) {
         let h = self.h;
         let x = self.w - 318.;
         let y = if h < 552. { 58. } else { 78. };
@@ -517,22 +633,109 @@ impl Sheet {
         }
         self.left(x + 18., y + 203., 262., Mono, 13., AMBER, p.detail);
         self.left(x + 18., y + 230., 254., Body, 15., PAPER, p.reason);
+        self.meter_keys(x + 18., y + 286., pinned);
+    }
+    fn field_book(&mut self, x: f32, y: f32, ui: &Interface) {
         self.left(
-            x + 18.,
-            y + 286.,
-            268.,
+            x + 30.,
+            y + 20.,
+            385.,
+            Book,
+            34.,
+            PAPER,
+            "Bellwater field trip",
+        );
+        self.right(
+            x + 700.,
+            y + 29.,
+            267.,
             Mono,
-            11.,
+            12.,
+            AMBER,
+            "16 VISITS     /     SEED 1979",
+        );
+        self.left(
+            x + 31.,
+            y + 65.,
+            664.,
+            Body,
+            16.,
             PALE,
-            "ILLUSTRATIVE MODEL     I   CLOSE",
+            "Arrow keys to choose. Enter opens a visit. Esc closes the field notes.",
+        );
+        for (id, v) in crate::field::VISITS.iter().enumerate() {
+            let l = x + 26. + (id / 8) as f32 * 345.;
+            let top = y + 103. + (id % 8) as f32 * 34.;
+            let pointed = self.hit(l, top, 333., 32., A::Visit(id));
+            let selected = id == ui.selected;
+            if pointed || selected {
+                self.fill(
+                    l,
+                    top,
+                    333.,
+                    32.,
+                    4.,
+                    if pointed {
+                        AMBER.with_alpha(0.15)
+                    } else {
+                        MINT.with_alpha(0.14)
+                    },
+                );
+                self.fill(l, top + 3., 2., 26., 1., if pointed { AMBER } else { MINT });
+            }
+            self.left(
+                l + 9.,
+                top + 8.,
+                22.,
+                Mono,
+                12.,
+                if pointed || selected { AMBER } else { MINT },
+                format!("{:02}", id + 1),
+            );
+            self.left(l + 39., top + 6., 176., Body, 16., PAPER, v.name);
+            self.right(l + 324., top + 8., 112., Mono, 12., PALE, v.label);
+        }
+        self.fill(x + 28., y + 384., 674., 1., 0., PAPER.with_alpha(0.25));
+        if ui.can_return {
+            self.chip(
+                x + 28.,
+                y + 401.,
+                292.,
+                "Backspace   Return to my world",
+                A::Return,
+                true,
+            );
+        } else {
+            self.left(
+                x + 30.,
+                y + 406.,
+                459.,
+                Body,
+                15.,
+                PALE,
+                "Your current world stays here until you return or quit.",
+            );
+        }
+        self.chip(
+            x + 574.,
+            y + 401.,
+            128.,
+            "Esc   Close",
+            A::Page(Page::World),
+            false,
         );
     }
+
     fn menu(&mut self, ui: &Interface, s: &Session, settings: &Settings, eye: &Observer) {
         let x = (self.w * 0.5 - 365.).max(8.);
         let y = (self.h * 0.5 - 228.).max(8.);
         self.fill(0., 0., self.w, self.h, 0., DEEP.with_alpha(0.55));
         self.fill(x, y, 730., 457., 7., INK.with_alpha(0.976));
         self.fill(x + 1., y, 728., 2., 0., MINT.with_alpha(0.56));
+        if ui.page == Page::Field {
+            self.field_book(x, y, ui);
+            return;
+        }
         self.left(
             x + 27.,
             y + 22.,
@@ -549,7 +752,23 @@ impl Sheet {
             Mono,
             13.,
             PALE,
-            format!("BELLWATER   /   SEED {}", s.map.seed),
+            format!(
+                "{}   /   SEED {}",
+                s.snapshot.climate.label().to_uppercase(),
+                s.map.seed
+            ),
+        );
+        self.right(
+            x + 703.,
+            y + 45.,
+            317.,
+            Mono,
+            12.,
+            PALE,
+            format!(
+                "TIDE  {:+.2} m   /   STREET DATUM",
+                s.snapshot.climate.sea_level_m(s.shown)
+            ),
         );
         let top = y + 69.;
         for (i, (page, label)) in [
@@ -620,7 +839,7 @@ impl Sheet {
                     &format!("O   {}", ui.lens.label()),
                     A::Lens,
                 );
-                self.row(a, y + 228., w, "Guided walk", "G", A::Guide);
+                self.row(a, y + 228., 149., "Guided walk", "G", A::Guide);
                 for (i, (name, _, _)) in VIEWS.iter().enumerate() {
                     self.row(
                         b,
@@ -631,14 +850,13 @@ impl Sheet {
                         A::View(i),
                     );
                 }
-                self.left(
-                    b,
-                    y + 229.,
-                    w,
-                    Body,
-                    15.,
-                    PALE,
-                    "V   Next view     /     F2   Hide interface",
+                self.row(
+                    a + 162.,
+                    y + 228.,
+                    w - 162.,
+                    "Field trip",
+                    "F3",
+                    A::Page(Page::Field),
                 );
             }
             Page::Time => {
@@ -665,14 +883,30 @@ impl Sheet {
                         false,
                     );
                 }
+                self.chip(
+                    a,
+                    y + 193.,
+                    151.,
+                    "Shift R   Previous",
+                    A::Season(true),
+                    false,
+                );
+                self.chip(
+                    a + 155.,
+                    y + 193.,
+                    153.,
+                    "R   Next season",
+                    A::Season(false),
+                    false,
+                );
                 self.left(
                     a,
-                    y + 202.,
+                    y + 228.,
                     w,
                     Body,
                     15.,
                     PALE,
-                    "Y   Year   /   [ ]   Decade   /   J   Century\nHold Shift with Y or J to rewind.",
+                    "Y   Year   /   [ ]   Decade   /   J   Century",
                 );
                 self.row(
                     b,
@@ -733,15 +967,20 @@ impl Sheet {
                 );
                 self.row(a, y + 118., w, "Take screenshot", "F12", A::Capture);
                 self.row(a, y + 150., w, "Hide interface", "F2", A::Hide);
-                self.left(
+                self.row(
                     a,
-                    y + 206.,
+                    y + 182.,
                     w,
-                    Body,
-                    15.,
-                    PALE,
-                    "Settings save on this device.",
+                    "Environment sound",
+                    &format!("B    {}", flag(settings.sound)),
+                    A::Sound,
                 );
+                let label = if ui.photo_percent.is_some() {
+                    "Stop photograph"
+                } else {
+                    "Take photograph"
+                };
+                self.row(a, y + 214., w, label, "F8", A::Photograph);
                 self.row(b, y + 22., w, "Faster travel", ".", A::Speed(1));
                 self.row(b, y + 54., w, "Slower travel", ",", A::Speed(-1));
                 self.row(
@@ -768,9 +1007,10 @@ impl Sheet {
                     &format!("M   {}", flag(settings.motion)),
                     A::Motion,
                 );
+                self.row(b, y + 182., w, "View last photo", "F7", A::Review);
                 self.left(
                     b,
-                    y + 206.,
+                    y + 226.,
                     w,
                     Body,
                     15.,
@@ -791,17 +1031,35 @@ impl Sheet {
                 );
                 self.left(
                     a,
-                    y + 37.,
+                    y + 28.,
                     639.,
                     Body,
                     18.,
                     PAPER,
                     if date {
-                        "Enter a year from 0 to 500. Your camera will stay here."
+                        format!("Enter a year from 0 to {MAX_YEAR}. Your camera will stay here.")
                     } else {
-                        "Enter a whole number. Each seed starts the same city every time."
+                        "Type a seed. Press C to choose a climate and R to change one model parameter.".to_owned()
                     },
                 );
+                if !date {
+                    self.row(
+                        a,
+                        y + 59.,
+                        308.,
+                        "Climate",
+                        &format!("C   {}", ui.scenario.label()),
+                        A::Scenario,
+                    );
+                    self.row(
+                        b - 14.,
+                        y + 59.,
+                        320.,
+                        &district::Parameters::label(ui.trial),
+                        &format!("R    {:02}", ui.trial),
+                        A::Trial,
+                    );
+                }
                 self.fill(a, y + 92., 662., 55., 4., DEEP);
                 self.left(
                     a + 19.,
@@ -847,7 +1105,7 @@ impl Sheet {
                     },
                 );
             }
-            Page::World => {}
+            Page::Field | Page::World => {}
         }
         self.fill(a, y + 268., 665., 1., 0., PAPER.with_alpha(0.24));
         if ui.remaining <= 0. {
@@ -1048,6 +1306,29 @@ mod tests {
     }
 
     #[test]
+    fn final_anniversary_shows_rewind_instead_of_playback() {
+        let eye = Observer::at(0);
+        let mut s = Session::new(Timeline::new(3));
+        s.shown = LIMIT;
+        s.dial.jump(LIMIT as i64);
+        let ui = Interface {
+            moved: true,
+            ..default()
+        };
+        for (w, h) in [(800., 450.), (1280., 720.)] {
+            let mut sheet = Sheet::new(w, h, false, None);
+            sheet.scene(&ui, &eye, &s, &Stream::default());
+            let has = |part: &str| {
+                sheet.items.iter().any(
+                    |item| matches!(&item.draw, Draw::Label(_, _, _, text) if text.contains(part)),
+                )
+            };
+            assert!(has("Year 1000") && has("SHIFT J"));
+            assert!(!has("PLAY") && !has("+100 YR"));
+        }
+    }
+
+    #[test]
     fn every_button_stays_on_screen_at_minimum_size() {
         let eye = Observer::at(0);
         let s = Session::new(Timeline::new(3));
@@ -1059,6 +1340,7 @@ mod tests {
                     Page::Time,
                     Page::Options,
                     Page::Seed,
+                    Page::Field,
                     Page::Year,
                 ] {
                     let mut sheet = Sheet::new(w, h, large, None);

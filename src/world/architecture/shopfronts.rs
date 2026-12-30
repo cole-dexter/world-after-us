@@ -108,9 +108,13 @@ pub(super) fn counter(m: &mut Canvas, wall: &Wall, x: f32, rng: &mut Rng) -> boo
                 wall.front.paint,
             );
             lettering(m, base + vec3(0., -0.28, 0.406), "BELLWATER", 0.124, flour);
-            // A shallow slatted tray under the left pane, scales under the
-            // right. The timber stain is a local proxy for food spoilage.
+            // The east window faces Tideway. A shallow slatted loaf tray
+            // faces the side street, with a brass scale next door.
             if x < 0. {
+                if interiors::pastries(m, wall, base) {
+                    return true;
+                }
+                let rot = interiors::spoilage(wall.s);
                 for z in [-0.26, 0.26] {
                     m.block(
                         Stone,
@@ -129,8 +133,7 @@ pub(super) fn counter(m: &mut Canvas, wall: &Wall, x: f32, rng: &mut Rng) -> boo
                     );
                 }
                 for j in -2..=2 {
-                    let rot = (b.rot * 18. + b.damp * 0.64).min(1.);
-                    if b.rot > 0.025 + 0.032 * rng.f() {
+                    if rot > 0.61 + 0.37 * rng.f() {
                         continue;
                     }
                     let angle = rng.range(-0.1, 0.1);
@@ -251,5 +254,187 @@ pub(super) fn counter(m: &mut Canvas, wall: &Wall, x: f32, rng: &mut Rng) -> boo
             true
         }
         _ => false,
+    }
+}
+
+/// The cloth bows between the two rails. Its shaded reverse is visible
+/// from beneath the canopy, right up to the scalloped valance.
+pub(super) fn awning(m: &mut Canvas, wall: &Wall) {
+    let near = wall.s.near();
+    let stripes = if near { 19 } else { 11 };
+    let size = (wall.w - 0.83) / stripes as f32;
+    let rot = wall.b.rot;
+    let trim = ink(0xf7e5bb);
+    let width = Vec3::X * size;
+    let bar = vec3(0., 2.26, 1.775);
+    if near {
+        let half = Vec3::X * (wall.w * 0.5 - 0.4);
+        let pivot = bar - vec3(0., 0.036, 0.045);
+        m.rod(Metal, pivot - half, pivot + half, 0.041, wall.front.iron);
+    }
+    for j in 0..stripes {
+        let age = sample(wall.key ^ (123 + j as u64));
+        if rot > 0.23 && age < rot * 0.4 {
+            continue;
+        }
+        let tint = if j % 2 == 0 {
+            wall.front.paint * 1.44
+        } else {
+            trim
+        };
+        let tint = tint * (0.94 + age * 0.11 - rot * 0.22);
+        let offset = width * ((j as f32 + 0.5) - stripes as f32 * 0.5);
+        let lip = bar + offset;
+        let back = vec3(0., 2.72, 0.145) + offset;
+        if near {
+            let sag = lip.lerp(back, 0.48) - Vec3::Y * (0.081 + 0.07 * rot);
+            for (a, b) in [(lip, sag), (sag, back)] {
+                let pt = (a + b) * 0.5;
+                m.rect(Stone, pt, width, b - a, tint);
+                m.rect(Stone, pt, -width, b - a, tint * 0.73);
+            }
+            let hem = lip - Vec3::Y * (0.19 + age * 0.018);
+            let span = width * 0.5;
+            let fold = span * 0.59;
+            let low = hem - Vec3::Y * 0.065;
+            let shadow = tint * 0.56;
+            m.gradient(
+                Stone,
+                [hem - span, hem + span, lip + span, lip - span],
+                [tint, tint, shadow, shadow],
+            );
+            m.quad(
+                Stone,
+                [hem - span, low - fold, low + fold, hem + span],
+                tint,
+            );
+            m.tri(Stone, low - fold, low - Vec3::Y * 0.021, low + fold, tint);
+        } else {
+            m.rect(Stone, (lip + back) * 0.5, width, back - lip, tint);
+            m.front(Stone, lip - Vec3::Y * 0.116, size, 0.232, tint);
+        }
+    }
+}
+
+/// Raking shadows in the stepped limestone on the cinema's blank piers.
+/// The bronze strips corrode independently of the stone beneath them.
+pub(super) fn fluting(m: &mut Canvas, wall: &Wall, base: f32, top: f32) {
+    let f = wall.front;
+    for i in 0..5 {
+        let k = wall.key ^ (i + 1278);
+        let offset = i as f32 - 2.;
+        let step = offset.abs();
+        let bottom = base + 0.37 + step * 0.26;
+        let head = top - 0.49 - step * 0.18 - sample(k) * wall.b.spall * 0.83;
+        let height = head - bottom;
+        if height < 0.32 {
+            continue;
+        }
+        let relief = 0.33 - step * 0.072;
+        let p = vec3(offset * 0.269, (head + bottom) * 0.5, relief);
+        let tint = f.trim * (1.05 - step * 0.13);
+        m.ledge(
+            Stone,
+            p - Vec3::Z * relief * 0.5,
+            vec3(0.215, height, relief),
+            tint,
+        );
+        if wall.s.near() {
+            let mut finish = ink(0xb68e56).lerp(f.iron, wall.b.corrosion);
+            if wall.b.corrosion > 0.48 + sample(k ^ 74) * 0.39 {
+                finish = f.shell * 0.37;
+            }
+            m.front(Metal, p + Vec3::Z * 0.006, 0.044, height - 0.17, finish);
+            m.ledge(
+                Stone,
+                vec3(p.x, bottom, relief * 0.5),
+                vec3(0.245, 0.14, relief + 0.061),
+                tint * 0.72,
+            );
+        }
+    }
+}
+
+/// Water wicking up the plinth, two chased grooves, and the drip edge
+/// beneath the projecting stone capital.
+pub(super) fn pier(m: &mut Canvas, wall: &Wall, x: f32) {
+    let trim = wall.front.trim;
+    let wet = 0.35 + wall.b.damp * 0.45 + wall.b.spall * 0.2;
+    let wear = wall.b.spall.max(wall.b.weathering.mortar);
+    let step = 0.381;
+    for j in 0..4 {
+        let id = hash(wall.key ^ if x < 0. { 391 + j } else { 859 + j });
+        let y = 0.687 + step * (j as f32 + 0.5);
+        if wear > 0.62 + 0.5 * sample(id) {
+            continue;
+        }
+        let p = vec3(x, y, 0.315);
+        let size = Vec2::new(0.566, step - 0.001 - 0.009 * wear);
+        let tint = trim * (0.79 + sample(id ^ 627) * 0.22 - 0.09 * wet);
+        m.facing_stone(p, size, id, wear, tint);
+    }
+    let dark = trim.lerp(ink(0x453d29), wet.min(1.)) * 0.37;
+    m.gradient(
+        Stone,
+        points(vec3(x, 0.24, 0.371), Vec3::X * 0.677, Vec3::Y * 0.48),
+        [dark, dark * 0.68, trim * 0.69, trim * 0.69],
+    );
+    m.ledge(
+        Stone,
+        vec3(x, 0.652, 0.332),
+        vec3(0.676, 0.064, 0.139),
+        trim * 0.74,
+    );
+    for side in [-1., 1.] {
+        let p = vec3(x + side * 0.212, 1.455, 0.325);
+        m.front(Stone, p, 0.026, 1.38, trim * 0.36);
+        m.front(Stone, p + Vec3::X * 0.021, 0.016, 1.38, trim);
+    }
+    m.gradient(
+        Stone,
+        points(vec3(x, 2.089, 0.323), Vec3::X * 0.567, Vec3::Y * 0.246),
+        [trim * 0.84, trim * 0.84, trim * 0.27, trim * 0.34],
+    );
+    m.shade(vec3(x, 0.032, 0.256), 1.49, 0.91, 0.74);
+}
+
+/// A pair of unlit enamel lamps fixed into the bakery cornice. Short
+/// goosenecks clear the canvas awning under the first-floor balcony.
+pub(super) fn lamps(m: &mut Canvas, wall: &Wall) {
+    for side in [-1., 1.] {
+        let wear = wall.b.corrosion;
+        if wear > 0.48 + 0.37 * sample(wall.key ^ (side + 194.) as u64) {
+            continue;
+        }
+        let iron = wall.front.iron;
+        let copper = ink(0x8b5e42).lerp(ink(0x49705d), wear);
+        let p = vec3(side * wall.w * 0.233, 3.41, 0.554);
+        m.tube(Metal, p, p + Vec3::Z * 0.043, 0.092, 0.067, 8, iron);
+        let mut last = p;
+        for (y, z) in [(0.13, 0.24), (0.13, 0.38), (0.074, 0.47), (-0.05, 0.5)] {
+            let q = p + vec3(0., y, z);
+            m.rod(Metal, last, q, 0.024, iron);
+            last = q;
+        }
+        let lip = last - Vec3::Y * 0.129;
+        m.tube(Metal, lip, last, 0.191, 0.06, 10, copper);
+        m.tube(
+            Metal,
+            lip - Vec3::Y * 0.022,
+            lip + Vec3::Y * 0.008,
+            0.2,
+            0.2,
+            10,
+            iron,
+        );
+        m.tube(
+            Glass,
+            lip - Vec3::Y * 0.081,
+            lip,
+            0.06,
+            0.105,
+            8,
+            ink(0xb7a483),
+        );
     }
 }

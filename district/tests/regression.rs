@@ -165,26 +165,73 @@ fn malformed_save_is_rejected() {
 }
 
 #[test]
-fn five_centuries_remain_bounded() {
+fn tree_age_allows_a_millennium_of_monthly_growth() {
+    let mut tree = Cell {
+        age: 21.,
+        ..Default::default()
+    };
+    for _ in 0..12 * MAX_YEAR {
+        tree.age += 1. / 12.;
+    }
+    assert!(tree.valid());
+    tree.age = MAX_YEAR as f32 + 100.;
+    assert!(!tree.valid());
+}
+
+#[test]
+fn millennium_remains_bounded() {
+    assert_eq!(MAX_YEAR, 1_000);
     let mut t = Timeline::new(DEFAULT_SEED);
-    for year in (5..=500).step_by(5) {
+    let mut resumed = None;
+    for year in (5..=MAX_YEAR).step_by(5) {
         t.seek(year * YEAR);
         t.now.validate(&t.map).unwrap();
+        if year == 500 {
+            // Continue a saved world across the former endpoint with a different work budget.
+            let bytes = serde_json::to_vec(&t.now).unwrap();
+            let mut old = Timeline::load(serde_json::from_slice(&bytes).unwrap()).unwrap();
+            while !old.seek_part(505 * YEAR, 7) {}
+            resumed = Some(old.now);
+        }
+        if year == 505 {
+            assert!(resumed.take().unwrap() == t.now);
+        }
     }
     t.seek(LIMIT + YEAR);
     assert_eq!(t.now.seconds, LIMIT);
     assert!(t.now.failures.len() > 50);
     assert!(t.now.statistics().trees > 200);
-    assert_eq!(t.checkpoints(), 51);
+    assert_eq!(t.checkpoints(), 101);
+    let mut endpoint = Timeline::load(t.now.clone()).unwrap();
+    assert!(endpoint.now == t.now);
+    endpoint.now.seconds += 1;
+    assert!(Timeline::load(endpoint.now).is_err());
     let mut bounced = false;
     for event in &t.now.failures {
         for (j, fragment) in event.rubble.iter().enumerate() {
             let path = event.trajectory(&t.map, j);
             assert!(path.len() <= MAX_FALL_STEPS + 1);
             assert_eq!(path.last(), Some(&fragment.p));
+            // The quay datum is no longer an infinite collision plane.
+            // Even an open cellar at full scour has a finite floor.
+            let floor = if event.fracture.origin > 0 {
+                let contact = event.fracture.impacts[j];
+                let mut touched = false;
+                for (step, elevation) in contact.hits {
+                    if step > 0 {
+                        assert_eq!(path[step as usize][1], elevation);
+                        assert!(elevation >= -1.68 - 1.36 + 0.63 * fragment.radius);
+                        touched = true;
+                    }
+                }
+                assert!(contact.trapped || touched);
+                -1.68 - 1.36
+            } else {
+                0.
+            };
             assert!(
                 path.iter()
-                    .all(|p| p[1] >= 0. && p.iter().all(|v| v.is_finite()))
+                    .all(|p| p[1] >= floor && p.iter().all(|v| v.is_finite()))
             );
             bounced |= path
                 .windows(3)
@@ -354,17 +401,61 @@ fn outdoor_metal_weathers_even_above_unbroken_soil() {
 
 #[test]
 fn version_one_history_migrates_without_refreshing_the_street() {
-    let mut history = Timeline::new(0);
+    let mut initial = Timeline::new(0).now;
+    initial.version = 2;
+    let mut history = Timeline::load(initial).unwrap();
     history.seek(YEAR + DAY + 64);
     let mut json = serde_json::to_value(&history.now).unwrap();
     for entry in json["cells"].as_array_mut().unwrap() {
         entry.as_object_mut().unwrap().remove("metal");
+        entry.as_object_mut().unwrap().remove("snow");
     }
     let no_fabricated_defaults = serde_json::from_value(json.clone()).unwrap();
     assert!(Timeline::load(no_fabricated_defaults).is_err());
     json["version"] = 1.into();
-    let restored = Timeline::load(serde_json::from_value(json.clone()).unwrap()).unwrap();
+    let mut restored = Timeline::load(serde_json::from_value(json.clone()).unwrap()).unwrap();
+    assert!(restored.now == history.now);
+    restored.seek(0);
+    restored.seek(history.now.seconds);
     assert!(restored.now == history.now);
     json["cells"][42]["wet"] = 0.999.into();
     assert!(Timeline::load(serde_json::from_value(json).unwrap()).is_err());
+}
+
+#[test]
+fn pre_decay_saves_reconstruct_their_local_exposure_once() {
+    for version in [2, 3] {
+        let mut origin = Snapshot::fresh(&District::new(DEFAULT_SEED));
+        origin.version = version;
+        let mut old = Timeline::load(origin).unwrap();
+        old.seek(93 * YEAR + DAY + 42);
+        let mut archive = serde_json::to_value(&old.now).unwrap();
+        for field in ["remains", "ruins"] {
+            archive.as_object_mut().unwrap().remove(field);
+        }
+        let mut reconstructed = Timeline::load(serde_json::from_value(archive).unwrap()).unwrap();
+        assert!(reconstructed.now == old.now);
+        assert!(old.now.ruins.iter().flatten().any(|r| r.burial_mm > 0.));
+        old.seek(95 * YEAR);
+        reconstructed.seek(0);
+        reconstructed.seek(95 * YEAR);
+        assert!(old.now == reconstructed.now);
+    }
+}
+
+#[test]
+fn exposure_history_must_be_complete_and_physically_bounded() {
+    let fresh = Snapshot::fresh(&District::new(DEFAULT_SEED));
+    let reject = |edit: fn(&mut Snapshot)| {
+        let mut bad = fresh.clone();
+        edit(&mut bad);
+        assert!(Timeline::load(bad).is_err());
+    };
+    reject(|s| s.remains.clear());
+    reject(|s| s.ruins.clear());
+    reject(|s| s.remains[0].cover_mm = -1.);
+    reject(|s| s.remains[1].breakup = 1.1);
+    reject(|s| s.remains[1].loss_mm = f32::NAN);
+    reject(|s| s.ruins[0][2].disintegration = 0.2); // Standing bay
+    reject(|s| s.ruins[0][1].burial_mm = f32::INFINITY);
 }

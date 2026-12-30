@@ -1,0 +1,22 @@
+The World After Us  /  Foliage
+Poly Haven, CC0 1.0 Universal
+https://polyhaven.com/license
+https://creativecommons.org/publicdomain/zero/1.0/
+
+1K diffuse and alpha JPEGs from the following model texture sets.
+The original tree and plant meshes are not included.
+
+Island Tree 01  https://polyhaven.com/a/island_tree_01
+Rob Tuytel (scanning and processing), Rico Cilliers (cleanup and processing)
+Pine Tree 01  https://polyhaven.com/a/pine_tree_01
+Rob Tuytel (photography), Rico Cilliers (modeling)
+Shrub 01  https://polyhaven.com/a/shrub_01
+Rico Cilliers
+Grass Medium 01  https://polyhaven.com/a/grass_medium_01
+Rob Tuytel (photography), Rico Cilliers (modeling)
+Fern 02  https://polyhaven.com/a/fern_02
+Rob Tuytel (scanning), Rico Cilliers (modeling)
+
+The program samples individual leaves, twigs, tufts and fronds from
+these sheets. It reassembles and tints them for its own procedural
+branches, shrub crowns, ivy, ground vegetation and changing seasons.

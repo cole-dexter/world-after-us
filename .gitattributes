@@ -6,3 +6,8 @@ assets/fonts/* -text
 
 # Keep upstream font notices byte-identical to the pinned source files.
 assets/fonts/*-OFL.txt -whitespace
+
+*.jpg binary
+# Poly Haven glTF files and buffers are pinned byte for byte.
+assets/scans/objects/**/*.gltf -text
+assets/scans/objects/**/*.bin binary

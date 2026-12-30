@@ -3,7 +3,7 @@ use bevy::{math::vec3, prelude::*};
 use district::{HALF_X, HALF_Z, index};
 use std::f32::consts::TAU;
 
-pub const VIEWS: [(&str, [f32; 3], [f32; 3]); 6] = [
+pub const VIEWS: [(&str, [f32; 3], [f32; 3]); 7] = [
     ("Tideway", [-1.78, 1.69, 18.48], [0.2, 5.6, -15.]),
     ("Oriel roofline", [-16.1, 34.5, 32.5], [3., 17.2, -9.]),
     ("The exchange", [-6.6, 9.7, -20.5], [12., 19., -43.]),
@@ -14,9 +14,14 @@ pub const VIEWS: [(&str, [f32; 3], [f32; 3]); 6] = [
         [-5.48, 1.69, 4.64],
         [-10.2, 1.86, 12.93],
     ),
+    (
+        "Inside tram 216",
+        [0.18, 2.18, -5.81],
+        [-0.49, 1.73, -11.47],
+    ),
 ];
 
-#[derive(Resource)]
+#[derive(Resource, Clone)]
 pub struct Observer {
     pub pose: Pose,
     pub view: usize,
@@ -117,7 +122,11 @@ impl Observer {
         if fly {
             p += delta;
             p = p.clamp(
-                vec3(-HALF_X + 1., 0.52, -HALF_Z + 1.),
+                vec3(
+                    -HALF_X + 1.,
+                    0.52 + session.snapshot.land.elevation(p.x, p.z),
+                    -HALF_Z + 1.,
+                ),
                 vec3(HALF_X - 1., 134., HALF_Z - 1.),
             );
         } else {
@@ -136,8 +145,21 @@ impl Observer {
         self.pose.xyz = p.to_array();
     }
 }
-fn eye_height(session: &Session, x: f32, z: f32) -> f32 {
-    1.69 + session.map.sites[index(x, z)].surface.height()
+pub fn eye_height(session: &Session, x: f32, z: f32) -> f32 {
+    let i = index(x, z);
+    let cover = if session.snapshot.version >= district::STRATA {
+        (session.water()[i].snow_depth_mm() * 0.001).min(0.65)
+    } else {
+        0.
+    };
+    let datum = crate::world::footing(
+        &session.map,
+        &session.snapshot,
+        x,
+        z,
+        session.map.sites[i].surface.height(),
+    );
+    1.69 + datum + session.snapshot.land.elevation(x, z) + cover
 }
 pub fn sync(observer: Res<Observer>, mut camera: Single<&mut Transform, With<Camera3d>>) {
     let t = observer.transform();

@@ -1,4 +1,6 @@
-# A walk through Bellwater
+# A walk through Bellwater in v0.1.0
+
+These views and event dates belong to the [v0.1.0 release](https://github.com/cole-dexter/world-after-us/tree/v0.1.0). Use that tag to reproduce them. See the [new build comparison](COMPARISON.md) for updated photographs and the revised simulation.
 
 All photographs on this page are native window captures from the Linux release build. The camera sees one district running seed **1979**. These are unedited PNGs. No guides, date captions or masks were added afterwards.
 

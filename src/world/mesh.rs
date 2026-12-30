@@ -1,6 +1,8 @@
 //! Small mesh writer for the district's architectural vocabulary. Coordinates
 //! are local to the current frame. One indexed mesh per material per batch,
 //! including all the tiny parts (no entity or draw per window or brick).
+mod facing;
+mod objects;
 use bevy::{
     asset::RenderAssetUsages,
     math::{Affine3A, vec2, vec3},
@@ -8,6 +10,7 @@ use bevy::{
     prelude::*,
     render::render_resource::PrimitiveTopology,
 };
+pub use objects::Fitting;
 use std::f32::consts::TAU;
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq, Hash)]
@@ -27,9 +30,27 @@ pub enum Finish {
     Pond,
     Evergreen,
     Sign,
+    Bark,
+    Snow,
+    Render,
+    Ashlar,
+    Spall,
+    Enamel,
+    Oxide,
+    Rubber,
+    Deadwood,
+    Stock,
+    Varnish,
+    Silt,
+    Heath,
+    Powder,
+    Scree,
+    Loam,
 }
-pub const FINISHES: [Finish; 14] = [
+pub const FINISHES: [Finish; 30] = [
     Stone, Brick, Road, Metal, Glass, Water, Pane, Shade, Leaf, Herb, Moss, Pond, Evergreen, Sign,
+    Bark, Snow, Render, Ashlar, Spall, Enamel, Oxide, Rubber, Deadwood, Stock, Varnish, Silt,
+    Heath, Powder, Scree, Loam,
 ];
 use Finish::*;
 
@@ -84,6 +105,43 @@ pub struct Canvas {
     frame: Affine3A,
 }
 impl Canvas {
+    pub(super) fn mark(&self) -> [usize; FINISHES.len()] {
+        std::array::from_fn(|i| self.batches[i].positions.len())
+    }
+    /// Change just the vertices added since a mark, with independent
+    /// inverse-transpose normals and forward tangents under y += f(x,z).
+    pub(super) fn follow(
+        &mut self,
+        start: [usize; FINISHES.len()],
+        land: &district::Land,
+        limit: f32,
+    ) {
+        if land.bed.is_empty() {
+            return;
+        }
+        for (b, lo) in self.batches.iter_mut().zip(start) {
+            for i in lo..b.positions.len() {
+                let [x, y, z] = b.positions[i];
+                if y > limit {
+                    continue;
+                }
+                let (dy, g) = super::terrain::ground(land, x, z);
+                b.positions[i][1] += dy;
+                if g.length_squared() < 1e-11 {
+                    continue;
+                }
+                let [a, bn, c] = b.normals[i];
+                b.normals[i] = vec3(a - bn * g.x, bn, c - bn * g.y)
+                    .normalize_or_zero()
+                    .to_array();
+                let [a, t, c, w] = b.tangents[i];
+                b.tangents[i] = vec3(a, t + a * g.x + c * g.y, c)
+                    .normalize_or_zero()
+                    .extend(w)
+                    .to_array();
+            }
+        }
+    }
     pub fn bake(self) -> Vec<(Finish, Mesh)> {
         FINISHES
             .into_iter()
@@ -109,6 +167,14 @@ impl Canvas {
         self.gradient(f, p, [c; 4]);
     }
     pub fn gradient(&mut self, f: Finish, p: [Vec3; 4], c: [Tone; 4]) {
+        // The long axis of a slat follows the photographed oak grain.
+        // Rotate the actual quad as well as its UVs to keep the tangents aligned.
+        let (p, c) =
+            if f == Varnish && (p[1] - p[0]).length_squared() < (p[3] - p[0]).length_squared() {
+                ([p[1], p[2], p[3], p[0]], [c[1], c[2], c[3], c[0]])
+            } else {
+                (p, c)
+            };
         let dx = p[1] - p[0];
         let dy = p[3] - p[0];
         let n = dx.cross(dy).normalize_or_zero();
@@ -116,15 +182,27 @@ impl Canvas {
             return;
         }
         let scale = match f {
-            Brick => 2.88,
-            Road => 5.,
+            Brick => 1.44,
+            Ashlar => 2.5,
+            Spall => 2.7,
+            Render => 1.8,
+            Enamel | Oxide | Varnish => 1.,
+            Silt => 1.3,
+            Scree | Powder => 2.,
+            Loam => 2.35,
+            Heath => 15.,
+            Bark => 1.,
+            Stone => 2.,
+            Road => 2.08,
             Water => 11.,
             Metal => 1.7,
             _ => 3.8,
         };
         let size = vec2(dx.length(), dy.length()) / scale;
         let world = self.at(p[0]);
-        let origin = vec2(world.x + world.z, -world.y) / scale;
+        // Keep courses continuous across split walls and rotated blocks.
+        let along = |v| world.dot(self.frame.transform_vector3(v).normalize_or_zero());
+        let origin = vec2(along(dx), -along(dy)) / scale;
         let u = origin.x.fract();
         let v = origin.y.fract();
         let uv = [
@@ -188,6 +266,144 @@ impl Canvas {
     }
     pub fn ground(&mut self, f: Finish, p: Vec3, w: f32, d: f32, c: Tone) {
         self.rect(f, p, Vec3::X * w, Vec3::NEG_Z * d, c);
+    }
+    /// A single indexed lattice with a feathered wet/dry boundary. The
+    /// caller supplies half-metre depth samples and a zero-depth margin.
+    pub fn pool(&mut self, at: Vec3, depths: [f32; district::TILES * district::TILES], tint: Tone) {
+        const N: usize = district::TILES + 2;
+        let b = &mut self.batches[Pond as usize];
+        let start = b.positions.len() as u32;
+        let mut alpha = [0.; N * N];
+        // Deep pools can fill the whole hydraulic catchment. Break up its
+        // square boundary with the material's irregular meniscus, keeping
+        // shallow patches aligned with their individual depressions.
+        let wet_fraction = depths.iter().filter(|d| **d > 0.5).count() as f32 / depths.len() as f32;
+        let scale = 0.08 + 0.135 * wet_fraction;
+        let mut rng = Rng(district::hash(
+            (at.x.to_bits() as u64) << 32 | at.z.to_bits() as u64,
+        ));
+        let spin = Mat2::from_angle(rng.range(0., TAU));
+        for z in 0..N {
+            for x in 0..N {
+                let depth = if x == 0 || z == 0 || x == N - 1 || z == N - 1 {
+                    0.
+                } else {
+                    depths[(z - 1) * district::TILES + x - 1].max(0.)
+                };
+                let k = z * N + x;
+                let edge = |i: usize| (i as f32 * 0.5 - 2.25).clamp(-2., 2.);
+                let mut offset = vec3(edge(x), 0., edge(z));
+                // A half-cell at the outer quay stops at the retaining wall.
+                if at.x.abs() >= district::HALF_X {
+                    offset.x = offset.x * 0.43 - at.x.signum() * 1.14;
+                }
+                if at.z.abs() >= district::HALF_Z {
+                    offset.z = offset.z * 0.43 - at.z.signum() * 1.14;
+                }
+                let uv =
+                    (Vec2::splat(0.5) + spin * offset.xz() * scale).clamp(Vec2::ZERO, Vec2::ONE);
+                let color = tint * (1.25 - (depth * 0.028).min(0.62));
+                b.vertex(at + offset, Vec3::Y, Vec3::X, uv, color);
+                alpha[k] = (depth * 0.22).min(0.92);
+                b.colors[start as usize + k][3] = alpha[k];
+                if x > 0 && z > 0 && alpha[k] + alpha[k - 1] + alpha[k - N] + alpha[k - N - 1] > 0.
+                {
+                    let j = start + k as u32;
+                    let prev = j - N as u32;
+                    b.indices
+                        .extend_from_slice(&[j - 1, j, prev, j - 1, prev, prev - 1]);
+                }
+            }
+        }
+    }
+
+    /// Indexed sediment patches are in district coordinates. Order a row
+    /// west to east and the next southward, so the tangent follows +X.
+    pub(super) fn bed_grid(
+        &mut self,
+        kind: Finish,
+        width: usize,
+        vertices: &[(Vec3, Vec3, Vec2, Tone)],
+    ) {
+        let batch = &mut self.batches[kind as usize];
+        let start = batch.positions.len() as u32;
+        let stride = width as u32;
+        for (i, &(p, n, uv, tone)) in vertices.iter().enumerate() {
+            let tangent = vec3(n.y, -n.x, 0.).normalize_or(Vec3::X);
+            batch.vertex(p, n, tangent, uv, tone);
+            if i >= width && !i.is_multiple_of(width) {
+                let b = start + i as u32;
+                batch.indices.extend_from_slice(&[
+                    b - 1,
+                    b,
+                    b - stride,
+                    b - 1,
+                    b - stride,
+                    b - 1 - stride,
+                ]);
+            }
+        }
+    }
+
+    /// One shared point per corner of a wet tile. Omit dry tiles and
+    /// their isolated vertices so a single small puddle stays cheap.
+    pub(super) fn wet_grid(&mut self, vertices: &[(Vec3, Tone, f32)], n: usize) {
+        let b = &mut self.batches[Pond as usize];
+        let mut lookup = vec![u32::MAX; vertices.len()];
+        for y in 1..n {
+            for x in 1..n {
+                let i = y * n + x;
+                let v = [i - 1, i, i - n, i - 1, i - n, i - n - 1];
+                if !v.iter().any(|&j| vertices[j].2 > 0.) {
+                    continue;
+                }
+                for j in v {
+                    if lookup[j] == u32::MAX {
+                        lookup[j] = b.positions.len() as u32;
+                        let (p, tint, alpha) = vertices[j];
+                        // Stay within the opaque part of the legacy mask.
+                        // The measured boundary is entirely vertex alpha.
+                        let uv = Vec2::splat(0.5) + p.xz() * 0.00084;
+                        b.vertex(p, Vec3::Y, Vec3::X, uv, tint);
+                        b.colors.last_mut().unwrap()[3] = alpha;
+                    }
+                    b.indices.push(lookup[j]);
+                }
+            }
+        }
+    }
+
+    /// Ground snow has no texture cut-out or floating edges. Crossing
+    /// triangles taper into the supporting surface. The material is sampled
+    /// in world space even where two ownership chunks meet.
+    pub(super) fn snow_grid(&mut self, vertices: &[(Vec3, Vec3, Tone, bool)], width: usize) {
+        let b = &mut self.batches[Powder as usize];
+        let mut lookup = vec![u32::MAX; vertices.len()];
+        for row in 1..vertices.len() / width {
+            for col in 1..width {
+                let i = row * width + col;
+                let quad = [i - 1, i, i - width, i - 1, i - width, i - width - 1];
+                if vertices[i].0.x == vertices[i - 1].0.x
+                    || vertices[i].0.z == vertices[i - width].0.z
+                    || quad.iter().all(|&j| !vertices[j].3)
+                {
+                    continue;
+                }
+                for j in quad {
+                    if lookup[j] == u32::MAX {
+                        lookup[j] = b.positions.len() as u32;
+                        let (p, n, tint, _) = vertices[j];
+                        let t = (Vec3::X - n * n.x).normalize_or(Vec3::X);
+                        let warp = vec2(
+                            (p.x * 0.77 + p.z * 0.39).sin(),
+                            (p.z * 0.91 - p.x * 0.63).cos(),
+                        );
+                        b.vertex(p, n, t, p.xz() * 0.5 + warp * 0.064, tint);
+                    }
+                    b.indices.push(lookup[j]);
+                }
+            }
+        }
     }
     pub fn shade(&mut self, p: Vec3, w: f32, d: f32, strength: f32) {
         let v = points(p, Vec3::X * w, Vec3::NEG_Z * d);

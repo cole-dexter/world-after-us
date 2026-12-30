@@ -1,5 +1,5 @@
 use super::{
-    botany::{self, SPECIES, Tree},
+    botany::{self, PROTOTYPES, SPECIES, Tree},
     *,
 };
 use crate::{
@@ -23,6 +23,7 @@ pub struct Crown {
 #[derive(Default, Resource)]
 pub struct Stream {
     blocks: [Resident; BLOCKS],
+    coast: Coast,
     pub pending: usize,
     pub completed: u64,
     pub compiled_ms: f64,
@@ -41,6 +42,9 @@ struct Resident {
     task: Option<Task<Built>>,
     geometry: Vec<Entity>,
     pools: Option<Entity>,
+    litter: Option<Entity>,
+    snow: Option<Entity>,
+    snow_stamp: Option<(u64, u64)>,
     wet: Option<(u64, u64)>,
     vertices: usize,
     batches: usize,
@@ -83,7 +87,9 @@ fn compile(s: Scene, version: Stamp, animate_from: usize) -> Built {
     streets::build(&mut m, s);
     let loose = debris::build(&mut m, s, animate_from);
     architecture::build(&mut m, s);
+    let plants = m.mark();
     botany::understory(&mut m, s);
+    m.follow(plants, &s.state.land, f32::MAX);
     let trees = botany::trees(&mut m, s);
     Built {
         version,
@@ -91,6 +97,148 @@ fn compile(s: Scene, version: Stamp, animate_from: usize) -> Built {
         trees,
         loose,
         duration: start.elapsed().as_secs_f64() * 1000.,
+    }
+}
+
+/// Block meshes for a shutter frozen at the saved instant. Crown meshes are
+/// built once per species, variant and level and referenced by transform.
+pub(crate) struct StillBatch {
+    pub parts: Vec<(Finish, Mesh)>,
+    pub instances: Vec<(usize, Transform)>,
+}
+
+pub(crate) fn still_block(
+    map: &District,
+    state: &Snapshot,
+    water: &[district::Cell],
+    when: u64,
+    eye: Vec3,
+    block: usize,
+) -> StillBatch {
+    let dist = distance(eye, block);
+    let detail = if dist < 44. {
+        Detail::Near
+    } else if dist < 132. {
+        Detail::Middle
+    } else {
+        Detail::Far
+    };
+    let s = Scene {
+        map,
+        state,
+        block,
+        detail,
+    };
+    let built = compile(
+        s,
+        Stamp {
+            generation: 0,
+            detail,
+            step: state.seconds / STEP,
+            failures: state.failures.len(),
+        },
+        usize::MAX,
+    );
+    let mut parts = built.geometry;
+    let mut overlays = Canvas::default();
+    snow::build(&mut overlays, s, water);
+    if !s.far() {
+        if state.version >= 6 {
+            streets::windfall::stored(&mut overlays, s, water);
+        }
+        streets::wet(&mut overlays, water, s, when);
+    }
+    parts.extend(overlays.bake());
+    StillBatch {
+        parts,
+        instances: built
+            .trees
+            .into_iter()
+            .map(|t| {
+                (
+                    t.detail as usize * PROTOTYPES + t.variant * SPECIES + t.variety,
+                    t.transform,
+                )
+            })
+            .collect(),
+    }
+}
+
+/// Build a fixed middle-detail proxy from the same geometry. Leaving out
+/// fine street debris, rain and snow avoids constant voxel uploads as the
+/// camera passes a detail threshold or a surface film changes thickness.
+pub(crate) fn probe_block(map: &District, state: &Snapshot, block: usize) -> StillBatch {
+    let detail = Detail::Middle;
+    let scene = Scene {
+        map,
+        state,
+        block,
+        detail,
+    };
+    let built = compile(
+        scene,
+        Stamp {
+            generation: 0,
+            detail,
+            step: state.seconds / STEP,
+            failures: state.failures.len(),
+        },
+        usize::MAX,
+    );
+    StillBatch {
+        parts: built.geometry,
+        instances: built
+            .trees
+            .into_iter()
+            .map(|t| {
+                let id = Detail::Middle as usize * PROTOTYPES + t.variant * SPECIES + t.variety;
+                (id, t.transform)
+            })
+            .collect(),
+    }
+}
+
+pub(crate) fn still_crown(key: usize) -> (usize, Vec<(Finish, Mesh)>) {
+    let detail = [Detail::Near, Detail::Middle, Detail::Far][key / PROTOTYPES];
+    (key % SPECIES, botany::prototype(key % PROTOTYPES, detail))
+}
+
+pub(crate) fn still_coast(map: &District, state: &Snapshot, when: u64) -> StillBatch {
+    let stage = state.climate.sea_level_m(when);
+    let offset = stage - district::MEAN_SEA_M;
+    let mut coast = Canvas::default();
+    headlands::build(&mut coast);
+    horizon::coastline(&mut coast, map, state);
+    let mut boats = Canvas::default();
+    for line in harbour::build(&mut coast, &mut boats, state) {
+        line.draw(&mut coast, offset);
+    }
+    let mut parts = coast.bake();
+    if !state.land.bed.is_empty() {
+        parts.push((
+            Finish::Water,
+            crate::swell::frozen(state.climate, state.seed, when),
+        ));
+    }
+    for (kind, m) in &mut parts {
+        if *kind == Finish::Water {
+            m.translate_by(Vec3::Y * offset);
+        }
+    }
+    for (kind, mut m) in boats.bake() {
+        m.translate_by(Vec3::Y * offset);
+        parts.push((kind, m));
+    }
+    if !state.land.bed.is_empty()
+        && (state.climate.has_gauge() || state.climate == district::Climate::Exposed)
+    {
+        let mut tide = Canvas::default();
+        terrain::tide::flood(&mut tide, state, stage);
+        parts.extend(tide.bake());
+    }
+    StillBatch {
+        parts,
+        instances: Vec::new(),
     }
 }
 
@@ -123,7 +271,7 @@ pub fn verify_meshes(map: &District, state: &Snapshot) -> usize {
     }
     let mut n = 0;
     for detail in [Detail::Far, Detail::Middle, Detail::Near] {
-        for k in 0..SPECIES {
+        for k in 0..PROTOTYPES {
             n += check(&botany::prototype(k, detail));
         }
         for block in 0..BLOCKS {
@@ -150,24 +298,50 @@ pub fn verify_meshes(map: &District, state: &Snapshot) -> usize {
                     .all(|t| t.variety < SPECIES && t.transform.compute_affine().is_finite())
             );
             n += check(&built.geometry);
+            let mut deposits = Canvas::default();
+            snow::build(&mut deposits, scene, &state.cells);
+            if !scene.far() {
+                streets::wet(&mut deposits, &state.cells, scene, state.seconds);
+            }
+            n += check(&deposits.bake());
         }
     }
     let mut m = Canvas::default();
-    horizon::coastline(&mut m);
-    harbour::build(&mut m);
-    n + check(&m.bake())
+    headlands::build(&mut m);
+    horizon::coastline(&mut m, map, state);
+    terrain::tide::flood(&mut m, state, state.climate.sea_level_m(state.seconds));
+    let mut afloat = Canvas::default();
+    for line in harbour::build(&mut m, &mut afloat, state) {
+        line.draw(
+            &mut m,
+            state.climate.sea_level_m(state.seconds) - district::MEAN_SEA_M,
+        );
+    }
+    n + check(&m.bake()) + check(&afloat.bake())
 }
 
 pub fn init(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut images: ResMut<Assets<Image>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut materials: ResMut<Assets<crate::irradiance::Surface>>,
+    session: Res<Session>,
 ) {
-    let palette = Palette::new(&mut images, &mut materials);
+    let palette = Palette::new(&mut images, &mut materials, &session);
+    // The distant bedrock has no model cells. Keep it allocated between
+    // weather buckets and world resets.
+    let mut outlying = Canvas::default();
+    headlands::build(&mut outlying);
+    for (kind, mesh) in outlying.bake() {
+        commands.spawn((
+            Mesh3d(meshes.add(mesh)),
+            MeshMaterial3d(palette.handle(kind)),
+            NotShadowCaster,
+        ));
+    }
     let mut forest = Vec::new();
     for detail in [Detail::Near, Detail::Middle, Detail::Far] {
-        for k in 0..SPECIES {
+        for k in 0..PROTOTYPES {
             let parts = botany::prototype(k, detail)
                 .into_iter()
                 .map(|(f, m)| (f, meshes.add(m)))
@@ -175,24 +349,160 @@ pub fn init(
             forest.push(parts);
         }
     }
-    let mut m = Canvas::default();
-    horizon::coastline(&mut m);
-    for (f, mesh) in m.bake() {
-        commands.spawn((
-            Mesh3d(meshes.add(mesh)),
-            MeshMaterial3d(palette.handle(f)),
-            NotShadowCaster,
-        ));
-    }
-    // The breakwater has its own bounds and is culled from street views.
-    let mut wharf = Canvas::default();
-    harbour::build(&mut wharf);
-    for (f, mesh) in wharf.bake() {
-        commands.spawn((Mesh3d(meshes.add(mesh)), MeshMaterial3d(palette.handle(f))));
-    }
+    drift::init(&mut commands, &mut meshes, &palette);
     commands.insert_resource(palette);
     commands.insert_resource(Forest(forest));
     commands.init_resource::<Stream>();
+}
+
+// The distant port has no independent clock. Only refresh this low-detail
+// proxy on a new exposure bucket, or on reaching an exact saved position.
+#[derive(Default)]
+struct Coast {
+    basin: Option<Handle<Mesh>>,
+    stamp: Option<(u64, u64)>,
+    entities: Vec<Entity>,
+    floating: Vec<Entity>,
+    lines: Vec<harbour::Mooring>,
+    rope_mesh: Option<Entity>,
+    overtopping: Option<Entity>,
+    extent: Option<(u64, u64, i32)>,
+    last_mm: Option<i32>,
+}
+impl Coast {
+    fn refresh(
+        &mut self,
+        session: &Session,
+        commands: &mut Commands,
+        meshes: &mut Assets<Mesh>,
+        palette: &Palette,
+    ) {
+        let month = session.snapshot.seconds / MONTH;
+        let exact = !session.seeking && (session.dial.paused || session.dial.rate < 4);
+        let tide = session.snapshot.climate.sea_level_m(session.shown);
+        let offset_mm = ((tide - district::MEAN_SEA_M) * 1000.).round() as i32;
+        if !session.snapshot.land.bed.is_empty()
+            && (session.snapshot.climate.has_gauge()
+                || session.snapshot.climate == district::Climate::Exposed)
+        {
+            // Only remesh the wet/dry boundary at a new centimetre in
+            // motion. Translate the whole surface at millimetre precision.
+            let bin = if exact {
+                offset_mm
+            } else {
+                offset_mm.div_euclid(10) * 10
+            };
+            let stamp = (session.generation, session.shown / STEP, bin);
+            if self.extent != Some(stamp) {
+                self.extent = Some(stamp);
+                if let Some(id) = self.overtopping.take() {
+                    commands.entity(id).despawn();
+                }
+                let mut incoming = Canvas::default();
+                let stage = district::MEAN_SEA_M + bin as f32 * 0.001;
+                terrain::tide::flood(&mut incoming, &session.snapshot, stage);
+                self.overtopping = overlay(incoming, commands, meshes, palette);
+            }
+            if let Some(id) = self.overtopping {
+                commands.entity(id).insert(Transform::from_xyz(
+                    0.,
+                    (offset_mm - bin) as f32 * 0.001,
+                    0.,
+                ));
+            }
+        } else if let Some(id) = self.overtopping.take() {
+            commands.entity(id).despawn();
+            self.extent = None;
+        }
+        if self.stamp.is_some_and(|(generation, previous)| {
+            generation == session.generation
+                && (previous == month || (!exact && previous / 120 == month / 120))
+        }) {
+            self.set_tide(offset_mm, commands, meshes, palette);
+            return;
+        }
+        self.stamp = Some((session.generation, month));
+        for id in self.entities.drain(..) {
+            commands.entity(id).despawn();
+        }
+        self.floating.clear();
+        self.last_mm = None;
+        if !session.snapshot.land.bed.is_empty() {
+            // This immutable wave basis is shared across all tide changes
+            // and coast rebuilds. Only the scalar coefficients animate.
+            let handle = self
+                .basin
+                .get_or_insert_with(|| meshes.add(crate::swell::moving()));
+            let basin = commands
+                .spawn((
+                    Mesh3d(handle.clone()),
+                    MeshMaterial3d(palette.handle(Finish::Water)),
+                    crate::swell::Roadstead,
+                    crate::swell::start(),
+                    NotShadowCaster,
+                ))
+                .id();
+            self.entities.push(basin);
+            self.floating.push(basin);
+        }
+        // Keep the breakwater's bounds separate for culling and shadows.
+        let mut coast = Canvas::default();
+        horizon::coastline(&mut coast, &session.map, &session.snapshot);
+        let mut wharf = Canvas::default();
+        let mut boats = Canvas::default();
+        self.lines = harbour::build(&mut wharf, &mut boats, &session.snapshot);
+        for (builder, casts, floating) in [
+            (coast, false, false),
+            (wharf, true, false),
+            (boats, true, true),
+        ] {
+            for (finish, mesh) in builder.bake() {
+                let mut e = commands.spawn((
+                    Mesh3d(meshes.add(mesh)),
+                    MeshMaterial3d(palette.handle(finish)),
+                ));
+                if !casts {
+                    e.insert(NotShadowCaster);
+                }
+                if floating || finish == Finish::Water {
+                    self.floating.push(e.id());
+                }
+                self.entities.push(e.id());
+            }
+        }
+        self.set_tide(offset_mm, commands, meshes, palette);
+    }
+
+    /// Share one translation between the sea and all launches. Only the
+    /// short lines between fixed and moving fittings need fresh vertices.
+    fn set_tide(
+        &mut self,
+        offset_mm: i32,
+        commands: &mut Commands,
+        meshes: &mut Assets<Mesh>,
+        palette: &Palette,
+    ) {
+        if self.last_mm == Some(offset_mm) {
+            return;
+        }
+        self.last_mm = Some(offset_mm);
+        let offset = offset_mm as f32 * 0.001;
+        for &id in &self.floating {
+            commands
+                .entity(id)
+                .insert(Transform::from_xyz(0., offset, 0.));
+        }
+        if let Some(id) = self.rope_mesh.take() {
+            commands.entity(id).despawn();
+        }
+        if !self.lines.is_empty() {
+            let mut cables = Canvas::default();
+            for line in &self.lines {
+                line.draw(&mut cables, offset);
+            }
+            self.rope_mesh = overlay(cables, commands, meshes, palette);
+        }
+    }
 }
 
 fn lod(distance: f32, preset: Quality, previous: Option<Detail>) -> Option<Detail> {
@@ -200,6 +510,8 @@ fn lod(distance: f32, preset: Quality, previous: Option<Detail>) -> Option<Detai
         Quality::Low => (14., 48., 134.),
         Quality::Medium => (32., 88., 204.),
         Quality::High => (53., 132., 302.),
+        Quality::Ultra => (69., 165., 336.),
+        Quality::Extreme => (76., 181., 355.),
     };
     let keep = |d| if previous == Some(d) { 5. } else { 0. };
     if distance < near + keep(Detail::Near) {
@@ -221,14 +533,51 @@ fn retire(zone: &mut Resident, commands: &mut Commands) {
     for entity in zone.geometry.drain(..) {
         commands.entity(entity).despawn();
     }
+    if let Some(e) = zone.litter.take() {
+        commands.entity(e).despawn();
+    }
     if let Some(e) = zone.pools.take() {
         commands.entity(e).despawn();
     }
+    if let Some(e) = zone.snow.take() {
+        commands.entity(e).despawn();
+    }
+    zone.snow_stamp = None;
     zone.wet = None;
     zone.version = None;
     zone.trees = 0;
     zone.vertices = 0;
     zone.batches = 0;
+}
+
+/// Pools blend while snow uses a cutout. Keep each overlay in its own
+/// batch so refreshing one cannot replace the other.
+fn overlay(
+    m: Canvas,
+    commands: &mut Commands,
+    meshes: &mut Assets<Mesh>,
+    palette: &Palette,
+) -> Option<Entity> {
+    let mut parts = m.bake();
+    let (finish, mesh) = parts.pop()?;
+    let root = commands
+        .spawn((
+            Mesh3d(meshes.add(mesh)),
+            MeshMaterial3d(palette.handle(finish)),
+            NotShadowCaster,
+        ))
+        .id();
+    // Snow may have opaque ground and a cutout layer on roofs and vehicles.
+    // Keep those batches under one removal and visibility lifetime.
+    for (finish, mesh) in parts {
+        commands.spawn((
+            Mesh3d(meshes.add(mesh)),
+            MeshMaterial3d(palette.handle(finish)),
+            NotShadowCaster,
+            ChildOf(root),
+        ));
+    }
+    Some(root)
 }
 
 pub fn stream(
@@ -241,6 +590,9 @@ pub fn stream(
     camera: Single<&Transform, With<Camera3d>>,
     mut stream: ResMut<Stream>,
 ) {
+    stream
+        .coast
+        .refresh(&session, &mut commands, &mut meshes, &palette);
     let pos = camera.translation;
     let mut pending = 0;
     let mut active = 0;
@@ -282,7 +634,7 @@ pub fn stream(
                         .spawn((Mesh3d(meshes.add(mesh)), MeshMaterial3d(palette.handle(f))));
                     if matches!(
                         f,
-                        Finish::Pane | Finish::Shade | Finish::Herb | Finish::Moss
+                        Finish::Pane | Finish::Shade | Finish::Herb | Finish::Moss | Finish::Loam
                     ) || built.version.detail == Detail::Far
                     {
                         e.insert(NotShadowCaster);
@@ -302,10 +654,16 @@ pub fn stream(
                     }
                 }
                 for tree in built.trees {
-                    for (f, part) in &forest.0[tree.detail as usize * SPECIES + tree.variety] {
+                    for (f, part) in &forest.0
+                        [tree.detail as usize * PROTOTYPES + tree.variant * SPECIES + tree.variety]
+                    {
                         let mut e = commands.spawn((
                             Mesh3d(part.clone()),
-                            MeshMaterial3d(palette.handle(*f)),
+                            MeshMaterial3d(if matches!(f, Finish::Leaf | Finish::Evergreen) {
+                                palette.crowns[tree.variety].clone()
+                            } else {
+                                palette.handle(*f)
+                            }),
                             tree.transform,
                         ));
                         if tree.detail == Detail::Far {
@@ -349,35 +707,58 @@ pub fn stream(
                 wanted.push((priority, id, version));
             }
         }
-        let wet_stamp = (session.generation, session.shown / STEP);
-        if zone.wet != Some(wet_stamp) && detail != Detail::Far {
+        let wet_stamp = (session.generation, session.water_time());
+        // Update snow even at Far, independently of the slower structural
+        // mesh buckets and the near-field pools budget. Use the resident
+        // detail level to avoid snow floating above absent street furniture.
+        if zone.snow_stamp != Some(wet_stamp)
+            && let Some(current) = zone.version
+        {
+            if let Some(e) = zone.snow.take() {
+                commands.entity(e).despawn();
+            }
+            if current.generation == version.generation && current.failures == version.failures {
+                let mut m = Canvas::default();
+                snow::build(
+                    &mut m,
+                    Scene {
+                        block: id,
+                        detail: current.detail,
+                        map: &session.map,
+                        state: &session.snapshot,
+                    },
+                    session.water(),
+                );
+                zone.snow = overlay(m, &mut commands, &mut meshes, &palette);
+            }
+            zone.snow_stamp = Some(wet_stamp);
+        }
+        // Pool contours use the same projected storm as the inspector.
+        let water_stamp = (session.generation, session.water_time());
+        if zone.wet != Some(water_stamp) && detail != Detail::Far {
             if wet_budget > 0 {
                 wet_budget -= 1;
                 if let Some(e) = zone.pools.take() {
                     commands.entity(e).despawn();
                 }
                 let mut m = Canvas::default();
-                streets::wet(
-                    &mut m,
-                    Scene {
-                        block: id,
-                        detail,
-                        map: &session.map,
-                        state: &session.snapshot,
-                    },
-                );
-                if let Some((finish, mesh)) = m.bake().pop() {
-                    zone.pools = Some(
-                        commands
-                            .spawn((
-                                Mesh3d(meshes.add(mesh)),
-                                MeshMaterial3d(palette.handle(finish)),
-                                NotShadowCaster,
-                            ))
-                            .id(),
-                    );
+                let scene = Scene {
+                    block: id,
+                    detail,
+                    map: &session.map,
+                    state: &session.snapshot,
+                };
+                if let Some(e) = zone.litter.take() {
+                    commands.entity(e).despawn();
                 }
-                zone.wet = Some(wet_stamp);
+                if session.snapshot.version >= 6 {
+                    let mut leaves = Canvas::default();
+                    streets::windfall::stored(&mut leaves, scene, session.water());
+                    zone.litter = overlay(leaves, &mut commands, &mut meshes, &palette);
+                }
+                streets::wet(&mut m, session.water(), scene, session.shown);
+                zone.pools = overlay(m, &mut commands, &mut meshes, &palette);
+                zone.wet = Some(water_stamp);
             } else {
                 pending += 1;
             }

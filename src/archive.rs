@@ -14,13 +14,23 @@ pub enum Quality {
     #[default]
     Medium,
     High,
+    Ultra,
+    Extreme,
 }
 impl Quality {
+    pub fn advanced(self) -> bool {
+        matches!(self, Self::High | Self::Ultra | Self::Extreme)
+    }
+    pub fn cinematic(self) -> bool {
+        matches!(self, Self::Ultra | Self::Extreme)
+    }
     pub fn next(self) -> Self {
         match self {
             Self::Low => Self::Medium,
             Self::Medium => Self::High,
-            Self::High => Self::Low,
+            Self::High => Self::Ultra,
+            Self::Ultra => Self::Extreme,
+            Self::Extreme => Self::Low,
         }
     }
     pub fn name(self) -> &'static str {
@@ -28,6 +38,8 @@ impl Quality {
             Self::Low => "Low",
             Self::Medium => "Balanced",
             Self::High => "High",
+            Self::Ultra => "Ultra",
+            Self::Extreme => "Extreme",
         }
     }
 }
@@ -42,6 +54,7 @@ pub struct Settings {
     pub invert_y: bool,
     pub large_text: bool,
     pub motion: bool,
+    pub sound: bool,
     pub slot: u8,
 }
 impl Default for Settings {
@@ -54,6 +67,7 @@ impl Default for Settings {
             invert_y: false,
             large_text: false,
             motion: true,
+            sound: true,
             slot: 1,
         }
     }
@@ -67,15 +81,16 @@ pub struct Pose {
     pub fly: bool,
 }
 impl Pose {
-    fn valid(self) -> bool {
+    pub(crate) fn valid(self) -> bool {
         self.xyz[0].abs() <= district::HALF_X
             && self.xyz[2].abs() <= district::HALF_Z
-            && (0. ..=150.).contains(&self.xyz[1])
+            && (-3.04..=150.).contains(&self.xyz[1])
             && self.yaw.is_finite()
-            && self.pitch.abs() <= 1.57
+            && self.pitch.abs() <= std::f32::consts::FRAC_PI_2
     }
 }
 
+const MAX_POINT: u64 = 24 * 1024 * 1024;
 #[derive(Deserialize, Serialize)]
 struct Envelope {
     camera: Pose,
@@ -129,7 +144,7 @@ impl Archive {
             seed: u64,
             seconds: u64,
         }
-        match read::<Header>(&self.slot(n), 8 * 1024 * 1024) {
+        match read::<Header>(&self.slot(n), MAX_POINT) {
             Ok(h) => format!(
                 "Year {}   /   Seed {}",
                 h.world.seconds / district::YEAR,
@@ -146,7 +161,45 @@ impl Archive {
         write(&self.slot(n), &Envelope { camera, world })
     }
     pub fn load(&self, n: u8) -> io::Result<(Timeline, Pose)> {
-        let data: Envelope = read(&self.slot(n), 8 * 1024 * 1024)?;
+        Self::restore(&self.slot(n))
+    }
+    pub fn export(path: &Path, camera: Pose, world: Snapshot) -> io::Result<()> {
+        if !camera.valid() {
+            return Err(io::Error::other("Camera outside map"));
+        }
+        let bytes = serde_json::to_vec(&Envelope { camera, world })?;
+        if bytes.len() > MAX_POINT as usize {
+            return Err(io::Error::other("Oversize archive"));
+        }
+        if let Some(dir) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+            fs::create_dir_all(dir)?;
+        }
+        let mut file = fs::File::create_new(path)?;
+        file.write_all(&bytes)?;
+        file.sync_all()
+    }
+    pub fn restore(path: &Path) -> io::Result<(Timeline, Pose)> {
+        let data: Envelope = match read(path, MAX_POINT) {
+            Ok(data) => data,
+            Err(error) => {
+                #[derive(Deserialize)]
+                struct Header {
+                    world: Version,
+                }
+                #[derive(Deserialize)]
+                struct Version {
+                    version: u32,
+                }
+                if let Ok(header) = read::<Header>(path, MAX_POINT)
+                    && matches!(header.world.version, 7 | 8)
+                {
+                    return Err(io::Error::other(
+                        "Use the matching 7 or 8 preview for this experimental history",
+                    ));
+                }
+                return Err(error);
+            }
+        };
         if !data.camera.valid() {
             return Err(io::Error::other("Invalid camera"));
         }
@@ -180,6 +233,22 @@ fn write<T: Serialize>(path: &Path, value: &T) -> io::Result<()> {
 mod tests {
     use super::*;
     #[test]
+    fn graphics_cycle_round_trips_the_explicit_extreme_choice() {
+        let mut q = Quality::Low;
+        for label in ["Low", "Balanced", "High", "Ultra", "Extreme"] {
+            assert_eq!(q.name(), label);
+            let pref = Settings {
+                quality: q,
+                ..Settings::default()
+            };
+            let saved = serde_json::to_string(&pref).unwrap();
+            assert_eq!(serde_json::from_str::<Settings>(&saved).unwrap().quality, q);
+            q = q.next();
+        }
+        assert_eq!(q, Quality::Low);
+        assert_eq!(Settings::default().quality, Quality::Medium);
+    }
+    #[test]
     fn writes_replace_and_corrupt_files_are_refused() {
         let a = Archive(env::temp_dir().join(format!("bellwater-archive-{}", std::process::id())));
         let pose = Pose {
@@ -198,6 +267,10 @@ mod tests {
         assert_eq!(a.settings(), config);
         assert_eq!(a.describe(2), "Empty point");
         a.save(2, pose, t.now.clone()).unwrap();
+        let path = a.0.join("copy.json");
+        Archive::export(&path, pose, t.now.clone()).unwrap();
+        assert!(Archive::export(&path, pose, t.now.clone()).is_err());
+        assert!(Archive::restore(&path).unwrap().0.now == t.now);
         assert_eq!(a.describe(2), "Year 0   /   Seed 4");
         t.seek(932_000);
         a.save(2, pose, t.now.clone()).unwrap();

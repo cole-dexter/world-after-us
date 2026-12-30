@@ -16,19 +16,24 @@ use district::{LIMIT, Timeline, YEAR};
 use std::{path::PathBuf, time::Instant};
 
 pub fn verify(options: &Options) -> AppExit {
-    let mut t = Timeline::new(options.seed);
-    t.seek(options.t);
+    let mut t = match options.timeline() {
+        Ok((history, _)) => history,
+        Err(e) => {
+            eprintln!("Could not open history ({e})");
+            return AppExit::error();
+        }
+    };
     let data = serde_json::to_vec(&t.now).expect("serialize model");
     let mut copy =
         Timeline::load(serde_json::from_slice(&data).expect("restore data")).expect("valid model");
-    let target = (options.t + YEAR).min(LIMIT);
+    let target = (t.now.seconds + YEAR).min(LIMIT);
     t.seek(target);
     while !copy.seek_part(target, 7) {}
     assert!(t.now == copy.now, "model diverged on restore");
     let vertices = world::verify_meshes(&t.map, &t.now);
     println!(
         "VERIFIED  seed {}  {} bytes  {} vertices",
-        options.seed,
+        t.now.seed,
         data.len(),
         vertices
     );
@@ -80,10 +85,19 @@ pub(crate) fn write_png(event: On<ScreenshotCaptured>, path: PathBuf) -> Result<
 #[derive(Resource, Default)]
 pub struct Captures {
     pub completed: bool,
+    pub buffer: Option<Handle<Image>>,
 }
 
-pub fn capture(commands: &mut Commands, path: PathBuf, one_shot: bool) {
-    commands.spawn(Screenshot::primary_window()).observe(
+impl Captures {
+    pub fn screenshot(&self) -> Screenshot {
+        self.buffer
+            .clone()
+            .map_or_else(Screenshot::primary_window, Screenshot::image)
+    }
+}
+
+pub fn capture(commands: &mut Commands, path: PathBuf, one_shot: bool, shot: Screenshot) {
+    commands.spawn(shot).observe(
         move |event: On<ScreenshotCaptured>,
               mut ui: ResMut<Interface>,
               mut status: ResMut<Captures>,
@@ -120,6 +134,7 @@ pub fn record(
     mut samples: Local<Samples>,
     captures: Res<Captures>,
     stream: Res<Stream>,
+    light: Res<crate::irradiance::Field>,
     moving: Query<(), With<world::Flight>>,
     timings: Res<MainLoop>,
     args: Res<Options>,
@@ -132,21 +147,30 @@ pub fn record(
 ) {
     let now = Instant::now();
     if args.trace {
-        let state = serde_json::json!({
+        let mut state = serde_json::json!({
             "focused":window.focused, "ready":ui.ready, "pending":stream.pending,
             "active":stream.active, "completed":stream.completed, "vertices":stream.vertices,
             "main_ms":timings.previous_ms, "airborne":moving.iter().len(), "failures":session.snapshot.failures.len(),"resident":stream.resident,"building":stream.tasks,"uploads":stream.uploads,
-            "age":session.shown, "target":session.dial.target, "seed":session.map.seed,
+            "trial":session.snapshot.trial, "age":session.shown, "target":session.dial.target, "seed":session.map.seed,"climate":session.snapshot.climate,"sound":settings.sound,
             "rate":session.dial.rate, "paused":session.dial.paused, "seeking":session.seeking,
             "pose":eye.pose, "captured":eye.captured, "view": eye.view+1, "quality":settings.quality,
-            "menu":format!("{:?}",ui.page), "slot":settings.slot, "tour":ui.tour,
+            "menu":format!("{:?}",ui.page), "slot":settings.slot, "tour":ui.tour,"field":ui.visit,"field_row":ui.selected,"can_return":ui.can_return,
             "inspect":ui.inspect, "layer":ui.lens.label(), "hide":ui.hide, "motion":settings.motion,
             "fullscreen":settings.fullscreen, "large_text":settings.large_text,
-            "message":ui.message, "seed_input":ui.seed_input, "compile_ms":stream.compiled_ms
+            "message":ui.message, "scenario":ui.scenario,"seed_input":ui.seed_input, "compile_ms":stream.compiled_ms
         });
+        state["local_light"] = serde_json::json!({"pending":light.pending,"occupied":light.occupied,"uploads":light.uploads,"elapsed_ms":light.cost_ms});
+        state["report"] = ui.meter.into();
+        state["photo_percent"] = ui.photo_percent.into();
+        state["speed"] = settings.speed.into();
+        state["invert_y"] = settings.invert_y.into();
+        state["sensitivity"] = settings.sensitivity.into();
+        state["pin"] = ui.pin.map(|v| format!("{v:?}")).into();
         println!("FRAME {state}");
     }
-    if !ui.ready || (samples.last.is_none() && (session.seeking || stream.pending > 0)) {
+    if !ui.ready
+        || (samples.last.is_none() && (session.seeking || stream.pending > 0 || light.pending))
+    {
         samples.settled = 0;
         return;
     }
@@ -197,7 +221,7 @@ pub fn record(
     }
     if let Some(path) = &args.capture {
         if !samples.capture_started {
-            capture(&mut commands, path.clone(), true);
+            capture(&mut commands, path.clone(), true, captures.screenshot());
             samples.capture_started = true;
         }
         if !captures.completed {

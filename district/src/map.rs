@@ -207,6 +207,14 @@ pub struct Site {
     pub low_point: f32,
     /// Available rooting depth beneath the wearing layer, metres.
     pub depth: f32,
+    /// Fraction of buried pipe capacity still open.
+    pub pipe: f32,
+    /// Salt and waterlogging stress in the current interval.
+    pub coastal_stress: f32,
+    pub meadow: f32,
+    /// Fractional closure above this sample, by species. Rebuilt from
+    /// overlapping crowns on the same cadence as the terrain cache.
+    pub canopy: [f32; 5],
 }
 
 #[derive(Clone, Debug)]
@@ -289,6 +297,10 @@ impl District {
             };
             sites.push(Site {
                 depth,
+                pipe: 1.,
+                coastal_stress: 0.,
+                meadow: 0.,
+                canopy: [0.; 5],
                 surface,
                 lot,
                 neighbors,

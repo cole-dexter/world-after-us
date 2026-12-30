@@ -1,16 +1,26 @@
 //! Bellwater's world model. No dependency on rendering, wall time, or input.
 //! One unit on the map is one metre. Time zero is a late spring afternoon.
 
+mod access;
+mod experiment;
+mod land;
+pub use experiment::*;
+pub use land::*;
 mod climate;
+mod decay;
 mod ecology;
 mod map;
+mod solar;
 mod structure;
 mod timeline;
 mod water;
 
+pub use access::site_light;
 pub use climate::*;
+pub use decay::*;
 pub use ecology::*;
 pub use map::*;
+pub use solar::*;
 pub use structure::*;
 pub use timeline::*;
 pub use water::*;

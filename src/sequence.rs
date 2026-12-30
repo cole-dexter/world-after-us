@@ -9,10 +9,7 @@ use crate::{
     exposure::Exposure,
     world::Stream,
 };
-use bevy::{
-    prelude::*,
-    render::view::screenshot::{Screenshot, ScreenshotCaptured},
-};
+use bevy::{prelude::*, render::view::screenshot::ScreenshotCaptured};
 use district::{HALF_X, HALF_Z, LIMIT};
 use serde::Deserialize;
 use std::{
@@ -67,7 +64,11 @@ pub struct Sequence {
 }
 
 impl Sequence {
-    pub fn load(file: Option<&Path>, seed: u64) -> Result<Self, String> {
+    pub fn load(
+        file: Option<&Path>,
+        seed: u64,
+        climate: district::Climate,
+    ) -> Result<Self, String> {
         let Some(file) = file else {
             return Ok(Self::default());
         };
@@ -91,7 +92,7 @@ impl Sequence {
             .frames
             .into_iter()
             .map(|pose| {
-                let weather = Exposure::at(seed, 0, pose.seconds);
+                let weather = Exposure::at(climate, seed, 0, pose.seconds);
                 let sky = if let Some((view, mut air)) = last
                     && view == pose.view
                 {
@@ -146,9 +147,11 @@ impl Sequence {
 pub fn photograph(
     mut commands: Commands,
     mut seq: ResMut<Sequence>,
+    captures: Res<crate::diagnostics::Captures>,
     live: Res<Session>,
     ui: Res<Interface>,
     blocks: Res<Stream>,
+    light: Res<crate::irradiance::Field>,
     mut exit: MessageWriter<AppExit>,
 ) {
     if !seq.enabled() {
@@ -168,6 +171,7 @@ pub fn photograph(
         || live.seeking
         || live.shown != seq.frames[seq.cursor].pose.seconds
         || blocks.pending > 0
+        || light.pending
         || seq.pending >= 4
     {
         return;
@@ -178,7 +182,7 @@ pub fn photograph(
     }
     let i = seq.cursor;
     let path = seq.output.join(format!("{i:06}.png"));
-    commands.spawn(Screenshot::primary_window()).observe(
+    commands.spawn(captures.screenshot()).observe(
         move |event: On<ScreenshotCaptured>,
               mut seq: ResMut<Sequence>,
               mut exit: MessageWriter<AppExit>| {
@@ -208,6 +212,10 @@ mod tests {
             focus: [0., 1.7, -5.],
         };
         assert!(pose.valid());
+        pose.seconds = LIMIT + 1;
+        assert!(!pose.valid());
+        pose.seconds = LIMIT;
+        assert!(pose.valid());
         pose.focus = pose.eye;
         assert!(!pose.valid());
         std::fs::write(
@@ -215,9 +223,9 @@ mod tests {
             r#"{"fps":24,"frames":[{"seconds":0,"view":1,"eye":[0,2,1],"focus":[1,2,0]}]}"#,
         )
         .unwrap();
-        let seq = Sequence::load(Some(&path), 1).unwrap();
+        let seq = Sequence::load(Some(&path), 1, district::Climate::default()).unwrap();
         assert_eq!(seq.time(), Some(0.));
-        assert!(Sequence::load(Some(&path), 1).is_err());
+        assert!(Sequence::load(Some(&path), 1, district::Climate::default()).is_err());
         std::fs::remove_dir(seq.output).unwrap();
         std::fs::remove_file(path).unwrap();
     }

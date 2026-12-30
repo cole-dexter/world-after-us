@@ -1,10 +1,15 @@
 //! Party walls, four independent structural bays, shop interiors, street fronts
 //! and roof silhouettes. Every detail is local to a wall, with +Z looking out.
+mod envelope;
+mod interiors;
+mod masonry;
 mod rooftops;
+mod rooms;
 mod sections;
 mod shopfronts;
+mod windows;
 use super::{
-    Scene,
+    Scene, debris,
     letters::lettering,
     mesh::{Finish::*, *},
 };
@@ -59,10 +64,10 @@ impl Front {
             }
         };
         let shell = ink(wall).lerp(ink(0x75644e), b.spall * 0.61 + b.crack * 0.18);
-        let material = if matches!(lot.style, Tenement | Foundry) {
-            Brick
-        } else {
-            Stone
+        let material = match lot.style {
+            Tenement | Foundry => Brick,
+            Exchange | Arcade => Ashlar,
+            Cinema | Terrace | Market | Hotel => Render,
         };
         let paint = ink(paint).lerp(ink(0x8e795e), b.rot * 0.72);
         let iron = ink(0x304147).lerp(ink(0x964828), b.corrosion);
@@ -84,6 +89,10 @@ impl Front {
     }
 }
 
+pub(crate) fn reflectance(lot: &Lot, bay: Bay) -> Vec3 {
+    Front::new(lot, bay).shell
+}
+
 pub fn build(m: &mut Canvas, s: Scene) {
     for (id, l) in s
         .map
@@ -96,7 +105,24 @@ pub fn build(m: &mut Canvas, s: Scene) {
         for (k, b) in bays.into_iter().enumerate() {
             let [cx, cz] = l.bay_center(k);
             let front = Front::new(l, b);
-            m.local(vec3(cx, CURB_M, cz), Quat::IDENTITY, |m| {
+            let datum = if s.state.version >= district::STRATA {
+                district::terrace_m(l.x) - b.frame.settlement_m
+            } else {
+                0.
+            };
+            m.local(vec3(cx, CURB_M + datum, cz), Quat::IDENTITY, |m| {
+                if b.levels > 0
+                    && s.state.version >= district::STRATA
+                    && (datum != 0. || b.frame.settlement_m > 0.)
+                {
+                    // A level sill on sloping ground needs a continuous plinth.
+                    m.block(
+                        Stone,
+                        vec3(0., -0.25, 0.),
+                        vec3(l.w - 0.03, 0.51, l.d - 0.03),
+                        ink(0x66635b),
+                    );
+                }
                 let h = b.levels as f32 * F;
                 let width = Vec3::new(l.w, 0., l.d);
                 if b.levels > 0 {
@@ -114,7 +140,7 @@ pub fn build(m: &mut Canvas, s: Scene) {
                         m.block(
                             Stone,
                             vec3(0., F * 0.5, 0.),
-                            vec3(l.w - 3.8, F, l.d - 3.8),
+                            vec3(l.w - 6.6, F, l.d - 6.6),
                             ink(0x5a4840),
                         );
                     }
@@ -136,9 +162,7 @@ pub fn build(m: &mut Canvas, s: Scene) {
                             key: l.key ^ (k as u64 * 169 + bit as u64 * 13),
                         };
                         if b.levels == 0 {
-                            if !s.far() {
-                                wall.ruin(m);
-                            }
+                            wall.ruin(m, s.state.ruins[id][k]);
                         } else if exposed {
                             wall.facade(m, street);
                         } else if let Some(adjacent) = adjacent {
@@ -159,12 +183,12 @@ pub fn build(m: &mut Canvas, s: Scene) {
                                 w,
                                 key: l.key ^ (k as u64 * 169 + bit as u64 * 13),
                             };
-                            wall.cutaway(m, neighbor.levels);
+                            wall.cutaway(m, neighbor);
                         });
                     }
                 }
                 if b.levels > 0 {
-                    roof(m, s, l, k, b, &front, width, h);
+                    roof(m, s, l, id, k, b, &front, width, h);
                 }
             });
         }
@@ -195,14 +219,19 @@ impl Wall<'_> {
         let far = s.far();
         let store = street && !matches!(l.style, Style::Foundry);
         let base = if store { F } else { 0. };
-        if h > base {
+        if h > base && !near {
             let top = f.shell * (1.02 - 0.12 * b.spall);
+            let foot = if store {
+                base
+            } else {
+                masonry::plinth(m, self)
+            };
             m.gradient(
                 f.material,
                 points(
-                    vec3(0., (h + base) * 0.5, 0.),
+                    vec3(0., (h + foot) * 0.5, 0.),
                     Vec3::X * w,
-                    Vec3::Y * (h - base),
+                    Vec3::Y * (h - foot),
                 ),
                 [f.shell * 0.62, f.shell * 0.62, top, top],
             );
@@ -237,11 +266,8 @@ impl Wall<'_> {
                 }
             }
         }
-        let count = if l.style == Style::Foundry || l.style == Style::Cinema {
-            2
-        } else {
-            3
-        };
+        let windows = windows::Grid::new(self, base);
+        let ww = windows.width;
         for floor in u8::from(store)..b.levels {
             let y = F * floor as f32;
             if !far && floor != 0 {
@@ -255,99 +281,39 @@ impl Wall<'_> {
                     );
                 }
             }
-            for col in 0..count {
+            if near {
+                windows.masonry(m, self, y);
+            }
+            for col in 0..windows.count {
                 let k = key ^ (floor as u64 * 71 + col + 1);
-                let x = w * ((col as f32 + 0.5) / count as f32 - 0.5);
-                let wide = l.style == Style::Foundry;
-                let ww = if wide {
-                    w * 0.39
-                } else if l.style == Style::Cinema {
-                    1.05
-                } else {
-                    w * 0.163
-                };
-                let wh = if matches!(l.style, Style::Exchange | Style::Arcade) {
-                    2.16
-                } else {
-                    1.85
-                };
-                let y = y + 1.72;
-                let broken = sample(k ^ 507) < (b.crack * 0.75 + b.spall * 0.35 + 0.035);
-                let glass = if broken {
-                    ink(0x24292a)
-                } else {
-                    rgb(&[0x586666, 0x45585c, 0x6d7976, 0x384949, 0x455763], hash(k))
-                };
-                let corner = vec3(x, y, 0.032);
+                let x = windows.center(col);
+                let y = y + windows::CENTER;
+                windows.draw(m, self, vec3(x, y, 0.), k);
+                if near && street {
+                    let center = vec3(x, y, 0.);
+                    if floor <= 2 {
+                        windows.joinery(m, self, center, k);
+                    }
+                    if floor <= 3 {
+                        windows.inset(m, self, center, k);
+                    }
+                    if matches!(l.style, Style::Arcade | Style::Exchange | Style::Hotel)
+                        && (col == 1 || floor == 1)
+                    {
+                        masonry::pediment(
+                            m,
+                            self,
+                            center + Vec3::Y * (windows.height * 0.5),
+                            ww,
+                            k,
+                        );
+                    }
+                }
+                if near && matches!(l.style, Style::Tenement | Style::Foundry) {
+                    self.lintel(m, vec3(x, y + windows.height * 0.5 + 0.154, 0.), ww, k);
+                }
                 if far {
-                    m.front(Glass, corner, ww, wh, glass * 0.82);
                     continue;
-                }
-                m.front(
-                    Stone,
-                    corner - Vec3::Z * 0.019,
-                    ww + 0.28,
-                    wh + 0.18,
-                    ink(0x333638),
-                );
-                m.gradient(
-                    Glass,
-                    points(corner, Vec3::X * ww, Vec3::Y * wh),
-                    [glass * 0.38, glass * 0.6, glass * 1.35, glass * 1.7],
-                );
-                if !broken && near && sample(k ^ 893) < 0.61 {
-                    let blind = sample(k ^ 832) * 0.9 + 0.23;
-                    m.front(
-                        Stone,
-                        vec3(x, y + wh * 0.5 - blind * 0.5, 0.043),
-                        ww * 0.93,
-                        blind,
-                        rgb(&[0xa29173, 0x93836a, 0xd6caaf, 0x6a6356], k) * 0.74,
-                    );
-                }
-                if near {
-                    for dx in [-ww * 0.5, ww * 0.5] {
-                        m.ledge(
-                            Stone,
-                            vec3(x + dx, y, 0.082),
-                            vec3(0.105, wh + 0.14, 0.16),
-                            f.frame,
-                        );
-                    }
-                    let wy = y + wh * 0.5;
-                    m.ledge(
-                        Stone,
-                        vec3(x, wy + 0.065, 0.10),
-                        vec3(ww + 0.34, 0.17, 0.22),
-                        f.trim,
-                    );
-                    m.ledge(
-                        Stone,
-                        vec3(x, y - wh * 0.5 - 0.06, 0.12),
-                        vec3(ww + 0.37, 0.15, 0.31),
-                        f.trim,
-                    );
-                    m.front(Metal, vec3(x, y + wh * 0.19, 0.064), ww, 0.07, f.frame);
-                    if !broken {
-                        m.front(Metal, vec3(x, y, 0.067), 0.06, wh, f.frame);
-                    } else {
-                        m.tri(
-                            Glass,
-                            vec3(x - ww * 0.48, y - wh * 0.46, 0.05),
-                            vec3(x + 0.31, y - wh * 0.46, 0.05),
-                            vec3(x - ww * 0.48, y + 0.18, 0.05),
-                            ink(0x647875),
-                        );
-                    }
-                    if wide {
-                        for dx in [-0.25, 0.25] {
-                            m.front(Metal, vec3(x + dx * ww, y, 0.069), 0.055, wh, f.frame);
-                        }
-                        m.front(Metal, vec3(x, y - 0.34, 0.065), ww, 0.052, f.frame);
-                    }
-                } else {
-                    m.front(Stone, vec3(x, y - wh * 0.5, 0.061), ww + 0.32, 0.12, f.trim);
-                    m.front(Metal, vec3(x, y, 0.056), 0.082, wh, f.frame);
                 }
                 if street
                     && floor > 0
@@ -358,13 +324,7 @@ impl Wall<'_> {
                     self.balcony(m, x, y - 1.22, ww + 0.88, k);
                 }
                 if near && street && l.style == Style::Terrace && col != 1 {
-                    for dir in [-1., 1.] {
-                        let p = vec3(x + (ww * 0.5 + 0.29) * dir, y, 0.076);
-                        m.ledge(Stone, p, vec3(0.4, wh, 0.13), f.paint);
-                        for dy in [-0.61, 0., 0.61] {
-                            m.front(Stone, p + vec3(0., dy, 0.078), 0.35, 0.067, f.paint * 1.55);
-                        }
-                    }
+                    windows.shutters(m, self, vec3(x, y, 0.), k);
                 }
             }
         }
@@ -372,39 +332,52 @@ impl Wall<'_> {
             return;
         }
         if matches!(l.style, Style::Cinema | Style::Exchange | Style::Arcade) {
-            for side in [-1., 1.] {
-                m.ledge(
-                    Stone,
-                    vec3(side * (w * 0.5 - 0.19), h * 0.5, 0.12),
-                    vec3(0.32, h, 0.36),
-                    f.trim,
-                );
+            masonry::piers(m, self, base, h);
+        }
+        if l.style == Style::Cinema && h > base {
+            shopfronts::fluting(m, self, base, h);
+            if street {
+                self.crown(m, h);
             }
         }
         if near {
             let x = w * 0.5 - 0.4;
-            if b.corrosion < 0.93 {
-                m.rod(
-                    Metal,
-                    vec3(x, 0.3, 0.24),
-                    vec3(x, h - 0.2, 0.24),
-                    0.067,
-                    f.iron,
-                );
-                m.rod(Metal, vec3(x, 0.3, 0.24), vec3(x, 0.11, 0.46), 0.07, f.iron);
-                for j in 0..b.levels {
-                    m.ledge(
-                        Metal,
-                        vec3(x, 0.75 + j as f32 * F, 0.21),
-                        vec3(0.19, 0.09, 0.24),
-                        f.iron * 1.5,
+            // Bounce light falls off in the angle between wall and paving.
+            // Keep this narrow so the back edge dies within the building.
+            m.shade(vec3(0., 0.027, 0.13), w * 1.47, 1.68, 0.46);
+            m.shade(vec3(0., 0.029, 0.1), w * 1.57, 0.67, 0.59);
+            if h > base {
+                // Rain collects at the downpipe and leaks at the couplers.
+                // The dark trace survives the iron itself.
+                m.local(Vec3::ZERO, Quat::from_rotation_x(FRAC_PI_2), |m| {
+                    m.shade(
+                        vec3(x, 0.003, -(base + h) * 0.5),
+                        0.69,
+                        h - base,
+                        0.44 + b.damp * 0.3 + b.corrosion * 0.17,
                     );
+                    for j in u8::from(store)..b.levels {
+                        let t = sample(key ^ (j as u64 + 704));
+                        m.shade(
+                            vec3(x - t * 0.08, 0.003, -(0.63 + j as f32 * F)),
+                            0.2 + t * 0.32,
+                            1.22,
+                            0.23 + b.damp * 0.25 + t * b.corrosion * 0.43,
+                        );
+                    }
+                });
+            }
+            if street {
+                self.courses(m, base, h);
+                if store && h > base {
+                    self.service(m);
                 }
             }
+            self.drainage(m, x, h);
             if street && l.style == Style::Tenement && key.is_multiple_of(3) {
                 self.escape(m);
             }
-            self.weathering(m);
+            self.weathering(m, &windows);
         }
         if b.ivy > 0.025 {
             super::botany::ivy(m, w, h, b.ivy, key, near);
@@ -432,6 +405,15 @@ impl Wall<'_> {
             );
         }
         if self.s.near() {
+            masonry::corbels(m, self, x, y, w, key);
+            for side in [-1., 1.] {
+                let edge = vec3(x + side * w * 0.5, y + 0.5, 0.);
+                for j in 1..5 {
+                    let p = edge + Vec3::Z * (0.205 * j as f32);
+                    m.rect(Metal, p, Vec3::Z * 0.042, Vec3::Y * 0.94, f.iron);
+                    m.rect(Metal, p, Vec3::NEG_Z * 0.042, Vec3::Y * 0.94, f.iron);
+                }
+            }
             rail(m, y + 0.24);
             if sample(key) > 0.47 {
                 m.block(
@@ -489,7 +471,11 @@ impl Wall<'_> {
             return;
         }
         m.ledge(
-            Stone,
+            if s.near() && b.rot < 0.59 {
+                Varnish
+            } else {
+                Stone
+            },
             vec3(0., F - 0.46, 0.13),
             vec3(w, 0.92, 0.58),
             f.paint,
@@ -509,11 +495,14 @@ impl Wall<'_> {
         let sides = [-1., 1.];
         for d in sides {
             let x = d * (w * 0.5 - 0.32);
+            // Recess the backing bed 42 mm to receive individually worn
+            // stone courses, leaving the rear wall in the same position.
+            let inset = if s.near() { 0.042 } else { 0. };
             m.block(
-                Stone,
-                vec3(x, 1.31, -0.47),
-                vec3(0.57, 2.62, 1.58),
-                f.trim * 0.84,
+                Ashlar,
+                vec3(x, 1.31, -0.47 - inset * 0.5),
+                vec3(0.57, 2.62, 1.58 - inset),
+                f.trim * if s.near() { 0.49 } else { 0.84 },
             );
             m.ledge(
                 Stone,
@@ -523,6 +512,7 @@ impl Wall<'_> {
             );
             if s.near() {
                 m.ledge(Stone, vec3(x, 2.32, 0.12), vec3(0.68, 0.22, 0.57), f.trim);
+                shopfronts::pier(m, self, x);
                 // A pair of adjacent windows shares a pier. Number the left
                 // post of each entrance once, in order along this frontage.
                 if d < 0. {
@@ -537,8 +527,14 @@ impl Wall<'_> {
         if !s.near() {
             m.front(Glass, vec3(0., 1.25, 0.01), w - 0.55, 2.51, ink(0x354748));
         } else {
-            m.front(Stone, vec3(0., 1.3, -1.88), w, 2.6, ink(0x514033));
-            m.ground(Stone, vec3(0., 0.057, -0.77), w - 0.6, 2.02, f.trim * 0.41);
+            rooms::passage(m, self);
+            m.ground(
+                Stone,
+                vec3(0., interiors::FLOOR, -0.77),
+                w - 0.6,
+                2.02,
+                f.trim * 0.41,
+            );
             m.rect(
                 Stone,
                 vec3(0., 2.49, -0.93),
@@ -582,7 +578,16 @@ impl Wall<'_> {
                     );
                 }
                 if sample((d + 1.) as u64 ^ key ^ 87) > b.crack * 0.92 {
-                    m.front(Pane, vec3(x, 1.53, 0.005), window + 0.07, 2., ink(0x699497));
+                    windows::glazing(
+                        m,
+                        Pane,
+                        vec3(x, 1.53, 0.005),
+                        window + 0.07,
+                        2.,
+                        0.285,
+                        ink(0x638385),
+                        key ^ (d + 1.) as u64,
+                    );
                     shopfronts::display(m, self, x, window);
                 } else {
                     for h in 0..6 {
@@ -609,6 +614,22 @@ impl Wall<'_> {
                     vec3(x, 2.1, 0.05),
                     vec3(window, 0.087, 0.12),
                     f.paint * 0.74,
+                );
+                // Transom panes with a bevel below the crossbar.
+                for j in [-0.34, -0.17, 0.17, 0.34] {
+                    m.front(
+                        Metal,
+                        vec3(x + j * window, 2.315, 0.046),
+                        0.037,
+                        0.356,
+                        f.paint * 0.73,
+                    );
+                }
+                m.ledge(
+                    Stone,
+                    vec3(x, 2.046, 0.091),
+                    vec3(window, 0.036, 0.051),
+                    f.paint * 1.24,
                 );
                 m.ledge(
                     Stone,
@@ -639,6 +660,7 @@ impl Wall<'_> {
             );
         }
         if cinema && b.corrosion < 0.8 {
+            self.marquee(m, lead);
             let red = f.paint;
             m.block(Metal, vec3(0., 3.12, 1.16), vec3(w, 1.12, 2.48), red);
             m.front(Stone, vec3(0., 3.12, 2.416), w - 0.18, 0.81, cream);
@@ -658,6 +680,21 @@ impl Wall<'_> {
                 ink(0x372a20),
             );
             if s.near() {
+                // Recessed channels around the changeable lettering.
+                for side in sides {
+                    m.ledge(
+                        Metal,
+                        vec3(0., 3.12 + side * 0.316, 2.43),
+                        vec3(w - 0.15, 0.037, 0.079),
+                        f.iron,
+                    );
+                    m.ledge(
+                        Metal,
+                        vec3(0., 3.12 + side * 0.464, 2.52),
+                        vec3(w, 0.048, 0.16),
+                        red * 1.42,
+                    );
+                }
                 for j in 0..19 {
                     m.front(
                         Sign,
@@ -683,36 +720,52 @@ impl Wall<'_> {
                 }
             }
         } else {
+            if s.near() {
+                if f.store == "BAKERY" {
+                    shopfronts::lamps(m, self);
+                }
+                // Fine, faded gilding inside the moulded fascia.
+                let gilding = ink(0xedc37e).lerp(f.paint, b.rot.min(1.));
+                for side in sides {
+                    m.front(
+                        Sign,
+                        vec3(0., 3. + side * 0.305, 0.429),
+                        w - 0.48,
+                        0.022,
+                        gilding,
+                    );
+                    m.front(
+                        Sign,
+                        vec3((w * 0.5 - 0.24) * side, 3., 0.429),
+                        0.022,
+                        0.61,
+                        gilding,
+                    );
+                    m.ledge(
+                        Stone,
+                        vec3(0., 3. + side * 0.36, 0.42),
+                        vec3(w, 0.052, 0.08),
+                        f.paint * 1.31,
+                    );
+                }
+            }
             if !label.is_empty() {
-                lettering(m, vec3(0., 3., 0.434), label, 0.411, cream);
+                // The signwriter's dark offset survives after the gold wears away.
+                let p = vec3(0., 3., 0.434);
+                if s.near() {
+                    lettering(
+                        m,
+                        p + vec3(0.021, -0.023, -0.008),
+                        label,
+                        0.411,
+                        f.paint * 0.28,
+                    );
+                }
+                let face = cream.lerp(f.paint, (b.rot * 0.78 + b.damp * 0.14).min(1.));
+                lettering(m, p, label, 0.411, face);
             }
             if (key % 5 < 3 || f.store == "BAKERY" || l.style == Style::Market) && b.rot < 0.7 {
-                let stripes = if s.near() { 19 } else { 11 };
-                let size = (w - 0.83) / stripes as f32;
-                for j in 0..stripes {
-                    if b.rot > 0.23 && sample(key ^ (123 + j as u64)) < b.rot * 0.4 {
-                        continue;
-                    }
-                    let tint = if j % 2 == 0 { f.paint * 1.44 } else { cream };
-                    let x = size * ((j as f32 + 0.5) - stripes as f32 * 0.5);
-                    m.rect(
-                        Stone,
-                        vec3(x, 2.49, 0.96),
-                        Vec3::X * (size + 0.003),
-                        vec3(0., 0.46, -1.63),
-                        tint,
-                    );
-                    m.front(Stone, vec3(x, 2.15, 1.775), size, 0.23, tint);
-                    if s.near() {
-                        m.tri(
-                            Stone,
-                            vec3(x - size * 0.5, 2.04, 1.78),
-                            vec3(x, 1.983, 1.78),
-                            vec3(x + size * 0.5, 2.04, 1.78),
-                            tint,
-                        );
-                    }
-                }
+                shopfronts::awning(m, self);
                 for d in sides {
                     let x = d * (w * 0.5 - 0.52);
                     m.rod(
@@ -768,6 +821,15 @@ impl Wall<'_> {
                 10,
                 f.paint * 1.65,
             );
+            // The near display case and its stock share the life of the
+            // shop joinery. A damp facade can lose them before the shell.
+            if self.b.rot > 0.58 + 0.26 * sample(self.key ^ ((d + 1.) as u64 + 930)) {
+                continue;
+            }
+            if matches!(f.store, "CAFE" | "COFFEE" | "MARIS") {
+                interiors::tea_table(m, self, x);
+                continue;
+            }
             m.block(
                 Stone,
                 vec3(x, 0.54, -0.76),
@@ -780,21 +842,25 @@ impl Wall<'_> {
                 vec3(2., 0.09, 0.89),
                 wood * 1.4,
             );
-            for j in 0..3 {
-                m.block(
-                    Stone,
-                    vec3(x, 0.87 + j as f32 * 0.43, -1.63),
-                    vec3(2.55, 0.064, 0.44),
-                    wood,
-                );
-                for k in 0..6 {
-                    let a = vec3(x + (k as f32 - 2.5) * 0.36, 1.055 + j as f32 * 0.43, -1.59);
+            if matches!(f.store, "BAKERY" | "BOOKS" | "POST" | "RECORDS" | "MARKET") {
+                interiors::pantry(m, self, x);
+            } else {
+                for j in 0..3 {
                     m.block(
                         Stone,
-                        a,
-                        vec3(0.29, rng.range(0.22, 0.36), 0.25),
-                        rgb(&merchandise, rng.0),
+                        vec3(x, 0.87 + j as f32 * 0.43, -1.63),
+                        vec3(2.55, 0.064, 0.44),
+                        wood,
                     );
+                    for k in 0..6 {
+                        let a = vec3(x + (k as f32 - 2.5) * 0.36, 1.055 + j as f32 * 0.43, -1.59);
+                        m.block(
+                            Stone,
+                            a,
+                            vec3(0.29, rng.range(0.22, 0.36), 0.25),
+                            rgb(&merchandise, rng.0),
+                        );
+                    }
                 }
             }
             if shopfronts::counter(m, self, x, &mut rng) {
@@ -851,92 +917,233 @@ impl Wall<'_> {
             }
         }
     }
-    fn weathering(&self, m: &mut Canvas) {
-        let mut rng = Rng(self.key ^ 101);
+    fn weathering(&self, m: &mut Canvas, windows: &windows::Grid) {
+        // The original envelope fixes each defect in place as upper floors
+        // fall away. Seeding each defect separately also keeps crack growth
+        // from moving the areas of missing render.
+        let original = self.l.floors as f32 * F;
         let h = self.b.levels as f32 * F;
-        for _ in 0..(self.b.crack * 33.) as usize {
-            let mut p = vec3(rng.range(-0.42, 0.42) * self.w, rng.range(0.2, h), 0.04);
+        for j in 0..(self.b.crack * 33.) as u64 {
+            let mut rng = Rng(hash(self.key ^ (101 + j)));
+            let mut p = vec3(
+                rng.range(-0.42, 0.42) * self.w,
+                rng.range(0.2, original),
+                0.009,
+            );
+            if p.y > h {
+                continue;
+            }
             let main = rng.range(-0.22, 0.22);
-            for _ in 0..6 {
+            for i in 0..6 {
                 let q = p + vec3(rng.range(-0.105, 0.105) + main, -rng.range(0.11, 0.34), 0.);
-                if q.y <= 0. || q.x.abs() >= self.w * 0.5 {
+                if !windows.solid((p + q) * 0.5, (q - p).abs() * 0.5 + Vec3::splat(0.024)) {
                     break;
                 }
+                let width = (0.009 + self.b.crack * 0.029) * (1. - 0.128 * i as f32);
                 m.rect(
                     Stone,
                     (p + q) * 0.5,
                     q - p,
-                    Vec3::Z.cross(q - p).normalize() * (0.011 + self.b.crack * 0.032),
+                    Vec3::Z.cross(q - p).normalize() * width,
                     ink(0x3c352b),
                 );
                 p = q;
             }
         }
-        for _ in 0..(self.b.spall * 32.) as usize {
+        let along = m.at(Vec3::X) - m.at(Vec3::ZERO);
+        for j in 0..(self.b.spall * 32.) as u64 {
+            let mut rng = Rng(hash(self.key ^ (312 + j)));
             let a = vec3(
                 rng.range(-0.43, 0.43) * self.w,
-                rng.range(0.46, h - 0.25),
-                0.036,
+                rng.range(0.46, original - 0.25),
+                rng.range(0.0045, 0.007),
             );
-            let r = rng.range(0.19, 0.63);
-            let mut last = a + Vec3::X * r;
-            for i in 1..=8 {
-                let (sn, cs) = (TAU * i as f32 / 8.).sin_cos();
-                let q = a + vec3(cs, sn, 0.) * r * rng.range(0.54, 1.22);
-                m.tri(Brick, a, last, q, ink(0x774637));
-                last = q;
+            let radius = rng.range(0.15, 0.55);
+            if a.y + radius > h || !windows.solid(a, Vec3::splat(radius)) {
+                continue;
+            }
+            // Grow outwards from a fixed centre, with undercut edges and a
+            // darker lip. World coordinates preserve the hidden brick courses.
+            let r = radius * (0.39 + 0.61 * self.b.spall);
+            let color = ink(0x935946) * rng.range(0.68, 1.09);
+            let mut prev = [a + vec3(-0.24, -1., 0.) * r, a + vec3(0.1, -1., 0.) * r];
+            for i in 1..=6 {
+                let y = i as f32 / 3. - 1.;
+                let w = 1. - 0.77 * y * y;
+                let next = [
+                    a + vec3(-rng.range(0.47, 1.) * w, y, 0.) * r,
+                    a + vec3(rng.range(0.41, 1.) * w, y, 0.) * r,
+                ];
+                let q = [prev[0], prev[1], next[1], next[0]];
+                let uv = q.map(|p| {
+                    let world = m.at(p);
+                    Vec2::new(along.dot(world), -world.y) / 1.44
+                });
+                let tone = if i == 6 { color * 0.42 } else { color };
+                m.square(
+                    Brick,
+                    q,
+                    [Vec3::Z; 4],
+                    uv,
+                    [color * 0.68, color, tone, tone * 0.68],
+                );
+                // A brittle shell lifts from the substrate. The broken
+                // edge casts its own shadow over the exposed brick. Keep
+                // every point inside the original opening clearance test.
+                let lip = |p: Vec3| a + (p - a) * 0.86 + Vec3::Z * (0.008 + 0.029 * self.b.spall);
+                let trim = self.front.shell.lerp(ink(0xc8b896), 0.32);
+                let mut peel = |u: Vec3, v: Vec3| {
+                    m.gradient(
+                        Render,
+                        [u, v, lip(v), lip(u)],
+                        [trim * 0.58, trim * 0.69, trim * 0.93, trim],
+                    );
+                    m.quad(Stone, [lip(u), lip(v), v, u], trim * 0.34);
+                };
+                peel(prev[1], next[1]);
+                peel(next[0], prev[0]);
+                if i == 1 {
+                    peel(prev[0], prev[1]);
+                }
+                if i == 6 {
+                    peel(next[1], next[0]);
+                }
+                prev = next;
             }
         }
     }
-    fn ruin(&self, m: &mut Canvas) {
-        let mut rng = Rng(self.key);
+    fn ruin(&self, m: &mut Canvas, ruin: district::Ruin) {
+        // Keep the same foundation cuts across detail levels and ages. The
+        // weaker joints separate first, then even the original wall line is
+        // obscured by scattered chips and the local soil cover.
         for j in 0..6 {
+            let key = hash(self.key ^ (j + 357));
+            let mut rng = Rng(key);
             let x = self.w * ((j as f32 + 0.5) / 6. - 0.5);
-            let h = rng.range(0.17, 1.79);
-            if h < 0.43 {
-                continue;
-            }
-            m.block(
-                Brick,
-                vec3(x, h * 0.5, -0.07),
-                vec3(self.w / 6., h, 0.38),
-                self.front.shell,
-            );
-            if self.s.near() {
-                m.rod(
-                    Metal,
-                    vec3(x, h - 0.12, 0.),
-                    vec3(x + 0.08, h + rng.range(0.14, 0.59), 0.),
-                    0.022,
-                    self.front.iron,
+            let foot = vec3(x, 0., -0.07);
+            let world = m.at(foot);
+            let site = self.s.state.remains[district::index(world.x, world.z)];
+            let original = rng.range(0.17, 1.79);
+            let wear = (ruin.disintegration * (1. + 0.23 * site.breakup)).min(1.);
+            let burial = 0.001 * ruin.burial_mm.max(site.cover_mm * wear);
+            let exposed = original * (1. - wear).powi(2) - burial;
+            let tint = self.front.shell.lerp(ink(0x756b54), wear);
+            if original >= 0.43 && wear < rng.range(0.24, 0.53) && exposed > 0.21 {
+                if self.s.far() && exposed < 0.56 {
+                    continue;
+                }
+                let width = self.w / 6. * (1. - wear * 0.83);
+                let depth = 0.38 * (1. - wear * 0.7);
+                let mut head = points(
+                    foot + Vec3::Y * exposed,
+                    Vec3::X * width,
+                    Vec3::NEG_Z * depth,
                 );
+                let base = points(foot, Vec3::X * width, Vec3::NEG_Z * depth);
+                for corner in &mut head {
+                    corner.y *= rng.range(0.65, 1.);
+                    corner.x += wear * rng.range(-0.11, 0.11);
+                }
+                for i in 0..4 {
+                    let next = (i + 1) % 4;
+                    m.gradient(
+                        Brick,
+                        [base[i], base[next], head[next], head[i]],
+                        [tint * 0.52, tint * 0.52, tint, tint],
+                    );
+                }
+                m.quad(Stone, head, tint * 0.79);
+                if self.s.near() {
+                    masonry::crest(m, head, key, tint, wear);
+                }
+                let steel = 0.022 * (1. - 2. * wear) - site.loss_mm * 0.001;
+                if self.s.near() && steel > 0.004 {
+                    m.rod(
+                        Metal,
+                        foot + Vec3::Y * (exposed * 0.61),
+                        foot + vec3(0.08, exposed + rng.range(0.12, 0.49) * (1. - wear), 0.),
+                        steel,
+                        self.front.iron,
+                    );
+                }
+            } else if !self.s.far() {
+                // Occasional harder inclusions weather out of the mortar.
+                // Even these are small stones rather than standing masonry.
+                let tough = sample(key ^ 674).powi(28);
+                let size = (exposed * 0.41)
+                    .min(0.32)
+                    .max(0.158 * tough - burial * 0.095);
+                if size < 0.045 || (!self.s.near() && size < 0.19) {
+                    continue;
+                }
+                let mut at = foot + vec3(rng.range(-0.39, 0.39), 0., rng.range(-0.87, 0.21));
+                if self.s.state.version >= district::STRATA {
+                    let q = m.at(at);
+                    at.y = self.s.state.land.elevation(q.x, q.z) - (q.y - CURB_M);
+                }
+                debris::mineral(m, at, size, key, tint);
+                if self.s.near() && size > 0.13 {
+                    let offset = vec3(0.37, 0., rng.range(-0.47, 0.27));
+                    debris::mineral(m, at + offset, size * 0.49, key ^ 433, tint * 0.85);
+                }
             }
         }
     }
 }
 
-fn roof(m: &mut Canvas, s: Scene, l: &Lot, k: usize, b: Bay, f: &Front, width: Vec3, h: f32) {
+fn roof(
+    m: &mut Canvas,
+    s: Scene,
+    l: &Lot,
+    id: usize,
+    k: usize,
+    b: Bay,
+    f: &Front,
+    width: Vec3,
+    h: f32,
+) {
     let key = hash(l.key ^ (330 + k as u64));
     let mut rng = Rng(key);
     m.local(Vec3::Y * h, Quat::IDENTITY, |m| {
         let sx = sign(k, 1);
         let sz = sign(k, 2);
         if b.levels < l.floors {
-            // A broken slab has a jagged edge and a remnant column cage.
+            // The newly opened slab has an exposed edge and a column
+            // cage. Date them from this bay's most recent floor loss.
+            let site = l.roof[k];
+            let wear = s
+                .state
+                .failures
+                .iter()
+                .rfind(|e| e.lot == id && e.bay == k)
+                .map_or(0., |e| debris::exposure(s.state, e, site));
+            let steel = 0.045 * (1. - wear * 1.68) - 0.001 * s.state.remains[site].loss_mm * wear;
             for j in 0..7 {
-                let t = j as f32 / 7. - 0.41;
-                let height = rng.range(0.18, 1.93);
-                m.block(
-                    Brick,
-                    vec3(t * l.w, height * 0.5, sz * (l.d * 0.5 - 0.19)),
-                    vec3(l.w / 7., height, 0.4),
-                    f.shell,
-                );
-                if !s.far() {
-                    let p = vec3(sx * (l.w * 0.5 - 0.22), 0., t * l.d);
-                    let q = p + vec3(rng.range(-0.2, 0.18), rng.range(0.4, 1.68), 0.);
-                    m.rod(Metal, p, q, 0.045, f.iron);
-                    m.rod(Metal, q, q + vec3(0.25, 0.27, 0.), 0.038, f.iron);
+                let t = (j as f32 + 0.5) / 7. - 0.5;
+                let height = rng.range(0.18, 1.93) * (1. - wear).powi(2);
+                let side = vec3(t * l.w, 0., sz * (l.d * 0.5 - 0.19));
+                if height > 0.29 {
+                    m.block(
+                        Brick,
+                        side + Vec3::Y * (height * 0.5),
+                        vec3(l.w / 7. * (1. - wear), height, 0.4 * (1. - wear)),
+                        f.shell,
+                    );
+                } else if height > 0.046 && s.near() {
+                    debris::mineral(m, side, height, key ^ j, f.shell);
+                }
+                // Consume the same samples irrespective of visibility.
+                let p = vec3(sx * (l.w * 0.5 - 0.22), 0., t * l.d);
+                let q = p + vec3(rng.range(-0.2, 0.18), rng.range(0.4, 1.68), 0.) * (1. - wear);
+                if !s.far() && steel > 0.005 {
+                    m.rod(Metal, p, q, steel, f.iron);
+                    m.rod(
+                        Metal,
+                        q,
+                        q + vec3(0.25, 0.27, 0.) * (1. - wear),
+                        steel * 0.85,
+                        f.iron,
+                    );
                 }
             }
         } else {
@@ -966,13 +1173,19 @@ fn roof(m: &mut Canvas, s: Scene, l: &Lot, k: usize, b: Bay, f: &Front, width: V
                 let tint = tint.lerp(ink(0x794935), b.corrosion * 0.67);
                 let eave = vec3(0., 0.3, sz * (l.d * 0.5 + 0.12));
                 let ridge = vec3(0., 2.66, -sz * l.d * 0.5);
-                m.rect(
-                    Metal,
-                    (eave + ridge) * 0.5,
-                    Vec3::X * (l.w * sz),
-                    ridge - eave,
-                    tint,
-                );
+                let clay = l.style == Style::Terrace;
+                let span = Vec3::X * (l.w * sz);
+                if clay && s.near() {
+                    rooftops::pantiles(m, span, eave, ridge, tint, key);
+                } else {
+                    m.rect(
+                        if clay { Stone } else { Metal },
+                        (eave + ridge) * 0.5,
+                        span,
+                        ridge - eave,
+                        tint,
+                    );
+                }
                 let x = Vec3::X * l.w * 0.5 * sx;
                 let mid = vec3(x.x, 0., ridge.z);
                 if sx * sz > 0. {
@@ -988,9 +1201,11 @@ fn roof(m: &mut Canvas, s: Scene, l: &Lot, k: usize, b: Bay, f: &Front, width: V
                         0.085,
                         tint * 0.89,
                     );
-                    for i in -4..=4 {
-                        let delta = vec3(l.w * i as f32 / 9., 0.03, 0.);
-                        m.rod(Metal, eave + delta, ridge + delta, 0.048, tint * 0.76);
+                    if !clay {
+                        for i in -4..=4 {
+                            let delta = vec3(l.w * i as f32 / 9., 0.03, 0.);
+                            m.rod(Metal, eave + delta, ridge + delta, 0.048, tint * 0.76);
+                        }
                     }
                     m.block(
                         Brick,
@@ -1002,13 +1217,30 @@ fn roof(m: &mut Canvas, s: Scene, l: &Lot, k: usize, b: Bay, f: &Front, width: V
                     for dx in [-0.21, 0.21] {
                         let p = vec3(2.18 + dx, 3.96, 0.);
                         m.tube(Brick, p, p + Vec3::Y * 0.53, 0.17, 0.15, 8, ink(0xbf7854));
+                        if s.near() {
+                            m.tube(
+                                Brick,
+                                p + Vec3::Y * 0.48,
+                                p + Vec3::Y * 0.56,
+                                0.18,
+                                0.18,
+                                8,
+                                ink(0x98593b),
+                            );
+                            m.ground(Stone, p + Vec3::Y * 0.566, 0.226, 0.226, ink(0x252321));
+                        }
                     }
                     if (key & 1) == 0 {
                         let slope = ridge - eave;
                         let dx = Vec3::X * 1.08 * sz;
                         let p = eave.lerp(ridge, 0.54) - Vec3::X * 1.68 + Vec3::Y * 0.078;
                         let dy = slope.normalize() * 1.34;
-                        m.rect(Glass, p, dx * 2., dy * 2., ink(0x455e65));
+                        let glass = ink(0x455e65).lerp(ink(0x494942), b.damp * 0.6);
+                        m.gradient(
+                            Glass,
+                            points(p, dx * 2., dy * 2.),
+                            [glass * 0.6, glass * 0.65, glass * 1.63, glass * 1.24],
+                        );
                         for j in -2..=2 {
                             let c = p + dx * (j as f32 * 0.5);
                             m.rod(Metal, c - dy, c + dy, 0.052, f.iron);
@@ -1078,7 +1310,7 @@ fn roof(m: &mut Canvas, s: Scene, l: &Lot, k: usize, b: Bay, f: &Front, width: V
 fn tower(m: &mut Canvas, f: &Front, far: bool) {
     let patina = ink(0x47817b);
     let limestone = f.trim;
-    m.block(Stone, Vec3::Y * 4.66, vec3(6.1, 9.32, 6.1), f.shell);
+    m.block(Ashlar, Vec3::Y * 4.66, vec3(6.1, 9.32, 6.1), f.shell);
     for y in [0.58, 2.28, 8.77, 9.41] {
         m.block(Stone, Vec3::Y * y, vec3(6.65, 0.39, 6.65), limestone);
     }
@@ -1107,6 +1339,30 @@ fn tower(m: &mut Canvas, f: &Front, far: bool) {
                         q * 0.33,
                         Vec3::Z.cross(q) * 0.125,
                         f.iron,
+                    );
+                }
+                if !far {
+                    for i in 0..60 {
+                        if i % 5 != 0 {
+                            let (sn, cs) = (TAU * i as f32 / 60.).sin_cos();
+                            let q = vec3(cs, sn, 0.);
+                            m.rect(
+                                Metal,
+                                a + q * 1.95 + Vec3::Z * 0.34,
+                                q * 0.113,
+                                Vec3::Z.cross(q) * 0.042,
+                                f.iron,
+                            );
+                        }
+                    }
+                    m.tube(
+                        Metal,
+                        a + Vec3::Z * 0.31,
+                        a + Vec3::Z * 0.51,
+                        0.206,
+                        0.141,
+                        12,
+                        ink(0xbc8a49),
                     );
                 }
                 let center = a + Vec3::Z * 0.36;
@@ -1148,6 +1404,15 @@ fn tower(m: &mut Canvas, f: &Front, far: bool) {
         (17.78, 20.46, 0.11, 0.05),
     ] {
         m.tube(Metal, Vec3::Y * lo, Vec3::Y * hi, r0, r1, 16, patina);
+        if !far && lo < 14.87 {
+            for i in 0..16 {
+                let (sn, cs) = (TAU * i as f32 / 16.).sin_cos();
+                let out = vec3(cs, 0., sn);
+                let start = out * r0 + Vec3::Y * lo;
+                let end = out * r1 + Vec3::Y * hi;
+                m.rod(Metal, start, end, 0.048, patina * 0.57);
+            }
+        }
     }
     m.rod(
         Metal,
@@ -1163,4 +1428,58 @@ fn tower(m: &mut Canvas, f: &Front, far: bool) {
         vec3(1.6, 20.01, 0.),
         ink(0xb95935),
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::world::Detail;
+    use bevy::mesh::VertexAttributeValues;
+    use district::{DEFAULT_SEED, District, Snapshot};
+
+    #[test]
+    fn weathered_bays_leave_only_low_mineral_traces_at_every_detail() {
+        let map = District::new(DEFAULT_SEED);
+        let mut state = Snapshot::fresh(&map);
+        for bay in state.buildings.iter_mut().flatten() {
+            bay.levels = 0;
+        }
+        let render = |state: &Snapshot, detail| {
+            let mut canvas = Canvas::default();
+            build(
+                &mut canvas,
+                Scene {
+                    map: &map,
+                    state,
+                    block: 9,
+                    detail,
+                },
+            );
+            canvas.bake()
+        };
+        assert!(
+            render(&state, Detail::Near)
+                .iter()
+                .any(|(finish, _)| *finish == Brick)
+        );
+        for ruin in state.ruins.iter_mut().flatten() {
+            ruin.disintegration = 0.97;
+            ruin.burial_mm = 170.;
+        }
+        for detail in [Detail::Near, Detail::Middle, Detail::Far] {
+            for (finish, mesh) in render(&state, detail) {
+                assert_eq!(finish, Stone);
+                let Some(VertexAttributeValues::Float32x3(points)) =
+                    mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+                else {
+                    panic!("missing position data");
+                };
+                assert!(
+                    points
+                        .iter()
+                        .all(|p| p[1] - state.land.elevation(p[0], p[2]) <= CURB_M + 0.14)
+                );
+            }
+        }
+    }
 }
