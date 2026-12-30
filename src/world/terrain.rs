@@ -52,7 +52,13 @@ pub(super) fn paving(
 ) -> district::Remains {
     let mut r = state.remains[i];
     let site = &map.sites[i];
-    if state.land.bed.is_empty() || !site.surface.soil() {
+    let Some(bed) = state.land.bed.get(i) else {
+        return r;
+    };
+    // Imported sediment can bury a still coherent wearing course.
+    // This is visible depth only. Never put tidal solids in the rubble ledger.
+    r.cover_mm = r.cover_mm.max(bed.marsh.sediment_mm as f32);
+    if !site.surface.soil() {
         return r;
     }
     if site.surface == district::Surface::Planter {

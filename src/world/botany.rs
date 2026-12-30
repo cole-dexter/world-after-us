@@ -1,6 +1,6 @@
 //! Reusable crown and trunk meshes, undergrowth and climbing plants.
 mod fallen;
-mod marsh;
+pub(super) mod marsh;
 mod stand;
 mod wood;
 use super::{

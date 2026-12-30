@@ -51,6 +51,14 @@ fn culm(tall: bool, flooded: f32, day: f32, vigour: f32) -> Culm {
     }
 }
 
+/// Integrated colour beneath the individual shoots. Distant meshes
+/// retain the same seasonal signal even below a pixel per blade.
+pub(in crate::world) fn thatch(turf: district::Marsh, day: f32) -> Tone {
+    let straw = ink(0xad864c);
+    let growing = |tall, tone| straw.lerp(ink(tone), culm(tall, turf.hydroperiod, day, 0.5).green);
+    growing(false, 0xa8ab52).lerp(growing(true, 0x779143), turf.tall / turf.cover().max(0.001))
+}
+
 fn placement(key: u64, n: usize) -> (Vec2, f32) {
     // Low-discrepancy positions make the first few clumps a usable distant
     // stand. Neither thinning nor changing the LOD moves the survivors.

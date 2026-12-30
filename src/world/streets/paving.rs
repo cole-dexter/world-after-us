@@ -32,7 +32,7 @@ fn talus(s: Scene, i: usize) -> (f32, Tone) {
         return (0., Vec3::ZERO);
     };
     let thick = b.thickness();
-    let cover = s.state.remains[i].cover_mm * 0.001 + b.humus * 0.005;
+    let cover = s.state.remains[i].cover_mm * 0.001 + b.humus * 0.005 + b.marsh.soil_m();
     let fresh = (thick / 0.076).min(1.) / (1. + cover * 12.);
     let coarse = (b.blocks_kg / (b.blocks_kg + b.sand_kg + 1.)) as f32;
     let tint = ink(0xb59b79)
@@ -55,12 +55,20 @@ fn earth(s: Scene, v: Vec3, original: Tone) -> Tone {
                 .lerp(ink(0x54412b), (c.litter + c.wet * 0.46).min(1.))
                 .lerp(ink(0x6d783f), c.grass * 0.82);
             let (cover, mineral) = talus(s, i);
-            sum += original
+            let exposed = original
                 .lerp(
                     tint * (0.71 + sample(s.map.sites[i].key) * 0.54),
                     obscured(r),
                 )
                 .lerp(mineral, cover);
+            let turf = s.state.land.bed.get(i).map(|b| b.marsh).unwrap_or_default();
+            sum += if turf.cover() > 0. {
+                let w = s.state.weather();
+                let day = (w.month * 30 + w.date as usize - 1) as f32;
+                exposed.lerp(crate::world::botany::marsh::thatch(turf, day), turf.cover())
+            } else {
+                exposed
+            };
         }
     }
     sum * 0.25
@@ -87,6 +95,16 @@ pub(crate) fn lift(s: Scene, x: f32, z: f32) -> f32 {
         }
     }
     h
+}
+
+fn mantle_finish(turf: district::Marsh, rocks: f32, blocks: f64) -> Finish {
+    if turf.cover() > 0.50 {
+        Heath
+    } else if rocks > 0.40 && blocks > 30. {
+        Scree
+    } else {
+        Silt
+    }
 }
 
 /// Resolve the mobile mantle at the spacing of the hypsometry. A halo
@@ -130,7 +148,16 @@ fn mantle(m: &mut Canvas, s: Scene, i: usize, lo: Vec3, hi: Vec3, base: Tone, ki
             let tone = earth * (0.74 + 0.52 * noise(p * 0.88 + vec2(-25., -67.)));
             let uv =
                 p / 1.3 + vec2((z * 0.25 + x * 0.32).sin(), (x * 0.37 - z * 0.25).cos()) * 0.065;
-            let uv = if kind == Scree { uv * 0.65 } else { uv };
+            let (uv, tone) = match kind {
+                Scree => (uv * 0.65, tone),
+                Heath => {
+                    // Broad stands with wind-laid streaks across chunk edges.
+                    let bank = noise(p * vec2(0.14, 0.081) + vec2(18.2, -41.));
+                    let seam = noise(vec2(x * 0.67 + 0.17 * z, z * 0.38 - x * 0.13) + bank);
+                    (uv * 0.67, tone * (0.51 + 0.55 * bank + 0.43 * seam))
+                }
+                _ => (uv, tone),
+            };
             patch[row * cols + col] = (vec3(x, samples[n], z), g.normalize(), uv, tone);
         }
     }
@@ -180,11 +207,8 @@ pub(super) fn substrate(m: &mut Canvas, s: Scene, road: Tone, concrete: Tone) {
             let mobile = s.state.version >= district::STRATA
                 && super::super::terrain::mobile(s.map, s.state, i);
             if mobile {
-                let kind = if rocks > 0.40 && s.state.land.bed[i].blocks_kg > 30. {
-                    Scree
-                } else {
-                    Silt
-                };
+                let bed = &s.state.land.bed[i];
+                let kind = mantle_finish(bed.marsh, rocks, bed.blocks_kg);
                 mantle(m, s, i, lo, hi, base, kind);
             } else if s.state.version >= 5 {
                 // Split the substrate on site centres and block borders.
@@ -791,6 +815,30 @@ fn rail_gap(r: district::Remains, variation: f32) -> f32 {
 mod tests {
     use super::*;
     use district::Remains;
+
+    #[test]
+    fn buried_asphalt_and_established_marsh_change_the_visible_mantle_only() {
+        let mut t = district::Timeline::new(1979);
+        let i = t
+            .map
+            .sites
+            .iter()
+            .position(|s| s.surface == Surface::Asphalt)
+            .unwrap();
+        let turf = &mut t.now.land.bed[i].marsh;
+        assert_eq!(mantle_finish(*turf, 0., 0.), Silt);
+        turf.sediment_mm = 160.;
+        turf.imported_mm = 160.;
+        turf.short = 0.38;
+        turf.tall = 0.24;
+        assert_eq!(mantle_finish(*turf, 0., 0.), Heath);
+        assert_ne!(
+            crate::world::botany::marsh::thatch(*turf, 182.),
+            crate::world::botany::marsh::thatch(*turf, 30.)
+        );
+        assert!(crate::world::terrain::mobile(&t.map, &t.now, i));
+        assert_eq!(t.now.remains[i].cover_mm, 0.);
+    }
 
     #[test]
     fn rail_and_markings_disappear_at_all_distances() {
