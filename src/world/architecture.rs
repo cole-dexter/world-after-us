@@ -4,6 +4,7 @@ mod envelope;
 mod interiors;
 mod masonry;
 mod rooftops;
+mod rooms;
 mod sections;
 mod shopfronts;
 mod windows;
@@ -139,7 +140,7 @@ pub fn build(m: &mut Canvas, s: Scene) {
                         m.block(
                             Stone,
                             vec3(0., F * 0.5, 0.),
-                            vec3(l.w - 3.8, F, l.d - 3.8),
+                            vec3(l.w - 6.6, F, l.d - 6.6),
                             ink(0x5a4840),
                         );
                     }
@@ -288,8 +289,25 @@ impl Wall<'_> {
                 let x = windows.center(col);
                 let y = y + windows::CENTER;
                 windows.draw(m, self, vec3(x, y, 0.), k);
-                if near && street && floor <= 2 {
-                    windows.joinery(m, self, vec3(x, y, 0.), k);
+                if near && street {
+                    let center = vec3(x, y, 0.);
+                    if floor <= 2 {
+                        windows.joinery(m, self, center, k);
+                    }
+                    if floor <= 3 {
+                        windows.inset(m, self, center, k);
+                    }
+                    if matches!(l.style, Style::Arcade | Style::Exchange | Style::Hotel)
+                        && (col == 1 || floor == 1)
+                    {
+                        masonry::pediment(
+                            m,
+                            self,
+                            center + Vec3::Y * (windows.height * 0.5),
+                            ww,
+                            k,
+                        );
+                    }
                 }
                 if near && matches!(l.style, Style::Tenement | Style::Foundry) {
                     self.lintel(m, vec3(x, y + windows.height * 0.5 + 0.154, 0.), ww, k);
@@ -453,7 +471,11 @@ impl Wall<'_> {
             return;
         }
         m.ledge(
-            Stone,
+            if s.near() && b.rot < 0.59 {
+                Varnish
+            } else {
+                Stone
+            },
             vec3(0., F - 0.46, 0.13),
             vec3(w, 0.92, 0.58),
             f.paint,
@@ -505,8 +527,14 @@ impl Wall<'_> {
         if !s.near() {
             m.front(Glass, vec3(0., 1.25, 0.01), w - 0.55, 2.51, ink(0x354748));
         } else {
-            m.front(Render, vec3(0., 1.3, -1.88), w, 2.6, ink(0x514033));
-            m.ground(Stone, vec3(0., 0.057, -0.77), w - 0.6, 2.02, f.trim * 0.41);
+            rooms::passage(m, self);
+            m.ground(
+                Stone,
+                vec3(0., interiors::FLOOR, -0.77),
+                w - 0.6,
+                2.02,
+                f.trim * 0.41,
+            );
             m.rect(
                 Stone,
                 vec3(0., 2.49, -0.93),

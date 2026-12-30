@@ -10,9 +10,10 @@ pub struct Parameters {
     pub crown: f32,
     pub rot: f32,
     pub transport: f32,
+    pub supply: f32,
 }
 
-pub const FACTORS: [&str; 8] = [
+pub const FACTORS: [&str; 9] = [
     "Member weathering",
     "Steel penetration",
     "Consolidation",
@@ -21,15 +22,16 @@ pub const FACTORS: [&str; 8] = [
     "Tree increment",
     "Wood respiration",
     "Seepage rate",
+    "Tidal sediment",
 ];
-pub const TRIALS: u8 = 16;
+pub const TRIALS: u8 = 18;
 
 impl Parameters {
     pub fn trial(n: u8) -> Self {
-        let mut p = [1.; 8];
+        let mut p = [1.; 9];
         if (1..=TRIALS).contains(&n) {
             let slot = ((n - 1) / 2) as usize;
-            let range = [0.22, 0.35, 0.30, 0.50, 0.40, 0.24, 0.38, 0.40][slot];
+            let range = [0.22, 0.35, 0.30, 0.50, 0.40, 0.24, 0.38, 0.40, 0.50][slot];
             p[slot] += if n.is_multiple_of(2) { range } else { -range };
         }
         let [
@@ -41,6 +43,7 @@ impl Parameters {
             crown,
             rot,
             transport,
+            supply,
         ] = p;
         Self {
             member_decay,
@@ -51,6 +54,7 @@ impl Parameters {
             crown,
             rot,
             transport,
+            supply,
         }
     }
     pub fn label(n: u8) -> String {

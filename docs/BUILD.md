@@ -116,7 +116,9 @@ python3 scripts/rehearsal.py --binary "$app" --directory dist/keyboard
 cmp dist/point.json dist/reopened.json
 ```
 
-Reproduce the [59 local runs](evidence/README.md) and audit the same solver and visits. This is optional and CPU intensive. It runs on the local machine and makes no network requests once the Rust dependencies are in the cache.
+Use the [tidal meadow instructions](MARSH.md) to run nine matched sediment scenarios and the photo error check.
+
+To repeat the [previous 59-case design](evidence/README.md) on the current solver and audit its visits, follow the commands below. Results for tidal coasts will differ from version 9. This is optional and CPU intensive. It runs on the local machine and makes no network requests once the Rust dependencies are in the cache.
 
 ```sh
 python3 scripts/strata_runs.py dist/runs --jobs 3

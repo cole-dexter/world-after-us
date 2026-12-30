@@ -344,10 +344,14 @@ impl Engine {
             // Bernoulli draw can otherwise miss bright reflected sky entirely
             // in a small sample budget, leaving salt-and-pepper windscreens.
             // Secondary paths revert to single-component sampling.
-            if step == 0
-                && from_lens
-                && mat.rough < 0.31
-                && (bsdf.pass.max_element() > 0. || mat.metal > 0. || mat.f0 > 0.053)
+            // A second pane straight through the first can still be in
+            // the camera path. Never recursively split reflected paths.
+            let sheet = bsdf.pass.max_element() > 0.;
+            let coated = mat.coat > 0.22 && mat.rough < 0.46;
+            let polished = mat.rough < 0.31 && (mat.metal > 0. || mat.f0 > 0.053);
+            if from_lens
+                && ((step == 0 && (coated || polished || sheet))
+                    || (step == 1 && primary && sheet && !submerged))
             {
                 let pass = bsdf.pass;
                 bsdf.pass = Vec3::ZERO;
@@ -465,7 +469,8 @@ impl Engine {
         pixel.albedo *= k;
         pixel.n *= k;
         pixel.inverse_depth *= k;
-        pixel.variance *= k * k;
+        // Variance of the mean from the running sum of squared deviations.
+        pixel.variance *= k / (k.recip() - 1.).max(1.);
         pixel
     }
 }

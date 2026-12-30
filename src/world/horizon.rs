@@ -2,7 +2,7 @@
 //! headlands frame the playable space. These silhouettes have no model cells.
 use super::mesh::{Finish::*, *};
 use bevy::{math::vec3, prelude::*};
-use std::f32::consts::FRAC_PI_2;
+use std::f32::consts::{FRAC_PI_2, TAU};
 
 // Off-grid scenery uses the nearest shoreline's steel loss and district
 // damage as proxies. No independent simulation or calendar cutoffs.
@@ -93,8 +93,20 @@ pub fn coastline(m: &mut Canvas, map: &district::District, state: &district::Sna
     for bay in -10..=10 {
         m.local(vec3(bay as f32 * 19., 0., -180.), Quat::IDENTITY, |m| {
             let granite = ink(0x857b6e).lerp(ink(0x59614e), weathered);
-            if arch(bay) || arch(bay - 1) {
-                m.block(Stone, vec3(-9.5, 5.24, 0.), vec3(2.94, 16.8, 8.91), granite);
+            let pier = |m: &mut Canvas, x| {
+                m.block(
+                    Ashlar,
+                    vec3(x, 0.76, 0.),
+                    vec3(2.94, 12.08, 8.91),
+                    granite * 0.79,
+                );
+                m.block(Ashlar, vec3(x, 10.7, 0.), vec3(2.72, 7.8, 8.4), granite);
+                for (y, width, height) in [(-0.74, 3.52, 1.56), (6.75, 3.23, 0.55)] {
+                    m.block(Stone, vec3(x, y, 0.), vec3(width, height, 9.32), granite);
+                }
+            };
+            if arch(bay) || (bay > -10 && arch(bay - 1)) {
+                pier(m, -9.5);
             } else {
                 let hard = district::sample((bay + 147) as u64);
                 let height = 16. * (1. - weathered).powi(2) + 5.2 * hard.powi(7);
@@ -114,7 +126,22 @@ pub fn coastline(m: &mut Canvas, map: &district::District, state: &district::Sna
             if !arch(bay) {
                 return;
             }
-            m.block(Stone, vec3(0., 15.6, 0.), vec3(19., 2.83, 8.4), granite);
+            if bay == 10 {
+                pier(m, 9.5);
+            }
+            m.block(Ashlar, vec3(0., 15.77, 0.), vec3(19., 2.32, 8.4), granite);
+            let rust = ink(0x465254).lerp(ink(0x783928), weathered);
+            if steel(bay as f32 * 19., -180.) < 0.69 + district::sample((51 + bay) as u64) {
+                // Leave 8 cm at each end of the 19 m span.
+                let pitch = (19. - 2. * 0.08) / 6.;
+                for j in 0..=6 {
+                    let p = vec3((j as f32 - 3.) * pitch, 17.27, 4.17);
+                    m.block(Metal, p + Vec3::Y * 0.57, vec3(0.099, 1.18, 0.097), rust);
+                }
+                for height in [17.91, 18.42] {
+                    m.block(Metal, vec3(0., height, 4.17), vec3(19., 0.094, 0.115), rust);
+                }
+            }
             m.block(
                 Metal,
                 vec3(0., 17.12, 0.),
@@ -128,9 +155,12 @@ pub fn coastline(m: &mut Canvas, map: &district::District, state: &district::Sna
                 };
                 let a = p(0.);
                 let b = p(1.);
+                let high_a = a.with_y(14.63);
+                let high_b = b.with_y(14.63);
+                m.quad(Ashlar, [b, a, high_a, high_b], granite);
                 m.quad(
-                    Stone,
-                    [a, b, vec3(b.x, 14.63, 4.21), vec3(a.x, 14.63, 4.21)],
+                    Ashlar,
+                    [a, b, high_b, high_a].map(|v| v - Vec3::Z * 8.42),
                     granite,
                 );
                 m.quad(
@@ -323,58 +353,199 @@ pub fn coastline(m: &mut Canvas, map: &district::District, state: &district::Sna
     }
     let p = vec3(188., 0., -98.);
     let loss = steel(p.x, p.z);
+    beacon(m, p, loss, weathered);
+}
+
+/// The station has no power. A segmented glass lantern leaves the dark
+/// Fresnel barrel visible behind it, including against a backlit sky.
+fn beacon(m: &mut Canvas, p: Vec3, loss: f32, weathered: f32) {
     let wear = (loss * 0.19 + weathered * 0.43).min(1.);
-    m.tube(
-        Stone,
-        p - Vec3::Y * 3.12,
-        p + Vec3::Y * 1.41,
-        13.,
-        10.,
-        13,
-        ink(0x686055).lerp(ink(0x596043), wear),
-    );
+    let granite = ink(0x686055).lerp(ink(0x596043), wear);
+    let cream = ink(0xe6d8b4).lerp(ink(0x796d50), wear);
+    let iron = ink(0x364040).lerp(ink(0x803b2a), loss.min(1.));
+    let axis = |h: f32| p + Vec3::Y * h;
+    let radial = |i: u64, n: f32| {
+        let t = TAU * (i as f32 / n);
+        vec3(t.sin(), 0., t.cos())
+    };
+    m.tube(Ashlar, axis(-5.7), axis(1.41), 13., 9.2, 20, granite);
+    // Armour stone breaks up the smooth waterline and continues below ebb.
+    for row in 0..2 {
+        for i in 0..26 {
+            let key = district::hash(1598 + 61 * row + i);
+            let dir = radial(i, 26.);
+            let radius = 1.7 + 1.51 * district::sample(key ^ 95);
+            let height = -2.73 + 2.34 * row as f32 + district::sample(key ^ 9) * 0.61;
+            let center = axis(height) + dir * (12.68 - row as f32 * 2.7);
+            super::debris::mineral(
+                m,
+                center,
+                radius,
+                key,
+                granite * (0.76 + district::sample(key) * 0.57),
+            );
+        }
+    }
     let courses = (4. * (1. - wear)).ceil() as i32;
+    if courses == 0 {
+        return;
+    }
+    m.tube(Ashlar, axis(1.41), axis(1.99), 6.3, 5.83, 18, cream * 0.57);
     for i in 0..courses {
         let y = i as f32 * 5. + 1.4;
         let r = 5.22 - 0.67 * i as f32;
+        let wall = ink(if i % 2 == 0 { 0xd5cbac } else { 0xaa4e36 }).lerp(ink(0x766e57), wear);
+        m.tube(Render, axis(y), axis(y + 5.), r, r - 0.67, 24, wall);
         m.tube(
-            Stone,
-            p + Vec3::Y * y,
-            p + Vec3::Y * (y + 5.),
-            r,
-            r - 0.67,
-            18,
-            ink(if i % 2 == 0 { 0xd5cbac } else { 0xaa4e36 }).lerp(ink(0x766e57), wear),
+            Ashlar,
+            axis(y + 4.78),
+            axis(y + 4.975),
+            r - 0.56,
+            r - 0.58,
+            24,
+            wall * 0.73,
         );
+        for j in 0..4 {
+            let direction = radial(4 * j + 14, 16.);
+            let door = j == 0 && i == 0;
+            let width = if door { 1.43 } else { 0.89 };
+            let height = if door { 2.65 } else { 1.59 };
+            let center = axis(y + if door { 1.91 } else { 2.54 }) + direction * (r - 0.33);
+            m.facing(center, direction, |m| {
+                m.local(Vec3::ZERO, Quat::from_rotation_x(-0.133), |m| {
+                    m.ledge(
+                        Stone,
+                        Vec3::Z * 0.06,
+                        vec3(width + 0.41, height + 0.36, 0.25),
+                        cream,
+                    );
+                    m.front(
+                        if door { Varnish } else { Glass },
+                        Vec3::Z * 0.197,
+                        width,
+                        height,
+                        iron,
+                    );
+                    m.ledge(
+                        Stone,
+                        vec3(0., -height * 0.5 - 0.09, 0.16),
+                        vec3(width + 0.52, 0.19, 0.35),
+                        cream * 0.79,
+                    );
+                    if !door && loss < 0.68 {
+                        m.front(Metal, Vec3::Z * 0.207, 0.08, height, cream);
+                        m.front(Metal, Vec3::Z * 0.211, width, 0.093, cream);
+                    }
+                });
+            });
+        }
     }
     if courses < 4 || loss > 0.9 {
         return;
     }
+    m.tube(Metal, axis(21.39), axis(21.93), 2.61, 3.67, 16, iron);
+    m.tube(Metal, axis(21.93), axis(22.2), 3.75, 3.75, 16, iron * 1.24);
+    m.tube(Metal, axis(22.2), axis(22.61), 2.42, 2.42, 12, iron);
+    m.tube(Metal, axis(22.61), axis(24.8), 0.66, 0.66, 12, iron);
+    for h in [23.02, 23.31, 23.6, 23.89, 24.18] {
+        m.tube(
+            Glass,
+            axis(h),
+            axis(h + 0.25),
+            1.07,
+            0.82,
+            10,
+            ink(0xabb6ae),
+        );
+    }
+    for i in 0..12 {
+        let dir = radial(i, 12.);
+        let next = radial(i + 1, 12.);
+        let post = axis(22.2) + dir * 3.51;
+        m.rod(Metal, post, post + Vec3::Y * 1.16, 0.057, iron);
+        m.rod(
+            Metal,
+            axis(20.31) + dir * 2.59,
+            axis(21.93) + dir * 3.58,
+            0.137,
+            iron,
+        );
+        if loss < 0.54 + district::sample(i ^ 578) * 0.39 {
+            for h in [22.74, 23.36] {
+                m.rod(
+                    Metal,
+                    axis(h) + dir * 3.51,
+                    axis(h) + next * 3.51,
+                    0.054,
+                    iron,
+                );
+            }
+        }
+        let a = axis(22.6) + dir * 2.36;
+        let b = axis(22.6) + next * 2.36;
+        let up = Vec3::Y * 2.21;
+        m.rod(Metal, a, a + up, 0.097, iron);
+        if loss < 0.31 + district::sample(i ^ 645) * 0.62 {
+            m.quad(Pane, [a, b, b + up, a + up], ink(0x719796));
+        }
+        m.rod(
+            Metal,
+            axis(24.84) + dir * 3.16,
+            axis(27.5) + dir * 0.58,
+            0.056,
+            iron,
+        );
+    }
+    m.tube(Metal, axis(24.72), axis(24.95), 3.21, 3.21, 12, iron);
     m.tube(
-        Metal,
-        p + Vec3::Y * 21.3,
-        p + Vec3::Y * 22.2,
-        3.67,
-        3.67,
-        16,
-        ink(0x3e4141),
-    );
-    m.tube(
-        Glass,
-        p + Vec3::Y * 22.2,
-        p + Vec3::Y * 24.8,
-        2.4,
-        2.4,
-        12,
-        ink(0xb1c1b4),
-    );
-    m.tube(
-        Metal,
-        p + Vec3::Y * 24.8,
-        p + Vec3::Y * 27.8,
-        3.2,
-        0.42,
+        Enamel,
+        axis(24.94),
+        axis(27.55),
+        3.13,
+        0.49,
         12,
         ink(0x91392c),
     );
+    m.tube(Metal, axis(27.5), axis(28.21), 0.58, 0.39, 10, iron);
+    m.rod(Metal, axis(28.2), axis(30.73), 0.071, iron);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::mesh::VertexAttributeValues;
+
+    #[test]
+    fn lantern_loses_glass_and_tower_leaves_only_the_breakwater() {
+        let geometry = |loss, weathered| {
+            let mut m = Canvas::default();
+            beacon(&mut m, Vec3::ZERO, loss, weathered);
+            let mut high = 0f32;
+            let mut glass = 0;
+            let mut cost = 0;
+            for (finish, mesh) in m.bake() {
+                let Some(VertexAttributeValues::Float32x3(points)) =
+                    mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+                else {
+                    panic!("missing beacon positions")
+                };
+                if finish == Pane {
+                    glass = points.len();
+                }
+                cost += points.len();
+                for p in points {
+                    high = high.max(p[1]);
+                }
+            }
+            (high, glass, cost)
+        };
+        let (high, panes, cost) = geometry(0., 0.);
+        assert!(high > 30. && cost < 12_000);
+        assert_eq!(panes, 12 * 4);
+        let (shell, panes, _) = geometry(1., 0.);
+        assert!((21.3..21.6).contains(&shell));
+        assert_eq!(panes, 0);
+        let (base, panes, cost) = geometry(6., 1.);
+        assert!(base < 3. && panes == 0 && cost < 2500);
+    }
 }

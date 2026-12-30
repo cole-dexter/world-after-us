@@ -94,46 +94,100 @@ fn relief(i: usize, j: usize) -> Point {
     }
 }
 
-/// Uneven coastal conifers. Nearby and far-facing silhouettes come from
-/// interleaved tiers of the same measured pine sprays as the street trees.
+/// The same trees also colonise the distant mill lots as their roofs open.
 pub(super) fn fir(m: &mut Canvas, base: Vec3, height: f32, wide: f32, seed: u64) {
+    conifer(
+        m,
+        base,
+        height,
+        wide,
+        seed,
+        true,
+        district::sample(seed ^ 819),
+    )
+}
+
+/// An irregular closed hull provides depth, self-occlusion and a continuous
+/// silhouette even when the individual needles fall below a pixel. Reserve
+/// the masked sprays for the margins. Exposure varies over a stand, so a
+/// compact windward tree can sit beside a thin spire on the lee slope.
+fn conifer(
+    m: &mut Canvas,
+    base: Vec3,
+    height: f32,
+    wide: f32,
+    seed: u64,
+    near: bool,
+    exposure: f32,
+) {
     let mut rng = Rng(seed);
-    let lean = rng.dir() * height * rng.range(0.012, 0.116);
+    let drift = vec3(0.78, 0., 0.62) * exposure * 0.14 + rng.dir() * rng.range(0.012, 0.087);
+    let top = base + (Vec3::Y + drift) * height;
     let colour =
-        rgb(&[0x405333, 0x344d3a, 0x586545, 0x516449, 0x324238], seed) * rng.range(0.81, 1.33);
-    let top = base + Vec3::Y * height + lean;
-    let d = rng.dir();
-    m.tri(
-        Heath,
-        base - d * (wide * 0.12),
-        base + d * (wide * 0.12),
-        top,
-        colour * 0.47,
-    );
-    for tier in 0..3 {
-        let f = tier as f32 / 3.;
-        let p = base.lerp(top, 0.27 + 0.32 * tier as f32);
-        let broad = wide * (1. - 0.78 * f);
-        let climb = Vec3::Y * height * (0.62 - 0.32 * f);
-        let side = rng.dir();
-        for v in [side, side.cross(Vec3::Y)] {
-            let n = v.cross(Vec3::Y);
-            let tint = colour * (0.76 + f * 0.57);
-            let w = v * broad;
-            let half = climb * 0.5;
-            m.square(
-                Evergreen,
-                [
-                    p - half - w,
-                    p - half + w,
-                    p + half + w * 0.37,
-                    p + half - w * 0.37,
-                ],
-                [(n + Vec3::Y * 0.45).normalize(); 4],
-                stamp(2, 2),
-                [tint * 0.57, tint * 0.71, tint * 1.12, tint],
-            );
-        }
+        rgb(&[0x405333, 0x344d3a, 0x586545, 0x516449, 0x324238], seed) * rng.range(0.81, 1.23);
+    let shoulder = 0.22 + 0.23 * exposure + rng.range(-0.035, 0.061);
+    let apex = base.lerp(top, 0.91 - 0.092 * exposure);
+    let foot = base.lerp(top, 0.024);
+    let sides = if near { 5 } else { 4 };
+    let phase = rng.f() * TAU;
+    let ring: [_; 5] = std::array::from_fn(|j| {
+        let angle = phase + TAU * j as f32 / sides as f32 + rng.range(-0.26, 0.26);
+        let (sn, cs) = angle.sin_cos();
+        let out = vec3(sn, 0., cs);
+        let level = shoulder + rng.range(-0.101, 0.11);
+        let p = base.lerp(top, level) + out * wide * rng.range(0.48, 0.93);
+        let normal = (out + Vec3::Y * rng.range(0.16, 0.45)).normalize();
+        (p, normal, colour * rng.range(0.58, 0.98))
+    });
+    for j in 0..sides {
+        let (p, a, ta) = ring[j];
+        let (q, b, tb) = ring[(j + 1) % sides];
+        let points = [p, foot, q, apex];
+        m.square(
+            Heath,
+            points,
+            [a, Vec3::NEG_Y, b, Vec3::Y],
+            points.map(|r| vec2((r - p).dot((q - p).normalize()), -r.y) * 0.13),
+            [ta, colour * 0.32, tb, colour * 1.32],
+        );
+    }
+
+    // Fan needles away from a common interior axis. The lower tips sag,
+    // while the terminal spray reaches into the wind above the solid core.
+    let branches = if near {
+        5
+    } else {
+        1 + usize::from(rng.f() < 0.38)
+    };
+    for j in 0..=branches {
+        let (sn, cs) = (phase + j as f32 * 2.4 + rng.range(-0.25, 0.25)).sin_cos();
+        let out = vec3(sn, 0., cs);
+        let f = j as f32 / branches as f32;
+        let (start, end) = if j == branches {
+            (base.lerp(top, 0.61), top + out * wide * 0.21)
+        } else {
+            let root = base.lerp(top, shoulder + 0.43 * f);
+            let arm = out * wide * rng.range(0.88, 1.38) * (1. - f * 0.42);
+            let rise = height * (rng.range(-0.17, 0.13) + 0.29 * f);
+            (root, root + arm + Vec3::Y * rise)
+        };
+        let side = out.cross(Vec3::Y);
+        let w = wide * (if near { 0.68 } else { 0.86 }) * (1. - f * 0.31);
+        let normal = (out * 0.51 + Vec3::Y).normalize();
+        let u = side * w;
+        let v = u * 0.75 + normal * w * rng.range(-0.32, 0.32);
+        m.square(
+            Evergreen,
+            [start - u, start + u, end + v, end - v],
+            [
+                normal,
+                normal,
+                (normal + side * 0.42).normalize(),
+                (normal - side * 0.42).normalize(),
+            ],
+            stamp(2, 2),
+            [colour * 0.49, colour * 0.62, colour * 1.31, colour * 1.13],
+        );
     }
 }
 
@@ -175,28 +229,18 @@ pub fn build(m: &mut Canvas) {
                 if base.y < 1.6 || rng.f() > mass * 0.89 {
                     continue;
                 }
-                let height = rng.range(5.3, 17.9) * (0.58 + 0.49 * mass);
-                let width = height * rng.range(0.18, 0.32);
-                let base = base - Vec3::Y;
-                if j < 11 {
-                    fir(m, base, height, width, rng.0 ^ 47);
-                } else {
-                    let top = base + Vec3::Y * height + rng.dir() * height * 0.06;
-                    let d = rng.dir();
-                    let c = rgb(&[0x394331, 0x454e37, 0x2a3726, 0x263b2e, 0x586344], rng.0);
-                    for axis in [d, d.cross(Vec3::Y)] {
-                        let v = axis * width;
-                        let start = base.lerp(top, 0.11);
-                        m.tri(Heath, start - v * 0.62, start + v * 0.62, top, c * 0.64);
-                        m.square(
-                            Evergreen,
-                            [start - v, start + v, top + v * 0.15, top - v * 0.15],
-                            [(axis.cross(Vec3::Y) + Vec3::Y).normalize(); 4],
-                            stamp(2, 2),
-                            [c * 0.54, c * 0.76, c * 1.2, c * 1.28],
-                        );
-                    }
-                }
+                let exposure = noise(base.xz() * 0.024 + vec2(41.23, 27.91));
+                let height = rng.range(7.3, 17.9) * (0.58 + 0.49 * mass) * (1.29 - 0.61 * exposure);
+                let width = height * (rng.range(0.11, 0.24) + exposure * 0.16);
+                conifer(
+                    m,
+                    base - Vec3::Y,
+                    height,
+                    width,
+                    rng.0 ^ 47,
+                    j < 11,
+                    exposure,
+                );
             }
         }
     }
@@ -204,6 +248,32 @@ pub fn build(m: &mut Canvas) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn coastal_crowns_enclose_volume_and_limit_masked_sprays() {
+        use bevy::mesh::{Mesh, VertexAttributeValues::Float32x3};
+        for near in [true, false] {
+            for seed in 1..=16 {
+                let mut m = Canvas::default();
+                conifer(&mut m, Vec3::ZERO, 13., 3., seed, near, seed as f32 / 16.);
+                let parts = m.bake();
+                let mesh = |kind| &parts.iter().find(|p| p.0 == kind).unwrap().1;
+                let Some(Float32x3(p)) = mesh(Heath).attribute(Mesh::ATTRIBUTE_POSITION) else {
+                    unreachable!()
+                };
+                let faces = p.as_chunks::<4>().0;
+                for (j, face) in faces.iter().enumerate() {
+                    let next = faces[(j + 1) % faces.len()];
+                    assert_eq!(face[1..], [next[1], next[0], next[3]]);
+                    let [a, foot, b, apex] = face.map(Vec3::from);
+                    let volume = (a - foot).cross(b - foot).dot(apex - foot) / 6.;
+                    assert!(volume > 0.1);
+                }
+                let limit = if near { 24 } else { 12 };
+                assert!(mesh(Evergreen).count_vertices() <= limit);
+            }
+        }
+    }
+
     #[test]
     fn far_coast_is_wooded_with_two_bounded_draw_batches() {
         let mut m = Canvas::default();

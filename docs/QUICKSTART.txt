@@ -25,6 +25,9 @@ Backspace move between visits. Press F3, then Backspace to return to your
 own world. Try the corner bakery before and after a floor fails (02/03),
 the original street and the same view in year 1000 (01/08), three coasts
 (09-11), storm tide and ebb (12/13), station weather (14) and thaw (15/16).
+Try visit 11 on the exposed coast. Pin a tidal grass patch with Z and use
+X to turn to Tidal meadow. Check flood duration, plant cover and scour.
+New worlds use model 10. Old model 9 saves retain their original shoreline.
 A cold jump with K runs the whole history and can take several minutes.
 Space interrupts a long jump.
 

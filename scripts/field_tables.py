@@ -90,7 +90,7 @@ def audit(folder, spec):
         require(digest(folder / f) == hashes[f], (case, f, "hash mismatch"))
     world = read(folder / "end.json")
     require(tuple(world[key] for key in ("climate", "seed", "trial")) == spec, case)
-    require(world["seconds"] == 1000 * YEAR and world["version"] == 9, case)
+    require(world["seconds"] == 1000 * YEAR and world["version"] == 10, case)
     visits = tab(folder / "visits.csv")
     forest = tab(folder / "forest.csv")
     require(len(visits) == 23 and len(forest) == 505, case)
@@ -160,7 +160,7 @@ def experiment(metrics):
 def visits_at(paths):
     for i in range(1, 17):
         point = read(paths / f"{i:02}.json")
-        require(point["model"] == 9 and point["seed"] == "1979" and point["trial"] == 0, i)
+        require(point["model"] == 10 and point["seed"] == "1979" and point["trial"] == 0, i)
         sites, bays, fleet = (point[k] for k in ("sites", "bays", "vehicles"))
         require(len(sites) == 4636 and len(bays) == 264 and len(fleet) == 39, ("geometry", i))
         r = dict(visit=i, climate=point["climate"], seconds=point["seconds"], committed_s=point["committed_seconds"],

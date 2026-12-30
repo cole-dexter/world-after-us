@@ -76,7 +76,8 @@ impl Catchment {
             }
             s.grade += 1000. * (terrace_m(center(i)[0]) + b.rise_m);
             s.salt = (s.salt + 2.2 * b.brine).min(3.8);
-            s.depth += (b.humus * 0.006 + 0.41 * b.thickness()).min(1.);
+            s.meadow = b.marsh.cover();
+            s.depth += (b.marsh.soil_m() + b.humus * 0.006 + 0.41 * b.thickness()).min(1.);
             s.pipe = unit(1. - b.pipe_loss);
             s.coastal_stress = unit(b.brine * 0.85 + b.sea_hours / 180.);
         }
@@ -150,7 +151,14 @@ impl Catchment {
         met: Forcing,
         params: Parameters,
     ) {
-        let peak = self.tide(state.climate, state.seconds);
+        // A visitor can stop at any second. Use the same five-day bins as
+        // meteorology, even after a save between ticks. Preserve v9 replay.
+        let start = if state.version >= MARSH_VERSION {
+            state.seconds / STEP * STEP
+        } else {
+            state.seconds
+        };
+        let peak = self.tide(state.climate, start);
         self.diff.fill(0.);
         // One explicit diffusion step per 5 d. At most a quarter of
         // available water / receiving void is offered along any face.
@@ -205,6 +213,9 @@ impl Catchment {
                 b.sea_mm = (peak * 1000. - s.grade).max(0.);
                 let depth = unit(b.sea_mm / 180.);
                 b.overwash_h += b.sea_hours * depth;
+                if state.version >= MARSH_VERSION {
+                    b.marsh.hours += b.sea_hours;
+                }
                 let exposure = (b.sea_hours / 120.) * depth;
                 let ingress = (AQUIFER_MM - c.groundwater).min(exposure * 44.);
                 let spray = (POOL_MM - c.pool).min(exposure * 28.);
@@ -214,7 +225,7 @@ impl Catchment {
                 budget.marine_in += f64::from(ingress + spray);
                 b.brine = unit(b.brine + exposure * 0.83 * (1. - b.brine));
                 let shield = (1. - 0.83 * c.roots) * (1. - 0.57 * c.scrub);
-                let wave = unit(met.wind / 12.) * exposure * shield;
+                let wave = unit(met.wind / 12.) * exposure * shield * b.marsh.shelter();
                 let reach = (HALF_X - center(i)[0]) / CELL_M;
                 if reach < 4. {
                     b.abrasion_m = (b.abrasion_m + wave * 0.000078 / (1. + reach)).min(1.36);

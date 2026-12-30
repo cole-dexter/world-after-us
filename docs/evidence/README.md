@@ -1,4 +1,6 @@
-# Strata hardware preview
+# Strata hardware preview, model 9
+
+These results describe the previous build at `abdc806e07`. See [the tidal meadow report](../MARSH.md) for model 10.
 
 Follow the [quick start](../QUICKSTART.txt) to test on a desktop. The [local build and verification commands](../BUILD.md#strata-preview-packages) reproduce this preview from the pinned dependencies.
 

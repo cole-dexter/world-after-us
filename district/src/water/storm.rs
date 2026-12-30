@@ -475,7 +475,7 @@ impl Stormwater {
             let overhead =
                 coupled && (cover > 0. || c.cycle.canopy_mm > 0. || c.cycle.branch_snow_mm > 0.);
             let shade = (0.4 + 0.6 * s.light) * (1. - 0.3 * cover);
-            let plants = 0.42 + c.grass * 0.44 + leaf * 0.58 + c.scrub * 0.34;
+            let plants = 0.42 + c.grass * 0.44 + leaf * 0.58 + c.scrub * 0.34 + 0.46 * s.meadow;
             let coastal_grate = s.drain && center(i)[0] >= crate::HALF_X - 24.;
             self.runoff[i] = 0.;
             let mut drain = if s.drain {

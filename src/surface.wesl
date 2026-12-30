@@ -36,21 +36,32 @@ import bevy_pbr::render::{
 @group(constants::MATERIAL_BIND_GROUP) @binding(112) var<uniform> berths: array<vec4<f32>,4>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(113) var<uniform> tide: vec4<f32>;
 
-// Slope from the same ten dispersive wave components as the still camera.
-fn harbour(at: vec2<f32>, width: f32, t: f32) -> vec2<f32> {
+// Project the optical footprint onto each bent wave vector. Carry the
+// filtered-out mean-square slope into roughness, preserving crosswise
+// ripples at glancing angles. See swell/optics.rs for the CPU path.
+fn harbour(at: vec2<f32>, width: f32, sight: vec2<f32>, n: vec3<f32>, t: f32) -> vec3<f32> {
     let a = vec2<f32>(0.87,1.08);
     let b = vec2<f32>(1.39,-0.62);
     let phi = dot(a,at)+t*0.392699082;
     let psi = dot(b,at)-t*0.261799388;
     let p = at + vec2<f32>(sin(phi),cos(psi))*0.21;
+    let du = vec2<f32>(1.0,0.0) + 0.21*cos(phi)*a;
+    let dv = vec2<f32>(0.0,1.0) - 0.21*sin(psi)*b;
     var offset = vec2<f32>(0.0);
+    var variance = 0.0;
     for(var i=0; i<10; i++){
         let v = waves[i];
-        let blur = dot(v.xy,v.xy)*width*width;
+        let k = du*v.x + dv*v.y;
+        let projected = vec3<f32>(k.x,0.0,k.y) - n*dot(k,sight);
+        let blur = dot(projected,projected)*width*width;
         let response = 1.0 / (1.0+0.137*blur+0.014*blur*blur);
-        offset += v.xy * (v.w*cos(dot(p,v.xy)+v.z)*response);
+        offset += k * (v.w*cos(dot(p,v.xy)+v.z)*response);
+        variance += 0.5*v.w*v.w*dot(k,k)*(1.0-response*response);
     }
-    return offset + 0.21*(offset.x*cos(phi)*a - offset.y*sin(psi)*b);
+    // District bounds in metres (HALF_X and HALF_Z).
+    let shore = abs(at)-vec2<f32>(120.0,150.0);
+    let reach = 0.13+0.87*smoothstep(-10.0,0.0,max(shore.x,shore.y));
+    return vec3<f32>(offset*reach,variance*reach*reach);
 }
 
 // World metres, never screen UVs. Adjacent blocks share the same pattern.
@@ -290,9 +301,10 @@ fn cone(p: vec3<f32>, d: vec3<f32>, diameter: f32) -> vec4<f32> {
     let ext = vec3<f32>(60.0,36.0,60.0);
     var travelled = 0.31;
     var light = vec4<f32>(0.0);
-    for (var i=0; i<12; i++) {
+    for (var i=0; i<24; i++) {
         let tap = (p + d*travelled) / ext;
         if any(tap <= vec3<f32>(0.0)) || any(tap >= vec3<f32>(1.0)) { break; }
+        // Keep a full resolution core under narrow specular lobes.
         let radius = clamp(travelled * diameter,0.375,6.0);
         let mip = log2(radius*(1.0/0.375));
         let sample = textureSampleLevel(radiance_grid,volume_filter,tap,mip);
@@ -329,10 +341,18 @@ fn return_light(pbr: ptr<function, PbrInput>) {
     if gloss>0.0 {
         let dir = reflect(-(*pbr).V,(*pbr).N);
         if dot(dir,n)>0.0 {
-            let reflected = cone(origin,dir,0.305+0.47*rough);
-            let f0 = mix(vec3<f32>(0.041),albedo,(*pbr).material.metallic);
+            // GGX slope scale is squared perceptual roughness. Trace a
+            // narrower footprint for windows and wet clearcoat than brick.
+            let footprint = clamp(0.117+1.72*rough*rough,0.117,0.83);
+            let reflected = cone(origin,dir,footprint);
+            let water = optics.x==4.0 || optics.x==5.0;
+            let f0 = mix(vec3<f32>(select(0.041,0.0204,water)),albedo,(*pbr).material.metallic);
             let f = f0+(1.0-f0)*pow(1.0-clamp(dot((*pbr).V,(*pbr).N),0.0,1.0),5.0);
-            bounce += reflected.rgb*f*(0.73*gloss);
+            // Replace part of the coarse horizon return only where a
+            // resolved local reflection actually landed on geometry.
+            let replacement = reflected.a * gloss * fade;
+            (*pbr).material.emissive = vec4<f32>((*pbr).material.emissive.rgb*(1.0-0.57*replacement),(*pbr).material.emissive.a);
+            bounce += reflected.rgb*f*(0.86*gloss);
             (*pbr).specular_occlusion *= 1.0-fade*reflected.a*(gloss*0.52);
         }
     }
@@ -343,36 +363,67 @@ fn return_light(pbr: ptr<function, PbrInput>) {
     (*pbr).material.emissive = vec4<f32>(moved,(*pbr).material.emissive.a);
 }
 
-// Wash over the surviving length of each pier. Small-scale grain is
-// optical. The weight draws from local wind, the resolved crest and deck.
-fn aerated(p: vec3<f32>, t:f32) -> f32 {
+// Integer lattice shared with photo/coatings.rs. Independent of screen
+// coordinates and texture repetition, including on negative world axes.
+fn wet_seed(cell: vec2<f32>) -> f32 {
+    let key = bitcast<vec2<u32>>(vec2<i32>(cell));
+    let v = key.x*0x9e3779b1u + key.y*0x86d516e5u;
+    let a = (v ^ (v >> 15u))*0x45d9f3bu;
+    return f32(a ^ (a >> 16u))*(1.0/4294967296.0);
+}
+fn froth_grain(p: vec2<f32>, span: f32) -> f32 {
+    let cell = floor(p);
+    let x = fract(p);
+    let t = x*x*(3.0-2.0*x);
+    let value = mix(mix(wet_seed(cell),wet_seed(cell+vec2<f32>(1.0,0.0)),t.x),
+                    mix(wet_seed(cell+vec2<f32>(0.0,1.0)),wet_seed(cell+1.0),t.x),t.y);
+    return mix(value,0.5,smoothstep(0.26,1.1,span));
+}
+fn liquid_ring(p: vec2<f32>, t: f32) -> vec2<f32> {
+    let cell = floor(p);
+    let seed = wet_seed(cell);
+    let phase = fract(t + seed);
+    let delta = fract(p)-vec2<f32>(seed,wet_seed(cell+vec2<f32>(7.0,-3.0)))*0.32-0.34;
+    let r = length(delta);
+    let front = r - phase * 0.32;
+    let slope = sin(103.0*front) * (1.0-smoothstep(0.0,0.078,abs(front)));
+    return delta / max(0.02, r) * slope * (1.0-phase) * smoothstep(0.0,0.2,phase);
+}
+
+// Wind-aligned collars and paired streaks at standing pile rows only.
+fn aerated(p: vec3<f32>, t:f32, span: f32) -> f32 {
     let x = p.x - 119.8;
     if x < -1.6 || x > 87.0 || abs(p.z)>124.0 {return 0.0;}
     let along = tide.zw;
+    let across = vec2<f32>(-along.y,along.x);
     let gust = tide.y;
-    let frame = vec2<f32>(dot(p.xz,along),dot(p.xz,vec2<f32>(-along.y,along.x)));
+    let frame = vec2<f32>(dot(p.xz,along),dot(p.xz,across));
     let q = frame - vec2<f32>(t*(0.095+0.32*gust),0.0);
-    let stream = grain(q*vec2<f32>(0.87,2.98));
-    let broken = grain(q*5.1+stream*0.83);
-    let froth = 0.48*stream + 0.34*broken + 0.18*grain(q*23.1);
+    let stream = froth_grain(q*vec2<f32>(0.87,2.98),span*2.98);
+    let broken = froth_grain(q*5.1+stream*0.83,span*5.1);
+    let bubbles = froth_grain(q*vec2<f32>(10.8,18.2)+vec2<f32>(stream,broken)*1.7,span*18.2);
+    let froth = 0.39*stream + 0.32*broken + 0.29*bubbles;
     var contact = 0.0;
-    if x<62.0 {
-        for(var j=0; j<4; j++){
-            let h = berths[j];
-            if h.w < 0.5 || x>h.w+2.5 {continue;}
-            let y=abs(p.z-h.x)-h.y;
-            if abs(y)>3.3 {continue;}
-            let dx = x-h.z*max(round(x/h.z),0.0);
-            let r = length(vec2<f32>(dx,y));
-            let swirl = 1.0-smoothstep(0.21,1.41,r+0.41*(broken-0.5));
-            let rail = (1.0-smoothstep(0.05,1.83,abs(y)))*(1.0-smoothstep(0.16,1.24,abs(p.y)));
-            contact = max(contact,(swirl+rail*0.57)*(1.0-smoothstep(h.w,h.w+1.5,x)));
-        }
+    for(var j=0; j<4; j++){
+        let h = berths[j];
+        if h.w < 0.5 || x>h.w+2.0 || abs(p.z-h.x)>h.y+2.0 {continue;}
+        let y = p.z-h.x-h.y*select(-1.0,1.0,p.z>=h.x);
+        let row = clamp(round(x/h.z),0.0,floor(h.w/h.z+0.00001));
+        let delta = vec2<f32>(x-row*h.z,y);
+        let d = vec2<f32>(dot(delta,along),dot(delta,across));
+        let fringe = 0.18*(broken-0.5);
+        let collar = 1.0-smoothstep(0.24,0.60,length(d)+fringe);
+        let side = abs(d.y+fringe)-(0.21+0.18*d.x);
+        let eddy = (1.0-smoothstep(0.018,0.19+0.08*max(0.0,d.x),abs(side)))
+            * smoothstep(0.0,0.32,d.x)*(1.0-smoothstep(0.33,1.79,d.x));
+        contact = max(contact,max(collar,eddy*0.95));
     }
-    let whitecap = smoothstep(0.029,0.118,p.y-tide.x) * smoothstep(0.19,0.88,gust);
-    let strength = max(whitecap,contact * (0.43+0.61*gust));
+    let crest = p.y-tide.x + (stream-0.5)*0.085;
+    let whitecap = smoothstep(0.058,0.159,crest) * smoothstep(0.19,0.88,gust);
+    let strength = max(whitecap,contact * (0.39+0.61*gust));
     let lather=smoothstep(0.79,1.135,froth+0.52*strength);
-    return min(lather * strength * (0.68+0.32*broken),1.0);
+    let holes = smoothstep(0.245,0.53,bubbles+0.23*(broken-0.5));
+    return lather * strength * (0.19+0.81*holes) * (0.68+0.32*broken);
 }
 
 fn respond(pbr: ptr<function, PbrInput>) {
@@ -447,22 +498,23 @@ fn respond(pbr: ptr<function, PbrInput>) {
     } else if family == 4.0 || family == 5.0 {
         let sea = family==4.0;
         mirror = select(0.91,0.43,sea);
-        let wind = p.xz * select(6.4,1.0,sea);
-        var swell = vec2<f32>(0.0);
+        let cosine = max(0.045,dot(n,(*pbr).V));
+        let diameter = 2.0*dist/(abs(view.clip_from_view[1][1])*view.viewport.w);
+        let span = diameter/sqrt(cosine);
+        var swell = vec3<f32>(0.0);
         if sea {
-            let foreshorten = sqrt(max(0.13,abs(dot(n,(*pbr).V))));
-            swell = harbour(wind,1.21*dist/(foreshorten*view.viewport.w),t);
+            swell = harbour(p.xz,diameter,(*pbr).V.xz/cosine,n,t);
         }
-        let micro = vec2<f32>(grain(wind*vec2<f32>(1.62,5.5) + vec2<f32>(0.0,t*0.57)),
-                              grain(wind*vec2<f32>(2.15,8.4) - vec2<f32>(0.0,t*0.81)))-0.5;
-        var offset = swell + micro*select(0.011+0.055*rain,0.034+0.036*rain,sea);
-        if rain>0.0 && detail>0.0 {
-            offset += (ring(p.xz*1.8,t*1.8)+ring(p.xz*2.47+0.3,t*1.41))*(0.14*rain*detail);
+        var offset = swell.xy;
+        if rain>0.0 && span<0.034 {
+            let gain = 1.0-smoothstep(0.006,0.034,span);
+            offset += (liquid_ring(p.xz*1.8,t*1.8)+liquid_ring(p.xz*2.47+0.3,t*1.41))*(0.14*rain*gain);
         }
-        (*pbr).N = normalize(mix((*pbr).N,n,0.54)+vec3<f32>(offset.x,0.0,offset.y));
-        (*pbr).material.perceptual_roughness = select(0.078,0.12,sea) + 0.046*rain;
+        (*pbr).N = normalize(n+vec3<f32>(offset.x,0.0,offset.y));
+        let gloss = select(0.074,0.112,sea)+0.05*rain;
+        (*pbr).material.perceptual_roughness = sqrt(sqrt(gloss*gloss*gloss*gloss + 0.48*swell.z));
         if sea {
-            let foam = aerated(p,t);
+            let foam = aerated(p,t,span);
             tint = mix(tint*vec3<f32>(0.49,0.54,0.55),vec3<f32>(0.63,0.68,0.65),foam);
             (*pbr).material.perceptual_roughness += foam*0.56;
             mirror *= 1.0-foam;

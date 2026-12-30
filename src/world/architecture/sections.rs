@@ -192,13 +192,21 @@ impl Wall<'_> {
             } else {
                 0.
             };
-            m.front(
-                Render,
-                vec3(0., y + (F + foot) * 0.5, -reach),
-                w,
-                F - foot,
-                plaster * 0.59,
-            );
+            let recessed = self.s.near() && modern && n > 0;
+            let center = vec3(0., y + (F + foot) * 0.5, -reach);
+            if recessed {
+                for side in [-1., 1.] {
+                    m.front(
+                        Render,
+                        center + Vec3::X * side * w / 3.,
+                        w / 3.,
+                        F - foot,
+                        plaster * 0.59,
+                    );
+                }
+            } else {
+                m.front(Render, center, w, F - foot, plaster * 0.59);
+            }
             m.ground(
                 Stone,
                 vec3(0., y + 0.08, -reach * 0.5),
@@ -252,7 +260,10 @@ impl Wall<'_> {
                     0.
                 };
                 let door = vec3(x + 0.36 + swing, y + 1.17, -reach + 0.04);
-                m.front(Stone, door, 1.16, 2.18, ink(0x2b2524));
+                let stair = recessed && i == 0;
+                if !stair {
+                    m.front(Stone, door, 1.16, 2.18, ink(0x2b2524));
+                }
                 for side in [-1., 1.] {
                     m.ledge(
                         Stone,
@@ -273,13 +284,18 @@ impl Wall<'_> {
                 if modern {
                     let wall_tone = rgb(&[0xbcb49a, 0x916743, 0x759381, 0xc38f7e, 0x7f7d81], room)
                         .lerp(plaster, self.b.spall);
-                    m.front(
-                        Render,
-                        vec3(x, y + 1.67, -reach + 0.013),
-                        w / 3. - 0.22,
-                        3.01,
-                        wall_tone * 0.75,
-                    );
+                    if stair {
+                        rooms::stair(m, self, door, wall_tone, room);
+                    } else {
+                        m.front(
+                            Render,
+                            vec3(x, y + 1.67, -reach + 0.013),
+                            w / 3. - 0.22,
+                            3.01,
+                            wall_tone * 0.92,
+                        );
+                    }
+                    rooms::remnants(m, self, vec3(x, y, -reach), n as usize, room);
                     let patch = vec3(x - 0.77, y + 1.65, -reach + 0.042);
                     if sample(room ^ 627) > 0.38 {
                         // The pale rectangle and nail holes are left behind
@@ -309,9 +325,9 @@ impl Wall<'_> {
                             );
                         }
                     }
-                    if sample(room ^ 703) > 0.39 {
+                    if !stair && sample(room ^ 703) > 0.39 + 0.42 * self.b.rot {
                         m.ledge(
-                            Stone,
+                            Varnish,
                             door + vec3(0., -0.02, 0.029),
                             vec3(1.054, 2.08, 0.061),
                             ink(0x614432),
@@ -371,8 +387,8 @@ impl Wall<'_> {
                             0.82 - self.b.rot * 0.58,
                         );
                     }
-                    4 => {
-                        let a = vec3(x + 0.71, y + 0.24, -reach + 0.14);
+                    4 if !stair => {
+                        let a = vec3(x - 0.24, y + 0.24, -reach + 0.14);
                         for j in 0..11 {
                             m.ledge(
                                 Metal,

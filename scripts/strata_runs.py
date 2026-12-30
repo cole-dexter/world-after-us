@@ -22,6 +22,12 @@ COASTS = ("Bellwater", "Sheltered", "Exposed")
 OBSERVED = ("Historical", "Gauge", "Hourly")
 
 
+def tidal_design():
+    for seed in (1979, 829, 5017):
+        for trial in (0, 17, 18):
+            yield "Exposed", seed, trial
+
+
 def design():
     yield from ((name, 1979, 0) for name in COASTS + OBSERVED)
     for n in range(1, 17):
@@ -105,11 +111,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("out", type=Path)
     parser.add_argument("--jobs", type=int, choices=range(1, 17), default=2)
-    parser.add_argument("--reference", action="store_true", help="Only the three reference coasts")
+    subset = parser.add_mutually_exclusive_group()
+    subset.add_argument("--marsh", action="store_true", help="Three matched tidal supply runs per seed")
+    subset.add_argument("--reference", action="store_true", help="Only the three reference coasts")
     args = parser.parse_args()
     output = args.out.resolve()
     executable = prepare(output)
-    cases = list(design())
+    cases = list(tidal_design() if args.marsh else design())
     if args.reference:
         cases = cases[:3]
     with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:

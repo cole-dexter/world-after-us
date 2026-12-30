@@ -2,7 +2,7 @@
 //! transom. Local +Z faces the pavement. All dimensions are in metres.
 use super::*;
 
-const FLOOR: f32 = 0.057;
+pub(super) const FLOOR: f32 = 0.057;
 
 /// Visual freshness only. Use warm days since the last delivery.
 /// Reconstruct just

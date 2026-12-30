@@ -7,7 +7,7 @@ pub fn help() -> String {
     format!(
         "The World After Us
   --seed N                Choose a deterministic district
-  --trial 0..16           Reference or paired parameter perturbation
+  --trial 0..18           Reference or paired parameter perturbation
   --restore FILE.json     Resume a field point or slot, paused
   --field 1..16           Open a saved visit or simulate the same date
   --make-field DIR        Generate visits here. Optional --climate filters them
@@ -163,7 +163,7 @@ impl Options {
                 "--trial" => {
                     let n = number(next()?)?;
                     if n > u64::from(district::TRIALS) {
-                        return Err("Trial outside 0 to 16".into());
+                        return Err("Trial outside 0 to 18".into());
                     }
                     out.trial = n as u8;
                 }
@@ -528,7 +528,7 @@ mod tests {
             "--camera NaN,0,0,2,2,2",
             "--camera 1,0,0,0,0,0 --view 3",
             "--restore old.json --year 1",
-            "--trial 17",
+            "--trial 19",
             "--field 17",
             "--field 0",
             "--field 5 --restore a.json",

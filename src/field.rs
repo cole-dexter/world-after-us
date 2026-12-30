@@ -213,7 +213,7 @@ impl Visit {
         t.now.seconds == self.time
             && t.now.climate == self.climate
             && t.now.seed == DEFAULT_SEED
-            && t.now.version == district::STRATA
+            && t.now.version == district::SNAPSHOT_VERSION
             && t.now.trial == 0
     }
 }

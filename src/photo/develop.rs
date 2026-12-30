@@ -61,6 +61,46 @@ fn uncertainty(pixels: &[Estimate], source: &[Vec3], w: usize, inv: f32) -> Vec<
     pooled
 }
 
+/// Downweight an isolated caustic only if both the paths within this
+/// pixel and its neighbours disagree with the result. An edge supported
+/// by several samples or adjacent pixels keeps its full radiance.
+fn suppress_sparks(pixels: &[Estimate], w: usize, samples: f32, source: &mut [Vec3]) {
+    let h = pixels.len() / w;
+    for (i, p) in pixels.iter().enumerate() {
+        let l = y(p.rgb);
+        if p.variance < (0.53 * l).powi(2) || l < 0.025 || samples < 3. {
+            continue;
+        }
+        let (x, z) = (i % w, i / w);
+        let mut brightest = 0_f32;
+        let mut next = 0_f32;
+        let mut count = 0;
+        for v in z.saturating_sub(1)..=(z + 1).min(h - 1) {
+            for u in x.saturating_sub(1)..=(x + 1).min(w - 1) {
+                let j = v * w + u;
+                if i == j {
+                    continue;
+                }
+                let q = pixels[j];
+                if (q.inverse_depth - p.inverse_depth).abs() > 0.002 + 0.15 * p.inverse_depth {
+                    continue;
+                }
+                let c = y(q.rgb);
+                next = next.max(c.min(brightest));
+                brightest = brightest.max(c);
+                count += 1;
+            }
+        }
+        if count < 4 {
+            continue;
+        }
+        let limit = 0.011 + 0.72 * brightest + 1.24 * next;
+        let excess = (l - limit).max(0.);
+        // Soft knee. A stable emitter, even a single pixel, has low variance.
+        source[i] *= (l - excess + excess * limit / (excess + limit)) / l;
+    }
+}
+
 fn reconstruct(
     pixels: &[Estimate],
     s: &Settings,
@@ -72,6 +112,7 @@ fn reconstruct(
     let mut source: Vec<Vec3> = pixels.iter().map(|p| p.rgb / modulation(*p)).collect();
     let mut target = vec![Vec3::ZERO; w * h];
     let samples = s.samples as f32;
+    suppress_sparks(pixels, w, samples, &mut source);
     let inv = samples.sqrt().recip();
     let group = h.div_ceil(workers);
     let error = uncertainty(pixels, &source, w, inv);
@@ -214,6 +255,23 @@ pub(super) fn film(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn unsupported_radiance_spikes_are_suppressed_but_stable_highlights_survive() {
+        let mut p = vec![
+            Estimate {
+                rgb: Vec3::splat(0.05),
+                ..Default::default()
+            };
+            25
+        ];
+        p[12].rgb = Vec3::splat(6.);
+        let mut source = p.iter().map(|s| s.rgb).collect::<Vec<_>>();
+        suppress_sparks(&p, 5, 8., &mut source);
+        assert_eq!(source[12], p[12].rgb);
+        p[12].variance = 27.;
+        suppress_sparks(&p, 5, 8., &mut source);
+        assert!(source[12].x < 0.25 && source[12].x > 0.05);
+    }
     #[test]
     fn filter_reduces_noise_but_preserves_depth_edges() {
         let s = Settings {

@@ -119,7 +119,7 @@ pub(super) fn specimen(
         .min(1.02 * r);
     let flare = p - Vec3::Y * (r * 0.42 + 0.008);
     let length = joint.y - p.y;
-    let bend = transform.rotation * Vec3::X * r * 0.48;
+    let bend = transform.rotation * Vec3::X * r * (0.24 + sample(key ^ 874) * 0.89);
     let ring = |h: f32| {
         let part = (h / length.max(0.001)).clamp(0., 1.);
         let lean = part.powf(2.4);
@@ -131,16 +131,24 @@ pub(super) fn specimen(
         let h = 1.3_f32.min(length * 0.84);
         let breast = ring(h);
         let ankle = ring(h * 0.24);
-        let sides = if detail == Detail::Near { 12 } else { 6 };
-        // Join at the exact centreline of the instanced upper trunk.
-        for (a, b, r0, r1) in [
-            (flare, ankle, 1.62 * r, 1.146 * r),
-            (ankle, breast, 1.146 * r, r),
-            (breast, joint, r, crown_base),
-        ] {
-            let overlap = (b - a).normalize_or_zero() * (r * 0.087);
-            m.tube(Bark, a - overlap, b + overlap, r0, r1, sides, bark);
-        }
+        let shoulder = ring(h + (length - h) * 0.57);
+        // Carry the grain across the bends and leave no internal caps at
+        // the joins. Slight overlap hides the instanced upper trunk seam.
+        stem(
+            m,
+            [
+                (flare, 1.62 * r),
+                (ankle, 1.146 * r),
+                (breast, r),
+                (shoulder, r * 0.48 + crown_base * 0.52),
+                (joint + Vec3::Y * r * 0.08, crown_base),
+            ],
+            kind,
+            bark,
+            c.wet,
+            detail,
+            key,
+        );
         if detail == Detail::Near && r > 0.039 {
             buttress(m, s, ring(h * 0.39), p, r, c.roots, bark, key);
             if stand.injury > 0.15 {
@@ -168,6 +176,87 @@ pub(super) fn specimen(
         transform,
         detail,
         variant: 1 + (hash(key ^ 6177) as usize % (FORMS - 1)),
+    }
+}
+
+/// A single tapered stem, with species-specific fluting below the breast
+/// ring and a darker, mossier foot on persistently wet ground. Keep the
+/// cross-section at breast height on the model's diameter.
+fn stem(
+    m: &mut Canvas,
+    path: [(Vec3, f32); 5],
+    kind: Species,
+    bark: Tone,
+    wet: f32,
+    detail: Detail,
+    key: u64,
+) {
+    let near = detail == Detail::Near;
+    let sides = if near { 12 } else { 6 };
+    let phase = sample(key ^ 0x7dc2);
+    let flutes = match kind {
+        Species::Oak | Species::Willow => 0.17,
+        Species::Maple => 0.114,
+        _ => 0.067,
+    };
+    let grain = if kind == Species::Birch { 0.62 } else { 1. };
+    let pitch = (path[2].1 * TAU / grain).round().max(1.);
+    let sample_ring = |i: usize, j: usize| {
+        let (center, r) = path[i];
+        let (prev, r0) = path[i.saturating_sub(1)];
+        let (next, r1) = path[(i + 1).min(4)];
+        let u = (j % sides) as f32 / sides as f32;
+        let h = center.y - path[0].0.y;
+        let angle = (phase + u) * TAU + 0.125 * h;
+        let (sn, cs) = angle.sin_cos();
+        let radial = vec3(cs, 0., -sn);
+        let tangent = vec3(-sn, 0., -cs);
+        let amp = flutes * [1., 0.63, 0., 0.19, 0.06][i];
+        let ridge = (angle * 4.).cos() + 0.36 * (angle * 3. - h).cos();
+        let p = center + radial * (r * (1. + amp * ridge));
+        let axis = next - prev + radial * (r1 - r0);
+        let n = (tangent.cross(axis).normalize() + tangent * (4. * angle).sin() * amp).normalize();
+        let uv = vec2(j as f32 / sides as f32 * pitch + phase, phase - h / grain);
+        let moss = (1. - h * 0.79).max(0.)
+            * (0.28 + 0.62 * wet)
+            * (0.62 + 0.36 * sn + 0.12 * ridge).clamp(0., 1.);
+        let tone =
+            bark.lerp(ink(0x586235), moss) * (1. + 0.065 * ridge - 0.56 * (1. - h * 1.52).max(0.));
+        (p, n, uv, tone)
+    };
+    for j in 0..sides {
+        let mut lower = [sample_ring(0, j), sample_ring(0, j + 1)];
+        for i in 1..path.len() {
+            let upper = [sample_ring(i, j), sample_ring(i, j + 1)];
+            let panel = [lower[0], lower[1], upper[1], upper[0]];
+            m.square(
+                Bark,
+                panel.map(|v| v.0),
+                panel.map(|v| v.1),
+                panel.map(|v| v.2),
+                panel.map(|v| v.3),
+            );
+            // Dark horizontal lenticels across the lighter birch bark.
+            // Place them on a single triangle to follow its actual slope.
+            if near && kind == Species::Birch && i > 1 {
+                let mut rng = Rng(hash(key ^ (i * 517 + j * 53) as u64));
+                let a = panel[0].0 + panel[0].1 * 0.002;
+                let vertical = panel[2].0 - panel[1].0;
+                let across = panel[1].0 - panel[0].0;
+                for _ in 0..2 {
+                    let y = rng.range(0.05, 0.56);
+                    let start = a + across * (y + 0.042) + vertical * y;
+                    let end = start + across * (0.91 - y) * rng.range(0.39, 1.);
+                    let lip = Vec3::Y * rng.range(0.003, 0.014);
+                    m.quad(
+                        Bark,
+                        [start, end, end + lip * 0.39, start + lip],
+                        bark * 0.29,
+                    );
+                }
+            }
+            lower = upper;
+        }
     }
 }
 
@@ -220,6 +309,42 @@ fn buttress(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn fluted_stem_keeps_breast_ring_and_smooth_seams() {
+        use bevy::mesh::VertexAttributeValues::Float32x3;
+        let path = [
+            (Vec3::ZERO, 0.38),
+            (vec3(0.02, 0.32, 0.), 0.27),
+            (vec3(0.03, 1.3, 0.16), 0.21),
+            (vec3(0.07, 2., 0.26), 0.18),
+            (vec3(0.17, 2.6, 0.33), 0.15),
+        ];
+        for (detail, sides) in [(Detail::Near, 12), (Detail::Middle, 6)] {
+            let mut m = Canvas::default();
+            stem(&mut m, path, Species::Oak, ink(0x685236), 0.8, detail, 826);
+            let parts = m.bake();
+            let mesh = &parts[0].1;
+            let Some(Float32x3(p)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION) else {
+                unreachable!()
+            };
+            let Some(Float32x3(n)) = mesh.attribute(Mesh::ATTRIBUTE_NORMAL) else {
+                unreachable!()
+            };
+            assert_eq!(p.len(), sides * 16);
+            for j in 0..sides {
+                let radius = Vec3::from(p[j * 16 + 8]).distance(path[2].0);
+                assert!((radius - path[2].1).abs() < 1e-6);
+                for ring in 0..4 {
+                    let a = j * 16 + ring * 4 + 1;
+                    let b = (j + 1) % sides * 16 + ring * 4;
+                    assert_eq!(p[a], p[b]);
+                    assert_eq!(n[a], n[b]);
+                    assert!(Vec3::from(n[a]).is_normalized());
+                }
+            }
+        }
+    }
+
     #[test]
     fn competition_deflects_crowns_and_never_shortens_the_leader() {
         let mut b = Stand {

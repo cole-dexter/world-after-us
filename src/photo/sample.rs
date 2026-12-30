@@ -68,9 +68,10 @@ impl Sampler {
     }
     #[inline]
     pub fn draw(&mut self) -> f32 {
-        // Shift independent, irrational rotations for the lobe selector,
-        // rear leaf scattering and Russian roulette. Avoid using the same
-        // first Sobol coordinate for film coverage and a material decision.
+        // Stratify the first material choice independently per pixel.
+        // Short prefixes of an additive sequence can miss one lobe for
+        // multiple paths. Subsequent choices retain independent rotations
+        // so two successive panes do not always take the same branch.
         const WEYL: [u32; 8] = [
             0x243f6a89, 0x6a09e667, 0xbb67ae85, 0x3c6ef373, 0xa54ff53b, 0x510e527f, 0x9b05688d,
             0x1f83d9ab,
@@ -78,6 +79,11 @@ impl Sampler {
         let k = self.state;
         self.state += 1;
         let shift = hash(self.pixel ^ k.wrapping_add(0x65afcd13));
+        if k == 0 {
+            let mut i = self.index.reverse_bits();
+            i ^= i.wrapping_mul(shift & 0xffff_fffe);
+            return scramble(i.reverse_bits(), shift);
+        }
         let u = shift.wrapping_add(self.index.wrapping_mul(WEYL[k as usize % WEYL.len()]));
         (u >> 8) as f32 * (1. / 16777216.)
     }
@@ -98,6 +104,20 @@ pub(super) fn hemisphere(disk: Vec2, n: Vec3) -> Vec3 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn first_lobe_covers_each_stratum_even_at_low_sample_counts() {
+        for k in [2, 4, 8, 16, 32] {
+            for id in 0..92 {
+                let mut seen = 0_u32;
+                for j in 0..k {
+                    let mut rng = Sampler::new(id, j);
+                    let _film = rng.pair();
+                    seen |= 1 << ((rng.draw() * k as f32) as u32);
+                }
+                assert_eq!(seen.count_ones(), k);
+            }
+        }
+    }
     #[test]
     fn scramble_preserves_stratification_for_each_sample_prefix() {
         for seed in 0..21 {

@@ -1,5 +1,6 @@
 //! Reusable crown and trunk meshes, undergrowth and climbing plants.
 mod fallen;
+mod marsh;
 mod stand;
 mod wood;
 use super::{
@@ -127,32 +128,35 @@ fn spray(
     tone: Vec3,
     rng: &mut Rng,
     detail: Detail,
+    primary: bool,
 ) {
     let near = detail == Detail::Near;
     let (count, scale) = match detail {
-        Detail::Near => (5, 0.73),
-        Detail::Middle => (4, 0.95),
-        Detail::Far => (2, 1.46),
+        Detail::Near => (if primary { 4 } else { 3 }, 0.75),
+        Detail::Middle => (3, 0.96),
+        Detail::Far => (if primary { 2 } else { 1 }, 1.52),
     };
     let heading = rng.range(0., TAU);
     for k in 0..count {
         let (s, c) = (heading + k as f32 * 2.4 + rng.range(-0.25, 0.25)).sin_cos();
-        let face = (vec3(s, 0., c) + out * 0.28).normalize();
+        let face = (vec3(s, 0., c) + out * 0.37).normalize();
         let angle = match variety {
-            2 => rng.range(-0.41, 0.42),
-            3 => rng.range(0.32, 1.24),
-            4 => rng.range(-1.14, 0.57),
+            1 => rng.range(-0.21, 1.22),
+            2 => rng.range(-0.28, 0.41),
+            3 => rng.range(-0.64, 0.85),
+            4 => rng.range(-1.43, -0.39),
             _ => rng.range(-0.66, 1.01),
         };
         let (sin, cos) = angle.sin_cos();
         let axis = Vec3::Y * sin + face * cos;
         let lateral = Vec3::Y.cross(face);
-        let (sr, cr) = rng.range(-1.34, 1.34).sin_cos();
+        let roll = if variety == 2 { 0.79 } else { 1.34 };
+        let (sr, cr) = rng.range(-roll, roll).sin_cos();
         let across = lateral * cr + axis.cross(lateral) * sr;
         let w = size.x * scale * rng.range(0.82, 1.13);
         let h = size.y * scale * rng.range(0.84, 1.12);
         let base = tip - axis * h * if near { 0.034 } else { 0.28 };
-        let bend = Vec3::Y * h * rng.range(0.055, 0.17);
+        let bend = Vec3::Y * h * rng.range(0.055, if variety == 4 { 0.26 } else { 0.17 });
         let slot = match variety {
             2 => 2,
             4 => 1,
@@ -160,7 +164,10 @@ fn spray(
             _ if rng.f() < 0.28 => 3,
             _ => 0,
         };
-        let uv = stamp(slot, 2);
+        let mut uv = stamp(slot, 2);
+        if rng.f() < 0.5 {
+            uv = [uv[1], uv[0], uv[3], uv[2]];
+        }
         let color = tone * rng.range(0.9, 1.08);
         let tip = base + axis * h + lateral * rng.range(-0.14, 0.14) * w;
         let twist = axis.cross(across) * rng.range(-0.38, 0.38);
@@ -211,7 +218,6 @@ pub fn prototype(id: usize, detail: Detail) -> Vec<(Finish, Mesh)> {
         3 => (0x988779, 0x9fae56, 11.8, 1.6, 2.02),
         _ => (0x544534, 0x708f52, 8.6, 3.17, 1.54),
     };
-    let evergreen = variety == 2;
     let mut wood_mesh = wood::Wood::default();
     let bark = ink(wood);
     let tint = ink(leaf);
@@ -255,47 +261,73 @@ pub fn prototype(id: usize, detail: Detail) -> Vec<(Finish, Mesh)> {
     }
 
     // Keep each limb's layout stable when detail levels drop twigs or
-    // consolidate foliage. Only the detail of the shared meshes changes.
+    // consolidate foliage. The pine carries four whorls, maple pairs
+    // diverge on opposite sides, the other three taxa branch alternately.
     for j in 0_u64..12 {
         let mut rng = Rng(hash(seed ^ ((j + 1) * 719)));
-        let t = j as f32 / 11.;
-        let (s, c) = (j as f32 * 2.39996 + rng.range(-0.37, 0.37)).sin_cos();
+        let whorl = match variety {
+            1 => 2,
+            2 => 3,
+            _ => 1,
+        };
+        let tier = (j / whorl) as f32;
+        let t = tier / (12 / whorl - 1) as f32;
+        let turn = tier * 2.39996 + TAU * (j % whorl) as f32 / whorl as f32;
+        let (s, c) = (turn + rng.range(-0.37, 0.37)).sin_cos();
         let out = vec3(s, 0., c);
         let side = Vec3::Y.cross(out);
-        let f = 2.51 + t * 3.02 + rng.range(-0.16, 0.16);
+        let jitter = if whorl == 1 { 0.16 } else { 0.052 };
+        let f = 2.51 + t * 3.02 + rng.range(-jitter, jitter);
         let i = f as usize;
         let start = axis[i].lerp(axis[i + 1], f.fract());
-        let taper = if evergreen {
-            1. - 0.92 * t
-        } else {
-            1. - 0.84 * t * t
+        let taper = match variety {
+            1 => 0.79 + 0.44 * t - 0.95 * t * t,
+            2 => 1. - 0.84 * t,
+            3 => 0.84 + 0.16 * t - 0.72 * t.powi(3),
+            _ => 1. - 0.84 * t * t,
         };
         let reach = spread * taper * rng.range(0.73, 1.12);
         let rise = (lift * rng.range(0.67, 1.28)).min(height - start.y);
+        // Willow and birch arch before sagging at the outer forks. Oak
+        // elbows turn back across the previous growth axis.
+        let (bow, kink) = match variety {
+            0 => (-0.09, 0.26),
+            1 => (0.07, 0.12),
+            2 => (-0.14, 0.08),
+            3 => (0.19, 0.17),
+            _ => (0.33, 0.12),
+        };
+        let curve = rng.range(-kink, kink);
         let elbow = start
             + out * (reach * 0.39)
-            + Vec3::Y * (rise * 0.55)
-            + side * reach * rng.range(-0.17, 0.17);
+            + Vec3::Y * (rise * 0.55 + bow * reach)
+            + side * reach * curve;
         let wrist = start
             + out * (reach * 0.72)
-            + Vec3::Y * (rise * 0.69)
-            + side * reach * rng.range(-0.19, 0.19);
+            + Vec3::Y * (rise * 0.78 + bow * reach * 0.93)
+            + side * reach * (rng.range(-0.09, 0.09) - curve * 0.36);
         let tip = start + out * reach + Vec3::Y * rise;
-        let r = girth * (0.12 - t * 0.073);
+        // Split a tier's cross section between opposite limbs or whorls.
+        // Keep the leader heavier than the branches, especially in winter.
+        let r = girth * (0.079 - t * 0.049) / (whorl as f32).sqrt();
         if near {
             wood_mesh.limb(
                 &[
                     (start, r),
                     (elbow, r * 0.71),
                     (wrist, r * 0.39),
-                    (tip, 0.012),
+                    (tip, (r * 0.26).min(0.012)),
                 ],
                 6,
                 bark,
             );
         } else if !far {
-            wood_mesh.limb(&[(start, r), (elbow, r * 0.71), (tip, 0.016)], 4, bark);
-        } else if !evergreen && j.is_multiple_of(2) {
+            wood_mesh.limb(
+                &[(start, r), (elbow, r * 0.71), (tip, (r * 0.32).min(0.016))],
+                4,
+                bark,
+            );
+        } else {
             // Retain the silhouette when winter strips distant leaves.
             wood_mesh.limb(&[(start, r), (tip, 0.)], 3, bark);
         }
@@ -326,10 +358,10 @@ pub fn prototype(id: usize, detail: Detail) -> Vec<(Finish, Mesh)> {
                     + side * sign * size.x * twig.range(0.27, 0.54)
                     + out * (reach * twig.range(0.04, 0.3))
                     + Vec3::Y * dy * size.y;
-                wood_mesh.limb(&[(a, r * 0.42), (b, 0.011)], 3, bark);
+                wood_mesh.limb(&[(a, r * 0.42), (b, (r * 0.21).min(0.011))], 3, bark);
                 b
             };
-            if !evergreen && !far {
+            if !far {
                 // Isolate woody detail from the established spray RNG. Keep
                 // the same leader on both sides of the near / middle boundary.
                 let origin = if k == 1 { elbow } else { wrist };
@@ -339,7 +371,10 @@ pub fn prototype(id: usize, detail: Detail) -> Vec<(Finish, Mesh)> {
                 wood_mesh.shoot(end, heading, variety, laterals, &mut buds);
             }
             let tone = tint * (0.81 + t * 0.45) * twig.range(0.79, 1.16);
-            spray(&mut m, end, out, size, variety, tone, &mut twig, detail);
+            let primary = if far { j.is_multiple_of(3) } else { k < 2 };
+            spray(
+                &mut m, end, out, size, variety, tone, &mut twig, detail, primary,
+            );
         }
     }
     let mut parts = m.bake();
@@ -389,11 +424,17 @@ fn fronds(m: &mut Canvas, p: Vec3, h: f32, rng: &mut Rng, kind: usize, shade: Ve
             top - (across + twist) * w * 0.53,
         ];
         let normals = v.map(|point| (Vec3::Y * h + (point - p) + face * h * 0.35).normalize());
+        let uv = stamp(kind, 2);
+        let flip = local.f() < 0.5;
         m.square(
             Herb,
             v,
             normals,
-            stamp(kind, 2),
+            if flip {
+                [uv[1], uv[0], uv[3], uv[2]]
+            } else {
+                uv
+            },
             [col * 0.28, col * 0.39, col * 1.39, col * 1.49],
         );
     }
@@ -426,6 +467,9 @@ fn sedge(m: &mut Canvas, p: Vec3, h: f32, rng: &mut Rng, tint: Vec3) {
 }
 
 pub fn understory(m: &mut Canvas, s: Scene) {
+    let weather = s.state.weather();
+    let day = (weather.month * 30 + weather.date as usize - 1) as f32;
+    let strata = s.state.version >= district::STRATA;
     for &i in &s.map.chunks[s.block] {
         let site = s.map.sites[i];
         let cell = s.state.cells[i];
@@ -444,10 +488,16 @@ pub fn understory(m: &mut Canvas, s: Scene) {
             site.surface.height() + lift,
             z.clamp(-district::HALF_Z + 1.35, district::HALF_Z - 1.35),
         );
+        let mut marsh_cover = 0.;
         if s.state.version >= district::STRATA {
             let p = root(i, site);
             let anchor = p.with_y(super::terrain::datum(s.map, s.state, p.x, p.z, p.y));
             fallen::remnant(m, s, i, anchor);
+            let marsh = &s.state.land.bed[i].marsh;
+            marsh_cover = marsh.cover();
+            if marsh_cover > 0. {
+                marsh::patch(m, s, i, center, rim, day);
+            }
         } else if cell.cohort.deadwood > 0. {
             fallen::nurse_log(m, s, i, root(i, site) + Vec3::Y * lift);
         }
@@ -458,7 +508,8 @@ pub fn understory(m: &mut Canvas, s: Scene) {
         let garden = site.surface == Surface::Garden;
         let pit = site.surface == Surface::Planter;
         let salt = s.state.land.bed.get(i).map_or(0., |b| b.brine);
-        let strength = (cell.grass * 1.14 + cell.scrub * 0.99 + cell.litter * 0.45).min(1.);
+        let strength = (cell.grass * 1.14 + cell.scrub * 0.99 + cell.litter * 0.45).min(1.)
+            * (1. - marsh_cover);
         let cover = if rim {
             0.83
         } else if pit {
@@ -472,7 +523,13 @@ pub fn understory(m: &mut Canvas, s: Scene) {
         let dry = vec3(1.16, 0.98, 0.77);
         let grass_tint = shade.lerp(dry, cell.litter * (1. - cell.wet));
         if strength > 0.1 && salt < 0.38 && (!garden || !s.far()) && !rim {
-            for _ in 0..(if s.near() { 5 } else { 2 }) {
+            let sheets = match (strata, s.detail) {
+                (true, Detail::Near) => 3,
+                (true, Detail::Far) => 1,
+                (false, Detail::Near) => 5,
+                _ => 2,
+            };
+            for _ in 0..sheets {
                 let p = center
                     + rng.dir() * rng.range(0., cover * 0.85)
                     + Vec3::Y * rng.range(0.02, 0.033);
@@ -497,7 +554,14 @@ pub fn understory(m: &mut Canvas, s: Scene) {
         if s.near() && !pit && !rim {
             m.deadwood(center, site.key, cell.litter, cell.wet);
         }
-        let count = if s.near() { 64. } else { 12. };
+        let count = match (strata, s.near()) {
+            (true, true) => 48.,
+            (true, false) => 10.,
+            (false, true) => 64.,
+            _ => 12.,
+        };
+        let peak = 134. + sample(site.key ^ 1903) * 89.;
+        let blossom = (1. - ((day - peak) / 57.).powi(2)).max(0.);
         for n in 0..(count * strength) as usize {
             // Give each tuft its own random stream, so new flowers never
             // move the other plants when a threshold or a LOD changes.
@@ -506,10 +570,18 @@ pub fn understory(m: &mut Canvas, s: Scene) {
             if !s.state.land.bed.is_empty() {
                 p.y = super::terrain::datum(s.map, s.state, p.x, p.z, site.surface.height()) + 0.02;
             }
-            let shrub = rng.f() < cell.scrub * 0.28;
+            // Patch-scale colour, species and stature. Groups of ferns
+            // follow damp litter and nurse logs through cell boundaries.
+            let patch = if strata {
+                super::headlands::noise(p.xz() * 0.63 + vec2(8.11, 31.7)) - 0.5
+            } else {
+                0.
+            };
+            let shrub = rng.f() < cell.scrub * (0.28 + patch * 0.62);
             let kind = if shrub {
                 1
-            } else if rng.f() < 0.13 + cell.wet * 0.21 + cell.cohort.deadwood * 0.39 {
+            } else if rng.f() < 0.13 + cell.wet * 0.21 + cell.cohort.deadwood * 0.39 - patch * 0.48
+            {
                 2
             } else {
                 0
@@ -519,22 +591,32 @@ pub fn understory(m: &mut Canvas, s: Scene) {
             } else {
                 rng.range(0.18, 0.69) * (0.48 + cell.grass) * (0.58 + depth.min(1.) * 0.49)
             };
+            let h = if strata {
+                let annual = if shrub { 0.17 } else { 0.43 };
+                h * (1. - annual * (1. - weather.summer)) * (1. + 0.71 * patch) * (1. - salt * 0.49)
+            } else {
+                h
+            };
+            let tone = if kind == 0 { grass_tint } else { shade };
             fronds(
                 m,
                 p,
                 h,
                 &mut rng,
                 kind,
-                if kind == 0 { grass_tint } else { shade },
+                tone * (Vec3::ONE + patch * vec3(0.47, 0.14, -0.28)),
             );
             if s.near() && h > 0.24 {
-                m.shade(p + Vec3::Y * 0.022, h * 1.43, h * 1.31, 0.44);
+                if !strata || shrub || n.is_multiple_of(3) {
+                    m.shade(p + Vec3::Y * 0.022, h * 1.43, h * 1.31, 0.44);
+                }
                 if kind == 0 && n.is_multiple_of(7) {
                     let mut blades = Rng(hash(rng.0 ^ 9041));
                     sedge(m, p, h, &mut blades, grass_tint * ink(0x859549));
                 }
             }
-            if s.near() && salt < 0.25 && rng.f() < 0.059 && !shrub {
+            let bloom = if strata { 0.091 * blossom } else { 0.059 };
+            if s.near() && salt < 0.25 && rng.f() < bloom && !shrub {
                 let petals = 1.31
                     * rgb(
                         &[0xffc33c, 0xffe668, 0xfef5dd, 0xd3b6df, 0xf4a459],
@@ -602,28 +684,45 @@ pub fn ivy(m: &mut Canvas, w: f32, h: f32, cover: f32, key: u64, near: bool) {
     for v in 0..vines {
         let mut rng = Rng(hash(key ^ (v as u64 * 212)));
         let up = v % 3 != 1;
-        let anchor = rng.range(-0.48, 0.48) * w;
-        let length = (h * rng.range(0.56, 1.39) * cover).min(h);
+        let anchor = rng.range(-0.45, 0.45) * w;
+        // Young runners emerge progressively from the wall foot or cornice.
+        // Extending a vine leaves its earlier attachment points in place.
+        let growth = (cover - (v as f32 / 7.) * 0.81).max(0.);
+        let length = (h * rng.range(0.71, 1.64) * growth).min(h);
         let phase = rng.f() * TAU;
-        let frequency = rng.range(0.7, 1.9);
-        let tint = rgb(&[0x557435, 0x708c40, 0x476932, 0x709055], rng.0);
+        let frequency = rng.range(0.37, 0.97);
+        let reach = rng.range(0.11, 0.26) * w;
+        let tint = rgb(&[0x526d35, 0x698842, 0x476932, 0x648150], rng.0);
         let point = |d: f32| {
             let y = if up { d + 0.08 } else { h - d };
-            let x = anchor + 0.39 * (phase + d * frequency).sin() + 0.078 * (d * 4.21).cos();
-            let z = if y < 3.36 { 0.57 } else { 0.31 };
-            vec3(x, y, z + 0.046 * (d * 1.91 + phase).sin())
+            let x = anchor + reach * (phase + d * frequency).sin() + 0.13 * (d * 3.41).cos();
+            let z = if y < 3.36 { 0.49 } else { 0.23 };
+            vec3(
+                x.clamp(-0.48 * w, 0.48 * w),
+                y,
+                z + 0.06 * (d * 1.91 + phase).sin(),
+            )
         };
         let mut p = point(0.);
-        let count = (length / if near { 0.52 } else { 1.08 }).ceil() as usize;
+        let step = if near { 0.48 } else { 0.96 };
+        let count = (length / step).ceil() as usize;
         for j in 0..count {
-            let t = (j + 1) as f32 / count as f32;
-            let q = point(length * t);
-            let size = rng.range(0.87, 1.71) * (0.6 + 0.65 * cover) * (1. - 0.43 * t);
+            let d = (step * (j + 1) as f32).min(length);
+            let t = d / length;
+            let q = point(d);
+            let mut rng = Rng(hash(rng.0 ^ (j as u64 * if near { 73 } else { 146 })));
+            let size = rng.range(0.69, 1.21) * (0.67 + 0.48 * cover) * (1. - 0.52 * t.powi(3));
             let col = tint * rng.range(0.74, 1.31);
             let out = vec3(1., rng.range(-0.43, 0.43), rng.range(-0.19, 0.19));
-            let y = vec3(-out.y, 1., rng.range(-0.18, 0.18));
-            let center = p.lerp(q, 0.5);
-            let sheet = points(center, out * size, y * size * 1.22);
+            let y = vec3(-out.y, 1., rng.range(-0.27, 0.21));
+            let center = p.lerp(q, 0.53);
+            let mut sheet = points(
+                center,
+                out * size,
+                y * size * if near { 1.07 } else { 1.46 },
+            );
+            sheet[0].z += 0.15 * size;
+            sheet[2].z += rng.range(0.01, 0.21) * size;
             m.square(
                 Herb,
                 sheet,
@@ -641,16 +740,26 @@ pub fn ivy(m: &mut Canvas, w: f32, h: f32, cover: f32, key: u64, near: bool) {
                     4,
                     ink(0x5a4b30),
                 );
-                let side = if j % 2 == 0 { 1. } else { -1. };
-                let stem = vec3(side * rng.range(0.32, 0.85), rng.range(-0.74, 0.39), 0.36) * size;
-                let across = vec3(-stem.y, stem.x, 0.);
-                m.square(
-                    Herb,
-                    points(center + stem * 0.5, across, stem),
-                    [vec3(0.36 * side, 0.48, 0.8); 4],
-                    stamp(2, 2),
-                    [col * 0.61, col * 0.71, col * 1.35, col * 1.24],
-                );
+                if rng.f() < 0.43 {
+                    let side = if j % 2 == 0 { 1. } else { -1. };
+                    let mut tip = center;
+                    let run = rng.range(0.27, 0.56) * size;
+                    let incline = rng.range(-0.075, 0.21);
+                    for k in 0..=usize::from(rng.f() < 0.48) {
+                        let next = tip + vec3(side * run, incline - k as f32 * 0.34, 0.085);
+                        m.tube(Bark, tip, next, 0.012, 0.009, 3, ink(0x5a4b30));
+                        let width = size * (0.76 - 0.18 * k as f32);
+                        let sheet = points(next, out * width, y * width);
+                        m.square(
+                            Herb,
+                            sheet,
+                            sheet.map(|r| (vec3(0.23 * side, 0.45, 0.81) + r - next).normalize()),
+                            stamp(3, 2),
+                            [col * 0.6, col * 0.73, col * 1.28, col * 1.18],
+                        );
+                        tip = next;
+                    }
+                }
             }
             p = q;
         }
@@ -682,7 +791,14 @@ mod tests {
                     panic!("missing bark normals");
                 };
                 assert!(normals.iter().all(|n| Vec3::from_array(*n).is_normalized()));
-                assert!(meshes.iter().any(|(finish, _)| *finish == leaves));
+                let cards = &meshes
+                    .iter()
+                    .find(|(finish, _)| *finish == leaves)
+                    .unwrap()
+                    .1;
+                // Count the extra strip of curved sprays too. Keep masked
+                // geometry bounded independently of the winter skeleton.
+                assert!(cards.count_vertices() <= [864, 288, 64][detail as usize]);
                 assert!(
                     meshes
                         .iter()

@@ -69,6 +69,47 @@ pub(super) fn piers(m: &mut Canvas, wall: &Wall, base: f32, top: f32) {
     }
 }
 
+/// Segmental hoods over piano nobile windows. The centre voussoir
+/// projects further than the flanking stones. Local mortar loss opens the
+/// joints before individual pieces of the hood fall.
+pub(super) fn pediment(m: &mut Canvas, wall: &Wall, head: Vec3, width: f32, key: u64) {
+    let level = (head.y / F) as usize;
+    let deck = wall.b.weathering.decks[level];
+    let damage = (0.49 * wall.b.weathering.mortar + 0.31 * wall.b.spall + 0.2 * deck.joint).min(1.);
+    let trim = wall.front.trim.lerp(ink(0x9a7755), deck.damp * 0.4);
+    let edge = |t: f32, lift: f32| {
+        let x = t * (width * 0.5 + 0.17 + 0.075 * lift);
+        let y = 0.164 + 0.164 * (1. - t * t) + 0.12 * lift;
+        head + vec3(x, y, 0.)
+    };
+    for j in 0..9 {
+        let id = hash(key ^ (1248 + j));
+        if damage > 0.34 + 0.59 * sample(id) {
+            continue;
+        }
+        let t = (j as f32 - 4.) / 4.5;
+        let half = 0.109 - damage * 0.015;
+        let reach = if j == 4 { 0.274 } else { 0.209 };
+        let front = Vec3::Z * (reach - 0.07 * sample(id ^ 238) * damage);
+        let a = edge(t - half, 0.);
+        let b = edge(t + half, 0.);
+        let c = edge(t + half, 1.);
+        let d = edge(t - half, 1.);
+        let col = trim * (0.78 + 0.29 * sample(id ^ 643));
+        m.gradient(
+            Stone,
+            [a + front, b + front, c + front, d + front],
+            [col * 0.68, col * 0.74, col, col],
+        );
+        m.quad(Stone, [a, b, b + front, a + front], col * 0.71);
+        m.quad(Stone, [d + front, c + front, c, d], col);
+        if damage > 0.18 || j == 0 || j == 4 || j == 8 {
+            m.quad(Stone, [a, a + front, d + front, d], col * 0.82);
+            m.quad(Stone, [b + front, b, c, c + front], col * 0.73);
+        }
+    }
+}
+
 /// Carved brackets carry the projecting slabs. Their broken noses expose
 /// more of the shaded soffit as the masonry flakes away.
 pub(super) fn corbels(m: &mut Canvas, wall: &Wall, x: f32, y: f32, span: f32, key: u64) {

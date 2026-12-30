@@ -80,11 +80,11 @@ pub(crate) fn coating(
         }
         Pond => {
             surface.base_color_texture = Some(images.add(ground_cover()));
-            surface.normal_map_texture = Some(images.add(surface_maps(Water).1));
             surface.alpha_mode = AlphaMode::Blend;
             surface.perceptual_roughness = 0.14;
-            surface.metallic = 0.12;
-            surface.reflectance = 0.65;
+            surface.metallic = 0.;
+            surface.reflectance = 0.357;
+            surface.ior = 1.333;
         }
         Snow => {
             surface.base_color_texture = Some(images.add(ground_cover()));
@@ -233,10 +233,13 @@ fn surface_maps(kind: Finish) -> (Image, Image) {
             let wear = noise(p, 128);
             let (value, height) = match kind {
                 Water => {
-                    let riffle = noise(vec2(p.x, p.y * 5.), 19);
+                    // Low's static fallback. Integer oblique axes tile
+                    // exactly, with no preferred texture row or column.
+                    let bent = vec2(p.x + p.y, 1. + 2. * p.y - p.x);
+                    let cross = vec2(2. * p.x + p.y, p.x + 2. * p.y);
                     (
-                        0.87 + 0.18 * spots,
-                        0.11 * riffle + 0.14 * noise(p, 30) + grain * 0.018,
+                        0.951 + 0.068 * spots,
+                        0.056 * noise(bent, 27) + 0.046 * noise(cross, 39),
                     )
                 }
                 Metal => {

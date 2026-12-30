@@ -48,15 +48,17 @@ fn section(s: Scene, i: usize, c: &Cell) -> [Sample; COUNT] {
         let z = z + offset(n / N);
         s.state.land.elevation(x, z) + super::datum(s.map, s.state, x, z, floor)
     });
-    // depths() returns signed differences from a common stage; that
-    // arbitrary constant cancels when solving for the new stage.
-    let bed = std::array::from_fn(|j| ground[j] - hydraulic[j] * 0.001);
+    // depths() includes an arbitrary stage. Remove that offset so
+    // pavement microrelief has zero mean relative to visible grade.
+    // The free surface is horizontal even above a deep drain sump.
+    let mean = hydraulic.iter().sum::<f32>() / COUNT as f32;
+    let bed = std::array::from_fn(|j| ground[j] - (hydraulic[j] - mean) * 0.001);
     let stage = fill(bed, c.pool);
     std::array::from_fn(|j| {
         let mm = (stage - bed[j]) * 1000.;
         Sample {
             mm,
-            head: ground[j] + mm * 0.001,
+            head: stage,
             mud,
         }
     })
@@ -130,7 +132,12 @@ pub(in crate::world) fn build(m: &mut Canvas, cells: &[Cell], s: Scene, when: u6
                 s.map.sites[index(p.x, p.y)].surface.height(),
             ) + s.state.land.elevation(p.x, p.y);
             let plane = if wet > 0. {
-                (head / wet).max(floor)
+                let level = head / wet;
+                // Fade across a shallow lip. A submerged neighbouring
+                // half-tile cannot pull a reflective sheet up a dry kerb.
+                let lip = ((floor - level - 0.003) / 0.022).clamp(0., 1.);
+                opacity *= 1. - lip * lip * (3. - 2. * lip);
+                level.max(floor)
             } else {
                 floor
             };
@@ -170,6 +177,27 @@ mod tests {
         let h = fill(bed, 3.);
         assert!(h > bed[0] && h < bed[7]);
     }
+    #[test]
+    fn a_sloping_damaged_basin_has_one_free_surface_and_the_original_volume() {
+        let mut t = district::Timeline::new(1979);
+        let id = index(0., 0.);
+        t.now.cells[id].pool = 12.;
+        t.now.cells[id].damage = 0.86;
+        t.now.cells[id].roots = 0.72;
+        t.now.land.bed[id + 1].rise_m = 0.14;
+        let s = Scene {
+            block: district::block_at(0., 0.),
+            detail: crate::world::Detail::Near,
+            map: &t.map,
+            state: &t.now,
+        };
+        let levels = section(s, id, &t.now.cells[id]);
+        let volume = levels.iter().map(|v| v.mm.max(0.)).sum::<f32>() / COUNT as f32;
+        assert!((volume - 12.).abs() < 0.0002);
+        assert!(levels.iter().any(|v| v.mm < 0.));
+        assert!(levels.iter().all(|v| v.head == levels[0].head));
+    }
+
     #[test]
     fn adjacent_blocks_share_the_same_wet_edge() {
         use bevy::mesh::VertexAttributeValues;

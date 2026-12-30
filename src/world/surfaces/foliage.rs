@@ -313,16 +313,18 @@ impl Brush {
         } else {
             Vec2::splat(256.)
         };
-        for j in 0..19 {
-            let (s, c) = (TAU * j as f32 / 19.).sin_cos();
+        let shoots = if bush { 17 } else { 12 };
+        for j in 0..shoots {
+            let (s, c) = (TAU * j as f32 / shoots as f32).sin_cos();
             let b = if bush {
                 vec2(rng.range(87., 425.), rng.range(63., 344.))
             } else {
-                root + vec2(c, s) * rng.range(116., 200.)
+                root + vec2(c, s) * rng.range(72., 208.)
             };
             self.stem(root, b, 2.74, 119.);
-            for k in 1..=5 {
-                let p = root.lerp(b, k as f32 / 5.);
+            let forks = if bush { 5 } else { 4 };
+            for k in 1..=forks {
+                let p = root.lerp(b, k as f32 / forks as f32);
                 let (s, c) = rng.range(0., TAU).sin_cos();
                 let q = (p + vec2(c, s) * 79.).clamp(Vec2::splat(52.), Vec2::splat(460.));
                 self.twig(rng, p, q, 4, 184., samples);

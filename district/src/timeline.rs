@@ -5,7 +5,8 @@ use std::sync::Arc;
 pub const CYCLE_VERSION: u32 = 6;
 /// The 7/8 preview archives have separate numerical histories.
 pub const STRATA: u32 = 9;
-pub const SNAPSHOT_VERSION: u32 = STRATA;
+pub const MARSH_VERSION: u32 = 10;
+pub const SNAPSHOT_VERSION: u32 = MARSH_VERSION;
 pub const STORM_VERSION: u32 = 5;
 const DECAY_VERSION: u32 = 4;
 const SNOW_VERSION: u32 = 3;
@@ -62,6 +63,7 @@ impl Snapshot {
                 | DECAY_VERSION
                 | STORM_VERSION
                 | CYCLE_VERSION
+                | STRATA
                 | SNAPSHOT_VERSION
         ) {
             return Err("Unsupported snapshot version");
@@ -69,6 +71,7 @@ impl Snapshot {
         if (self.version < CYCLE_VERSION && self.climate == Climate::Historical)
             || (self.version < STORM_VERSION && self.climate != Climate::Bellwater)
             || self.trial > TRIALS
+            || (self.version < MARSH_VERSION && self.trial > 16)
             || (self.version < STRATA
                 && (self.trial != 0
                     || !self.land.bed.is_empty()
@@ -260,9 +263,8 @@ impl Timeline {
     pub fn load(mut snapshot: Snapshot) -> Result<Self, &'static str> {
         let version = match snapshot.version {
             1 | LEGACY_VERSION => LEGACY_VERSION,
-            SNOW_VERSION | DECAY_VERSION | STORM_VERSION | CYCLE_VERSION | SNAPSHOT_VERSION => {
-                snapshot.version
-            }
+            SNOW_VERSION | DECAY_VERSION | STORM_VERSION | CYCLE_VERSION | STRATA
+            | SNAPSHOT_VERSION => snapshot.version,
             _ => return Err("Unsupported snapshot version"),
         };
         // A cold rewind must use the same hydrology as the loaded state.
@@ -473,6 +475,11 @@ impl Timeline {
                 );
                 if strata {
                     land::forest_month(&self.map, now, &self.previous, climate, params);
+                    if now.version >= MARSH_VERSION
+                        && (scenario.has_gauge() || scenario == Climate::Exposed)
+                    {
+                        land::marsh_month(sites, now, climate, params, &mut self.terrain.deposit);
+                    }
                 }
                 // A fresh collapse gets zero exposure in its first frame.
                 decay::advance(&self.map, now, climate, sites);

@@ -185,6 +185,18 @@ pub fn read(s: &Session, target: Focus, page: usize) -> Panel {
             ],
             "Sea access needs a continuous low path. Seepage covers five days. Rain pools preview this storm.",
         ),
+        4 if !basic && (bed.marsh.hydroperiod > 0.001 || bed.marsh.sediment_mm > 0.1) => chart(
+            "Tidal meadow",
+            [
+                ("Time flooded", pct(bed.marsh.hydroperiod)),
+                ("Tall cordgrass", pct(bed.marsh.tall)),
+                ("Short meadow", pct(bed.marsh.short)),
+                ("Tidal deposit", mm(bed.marsh.sediment_mm as f32)),
+                ("Scour loss", mm(bed.marsh.exported_mm as f32)),
+                ("Wave shelter", pct(1. - bed.marsh.shelter())),
+            ],
+            "Growing months count more. Flooding brings sediment. Stems slow erosion, raising the bed until the tide reaches it less often.",
+        ),
         4 if !basic && cell.tree > 0. => chart(
             "Living stand",
             [

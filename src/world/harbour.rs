@@ -45,8 +45,8 @@ pub fn build(m: &mut Canvas, afloat: &mut Canvas, state: &district::Snapshot) ->
             if usable > 0.5 {
                 m.block(
                     Stone,
-                    vec3(usable * 0.5, -0.41, 0.),
-                    vec3(usable, 0.67, width),
+                    vec3(usable * 0.5, -0.385, 0.),
+                    vec3(usable, 0.55, width - 0.18),
                     tar,
                 );
             }
@@ -58,22 +58,25 @@ pub fn build(m: &mut Canvas, afloat: &mut Canvas, state: &district::Snapshot) ->
                     continue;
                 }
                 let tint = col * brightness * (1. - decay * 0.38);
-                let plank = points(
-                    vec3(x, -0.069, 0.),
-                    Vec3::X * 0.485,
-                    Vec3::NEG_Z * (width - 0.16),
-                );
-                m.gradient(Stone, plank, [tint * 0.77, tint * 0.82, tint, tint * 0.94]);
+                board(m, x, width, tint, decay, rng.0);
             }
             for sign in [-1., 1.] {
                 let z = width * 0.5 * sign;
                 if usable > 0.5 {
-                    m.block(
-                        Stone,
-                        vec3(usable * 0.5, -0.12, z),
-                        vec3(usable, 0.28, 0.29),
-                        ink(0x875d42),
-                    );
+                    // Timber waler above a steel channel, recessed web in shadow.
+                    for (h, depth, thickness, col) in [
+                        (-0.12, 0.29, 0.28, ink(0x875d42)),
+                        (-0.31, 0.24, 0.09, iron * 0.83),
+                        (-0.53, 0.06, 0.36, iron * 0.49),
+                        (-0.74, 0.24, 0.08, iron),
+                    ] {
+                        m.block(
+                            if h > -0.26 { Varnish } else { Metal },
+                            vec3(usable * 0.5, h, z),
+                            vec3(usable, thickness, depth),
+                            col * (1. - 0.39 * decay),
+                        );
+                    }
                 }
                 let n = (length / 4.) as i32;
                 for j in 0..=n {
@@ -87,7 +90,7 @@ pub fn build(m: &mut Canvas, afloat: &mut Canvas, state: &district::Snapshot) ->
                         continue;
                     }
                     let top = p + Vec3::Y * height;
-                    m.tube(Stone, foot, top, 0.28, 0.23, 8, tar);
+                    pile(m, p, height, decay, rng.0);
                     if !intact {
                         continue;
                     }
@@ -103,14 +106,38 @@ pub fn build(m: &mut Canvas, afloat: &mut Canvas, state: &district::Snapshot) ->
                     if j == 1 && i == 1 && sign > 0. {
                         staff(m, p, decay);
                     }
-                    if j > 0 {
-                        m.rod(
-                            Stone,
-                            foot,
-                            p - Vec3::X * length / n as f32 - Vec3::Y * 0.21,
-                            0.122,
-                            tar,
+                    let outward = Vec3::Z * sign;
+                    // Strap and coach bolt through each brace head.
+                    m.facing(p, outward, |m| {
+                        m.ledge(
+                            Metal,
+                            vec3(0., -0.36, 0.238),
+                            vec3(0.298, 0.52, 0.064),
+                            iron,
                         );
+                        for dy in [-0.21, -0.49] {
+                            let face = vec3(0., dy, 0.267);
+                            m.tube(
+                                Metal,
+                                face,
+                                face + Vec3::Z * 0.055,
+                                0.064,
+                                0.052,
+                                8,
+                                iron * 1.67,
+                            );
+                        }
+                    });
+                    if j > 0 {
+                        let span = Vec3::X * length / n as f32;
+                        let joint = p - Vec3::Y * 0.48;
+                        m.rod(Varnish, foot, joint - span, 0.122, tar);
+                        if decay < 0.23 + district::sample(rng.0) * 0.54 {
+                            // Cross behind the outside member, on the inner face of the piles.
+                            let back = outward * 0.255;
+                            m.rod(Varnish, foot - span - back, joint - back, 0.112, tar * 0.74);
+                        }
+                        m.block(Metal, joint - span * 0.5, vec3(0.067, 0.45, 0.23), iron);
                     }
                     if j % 3 == 1 {
                         if decay < 0.49 && j <= 4 {
@@ -141,7 +168,7 @@ pub fn build(m: &mut Canvas, afloat: &mut Canvas, state: &district::Snapshot) ->
                 }
                 m.local(p, Quat::from_rotation_y(angle), |m| {
                     m.block(
-                        Stone,
+                        Varnish,
                         Vec3::Y * (0.5 * h),
                         vec3(1.56, h, 1.19),
                         ink(0x9d8258),
@@ -157,6 +184,23 @@ pub fn build(m: &mut Canvas, afloat: &mut Canvas, state: &district::Snapshot) ->
                         };
                         band(0.54 * side);
                         m.facing(vec3(0., h * 0.5, 0.61 * side), Vec3::Z * side, |m| {
+                            for y in [-1., 1.] {
+                                m.ledge(
+                                    Varnish,
+                                    Vec3::Y * (y * (h * 0.5 - 0.057)),
+                                    vec3(1.56, 0.114, 0.063),
+                                    ink(0x8d724d),
+                                );
+                            }
+                            for j in -3..=3 {
+                                m.front(
+                                    Varnish,
+                                    Vec3::X * (j as f32 * 0.202) - Vec3::Z * 0.007,
+                                    0.014,
+                                    h - 0.228,
+                                    tar,
+                                );
+                            }
                             m.front(Sign, Vec3::Z * 0.023, 0.62, 0.3, ink(0xcebc87));
                             lettering(m, Vec3::Z * 0.037, "07", 0.18, tar);
                         });
@@ -208,6 +252,75 @@ pub fn build(m: &mut Canvas, afloat: &mut Canvas, state: &district::Snapshot) ->
     lines
 }
 
+// Three facets across a sawn board give each damp edge a separate normal.
+// The fasteners are planar to keep the whole harbour in a single bolt batch.
+fn board(m: &mut Canvas, x: f32, width: f32, tint: Tone, decay: f32, key: u64) {
+    let y = -0.069 + (district::sample(key) - 0.5) * (0.013 + decay * 0.041);
+    let p = vec3(x, y, 0.);
+    let half = Vec3::Z * (width * 0.5 - 0.08);
+    let col = tint.lerp(ink(0x605b4a), 0.59 * decay);
+    let mut last = p + vec3(-0.245, -0.046, 0.);
+    for (dx, dy, factor) in [(-0.228, 0., 0.72), (0.228, 0., 1.), (0.245, -0.046, 0.58)] {
+        let next = p + vec3(dx, dy, 0.);
+        let c = col * factor;
+        m.gradient(
+            Varnish,
+            [last + half, next + half, next - half, last - half],
+            [c * 0.74, c * 0.82, c, c * 0.94],
+        );
+        last = next;
+    }
+    for side in [-1., 1.] {
+        let end = p + vec3(0., 0.004, side * (width * 0.5 - 0.37));
+        for u in [-0.117, 0.117] {
+            m.ground(Metal, end + Vec3::X * u, 0.041, 0.041, ink(0x372d25));
+        }
+    }
+}
+
+// Tidal stains are fixed to the wood, not to the animated water surface.
+// Share the ring vertices between adjacent bands geometrically so emergent
+// pile stumps stay capped even when part of the intertidal zone has gone.
+fn pile(m: &mut Canvas, p: Vec3, height: f32, decay: f32, key: u64) {
+    let high = TIDE + 1.08 + 0.29 * district::sample(key);
+    let dark = TIDE + 0.21 * district::sample(key ^ 12);
+    let timber = ink(0x6d503b).lerp(ink(0x453d32), decay);
+    let ring = |i: u64, h: f32| {
+        let t = i as f32 * TAU / 10.;
+        let r = 0.241 - h * 0.008;
+        p + vec3(r * t.sin(), h, r * t.cos())
+    };
+    for i in 0..10 {
+        let id = district::hash(key ^ (57 * i));
+        let band = |j: u64| high + 0.127 * district::sample(key ^ (j % 10));
+        let mut a = ring(i, -5.9);
+        let mut b = ring(i + 1, -5.9);
+        for (u, v, base, cap, finish) in [
+            (dark, dark, ink(0x2a2722), ink(0x353831), Stone),
+            (band(i), band(i + 1), ink(0x32311f), ink(0x616039), Stone),
+            (height, height, timber * 0.39, timber, Varnish),
+        ] {
+            let c = ring(i + 1, v.min(height));
+            let d = ring(i, u.min(height));
+            let tint = 0.71 + 0.44 * district::sample(id);
+            if a != d && b != c {
+                m.gradient(
+                    finish,
+                    [a, b, c, d],
+                    [base, base, cap, cap * 0.87].map(|c| c * tint),
+                );
+            } else if a != d {
+                m.tri(finish, a, b, d, base * tint);
+            } else if b != c {
+                m.tri(finish, a, b, c, base * tint);
+            }
+            a = d;
+            b = c;
+        }
+        m.tri(Varnish, p + Vec3::Y * height, a, b, timber * 0.86);
+    }
+}
+
 /// Painted decimetre staff on the harbour-facing side of a fixed pile.
 /// The yellow bar marks the original mean sea elevation in both scenarios.
 fn staff(m: &mut Canvas, p: Vec3, decay: f32) {
@@ -231,36 +344,176 @@ fn staff(m: &mut Canvas, p: Vec3, decay: f32) {
 
 fn crane(m: &mut Canvas, decay: f32) {
     let red = ink(0xb4542c).lerp(ink(0x684235), decay);
-    let cream = ink(0xe5bc79);
-    let iron = ink(0x444743);
+    let cream = ink(0xe5bc79).lerp(ink(0x957154), decay);
+    let iron = ink(0x444743).lerp(ink(0x853e28), decay);
+    let paint = if decay > 0.24 { Oxide } else { Enamel };
     for sign in [-1., 1.] {
         for side in [-1., 1.] {
             let foot = vec3(sign * 1.92, 0., side * 1.91);
             let top = vec3(sign * 1.21, 5.2, side * 1.14);
             m.block(
                 Stone,
-                foot + Vec3::Y * 0.31,
-                vec3(0.93, 0.62, 0.93),
+                foot + Vec3::Y * 0.27,
+                vec3(0.93, 0.71, 0.93),
                 ink(0x806c59),
             );
-            m.rod(Metal, foot, top, 0.27, red);
+            m.block(Metal, foot + Vec3::Y * 0.655, vec3(0.89, 0.07, 0.89), iron);
+            m.rod(paint, foot, top, 0.27, red);
             m.rod(Metal, foot, top * vec3(-1., 1., 1.), 0.096, red);
             m.rod(Metal, foot, top * vec3(1., 1., -1.), 0.096, red);
         }
     }
-    m.tube(Metal, Vec3::Y * 4.9, Vec3::Y * 5.62, 2.28, 2.28, 12, iron);
-    m.block(Metal, vec3(-0.2, 5.88, 0.), vec3(6.11, 0.48, 4.86), red);
-    m.block(Metal, vec3(-1.41, 7.21, 0.), vec3(3.31, 2.23, 3.56), red);
-    m.block(Stone, vec3(1.18, 6.68, 1.68), vec3(2.04, 1.2, 1.63), cream);
+    m.tube(Metal, Vec3::Y * 4.9, Vec3::Y * 5.64, 2.28, 2.28, 18, iron);
+    for h in [4.98, 5.49] {
+        m.tube(
+            paint,
+            Vec3::Y * h,
+            Vec3::Y * (h + 0.113),
+            2.39,
+            2.39,
+            18,
+            red * 0.71,
+        );
+    }
+    for i in 0..32 {
+        let (x, z) = (TAU * i as f32 / 32.).sin_cos();
+        let p = vec3(x * 2.276, 5.28, z * 2.276);
+        m.facing(p, p, |m| {
+            m.ledge(Metal, Vec3::ZERO, vec3(0.16, 0.26, 0.14), iron * 1.31)
+        });
+    }
+    m.block(paint, vec3(-0.2, 5.88, 0.), vec3(6.11, 0.48, 4.86), red);
     m.block(
-        Glass,
-        vec3(1.18, 7.81, 1.68),
-        vec3(1.99, 1.12, 1.58),
-        ink(0x374c51),
+        paint,
+        vec3(-1.41, 7.21, 0.),
+        vec3(3.31, 2.23, 3.56),
+        red * 0.81,
     );
-    m.block(Metal, vec3(1.18, 8.43, 1.68), vec3(2.22, 0.14, 1.83), red);
-    for x in [0.19, 1.18, 2.17] {
-        m.block(Metal, vec3(x, 7.81, 2.48), vec3(0.086, 1.17, 0.094), cream);
+    // Ventilated winch enclosure and stacked ballast slabs.
+    for side in [-1., 1.] {
+        m.facing(vec3(-1.41, 7.21, side * 1.78), Vec3::Z * side, |m| {
+            for x in [-0.92, 0.14, 1.06] {
+                m.ledge(
+                    paint,
+                    vec3(x, 0., 0.024),
+                    vec3(0.14, 2.23, 0.117),
+                    red * 1.24,
+                );
+            }
+            let vent = vec3(-0.38, 0.23, 0.018);
+            m.front(Metal, vent, 0.87, 1.23, iron * 0.42);
+            for j in -4..=4 {
+                m.rect(
+                    Metal,
+                    vent + vec3(0., j as f32 * 0.134, 0.045),
+                    Vec3::X * 0.88,
+                    vec3(0., 0.086, -0.075),
+                    red,
+                );
+            }
+            m.front(Sign, vec3(0.61, 0.22, 0.041), 0.72, 0.61, cream);
+            lettering(m, vec3(0.61, 0.22, 0.062), "6T", 0.33, iron);
+        });
+    }
+    m.block(Metal, vec3(-1.41, 8.39, 0.), vec3(3.54, 0.14, 3.72), iron);
+    for j in 0..3 {
+        m.block(
+            Spall,
+            vec3(-3.38, 6.34 + j as f32 * 0.423, 0.),
+            vec3(0.87, 0.405, 3.51),
+            ink(0x8c8272),
+        );
+    }
+    for z in [-1.21, 1.21] {
+        m.block(
+            paint,
+            vec3(-3.57, 6.484, z),
+            vec3(0.61, 1.68, 0.156),
+            red * 0.79,
+        );
+    }
+    m.block(paint, vec3(1.18, 6.68, 1.68), vec3(2.04, 1.2, 1.63), cream);
+    let glass = ink(0x3e5457);
+    let center = vec3(1.18, 7.81, 1.68);
+    for (dir, span, z) in [
+        (Vec3::Z, 2.04, 0.805),
+        (-Vec3::Z, 2.04, 0.805),
+        (Vec3::X, 1.63, 1.015),
+        (-Vec3::X, 1.63, 1.015),
+    ] {
+        m.facing(center + dir * z, dir, |m| {
+            for x in [-0.475, 0., 0.475] {
+                m.block(
+                    Metal,
+                    vec3(span * x, 0., 0.),
+                    vec3(0.079, 1.17, 0.097),
+                    cream,
+                );
+            }
+            for x in [-0.25, 0.25] {
+                m.gradient(
+                    Glass,
+                    points(Vec3::X * (span * x), Vec3::X * (span * 0.5), Vec3::Y * 1.12),
+                    [glass * 0.38, glass * 0.63, glass * 1.63, glass * 1.17],
+                );
+            }
+            for y in [-0.53, 0.52] {
+                m.block(Metal, vec3(0., y, 0.), vec3(span, 0.085, 0.101), iron);
+            }
+            if dir == Vec3::X {
+                m.rod(
+                    Metal,
+                    vec3(0., 0.49, 0.078),
+                    vec3(0.29, -0.17, 0.083),
+                    0.024,
+                    iron,
+                );
+                m.rod(
+                    Metal,
+                    vec3(0.31, -0.48, 0.085),
+                    vec3(0.27, 0.145, 0.085),
+                    0.031,
+                    iron,
+                );
+            }
+        });
+    }
+    m.block(paint, vec3(1.18, 8.43, 1.68), vec3(2.29, 0.14, 1.91), red);
+    m.block(Metal, vec3(1.18, 8.35, 1.68), vec3(2.46, 0.046, 1.98), iron);
+    // Access ladder and bent, intermittent railings on the maintenance walk.
+    for dx in [-0.29, 0.29] {
+        let base = vec3(-1.72 + dx, -0.072, -2.52);
+        m.rod(Metal, base, base + Vec3::Y * 7.23, 0.043, iron);
+        let anchor = base + Vec3::Y * 5.95;
+        m.rod(Metal, anchor, anchor + Vec3::Z * 0.17, 0.047, iron);
+    }
+    for j in 0..19 {
+        let p = vec3(-1.72, 0.27 + j as f32 * 0.32, -2.52);
+        m.rod(Metal, p - Vec3::X * 0.29, p + Vec3::X * 0.29, 0.033, iron);
+    }
+    for (j, (a, b)) in [
+        ((-3.19, 2.36), (0.05, 2.36)),
+        ((-3.19, -2.36), (-2.03, -2.36)),
+        ((-1.41, -2.36), (2.76, -2.36)),
+        ((2.76, -2.36), (2.76, 0.72)),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let p = vec3(a.0, 6.12, a.1);
+        let q = vec3(b.0, 6.12, b.1);
+        if decay > 0.18 + district::sample(j as u64 + 34) * 0.21 {
+            continue;
+        }
+        let drop = 0.67 * decay * district::sample(j as u64 + 289);
+        let r = q + Vec3::Y * (1.09 - drop);
+        let s = p + Vec3::Y * 1.09;
+        for t in [0., 0.5, 1.] {
+            m.rod(Metal, p.lerp(q, t), s.lerp(r, t), 0.036, cream);
+        }
+        for t in [0.55, 1.] {
+            m.rod(Metal, p.lerp(s, t), q.lerp(r, t), 0.038, cream);
+        }
     }
     for d in [-0.64, 0.64] {
         let origin = vec3(1.21, 6.49, d);
@@ -269,7 +522,29 @@ fn crane(m: &mut Canvas, decay: f32) {
         let rise = vec3(-0.87, 0.83, 0.);
         m.rod(Metal, upper, vec3(-2.82, 6., d), 0.144, red);
         m.rod(Metal, upper, origin, 0.121, red);
+        for p in [upper, end, origin] {
+            m.tube(
+                Metal,
+                p - Vec3::Z * 0.13,
+                p + Vec3::Z * 0.13,
+                0.28,
+                0.28,
+                10,
+                iron,
+            );
+            m.tube(
+                paint,
+                p - Vec3::Z * 0.18,
+                p + Vec3::Z * 0.18,
+                0.145,
+                0.145,
+                8,
+                red,
+            );
+        }
+        m.rod(Metal, end, end + rise, 0.11, red);
         m.cable(upper, end + rise, 0.29, 0.032, iron);
+        m.cable(upper - Vec3::Y * 0.22, end, 0.34, 0.037, iron);
         for off in [Vec3::ZERO, rise] {
             m.rod(Metal, origin + off, end + off, 0.096, red);
         }
@@ -283,13 +558,26 @@ fn crane(m: &mut Canvas, decay: f32) {
         m.rod(Metal, end, vec3(13.1, 4.2, d * 0.43), 0.034, iron);
     }
     m.block(Metal, vec3(13.1, 4.19, 0.), vec3(0.59, 0.71, 0.73), iron);
-    m.rod(
-        Metal,
-        vec3(13.1, 3.93, 0.),
-        vec3(13.26, 3.43, 0.),
-        0.107,
-        red,
-    );
+    for y in [4.04, 4.31] {
+        m.block(paint, vec3(13.1, y, 0.), vec3(0.62, 0.113, 0.76), cream);
+    }
+    let eye = vec3(13.1, 3.56, 0.);
+    m.rod(Metal, eye, eye + Vec3::Y * 0.33, 0.096, iron);
+    let mut prev = eye;
+    for j in 1..=9 {
+        let angle = j as f32 * 0.56;
+        let next = eye + vec3(-angle.sin(), angle.cos() - 1., 0.) * 0.262;
+        m.tube(
+            Metal,
+            prev,
+            next,
+            0.104,
+            if j == 9 { 0.018 } else { 0.104 },
+            6,
+            iron,
+        );
+        prev = next;
+    }
 }
 
 fn cleat(m: &mut Canvas, at: Vec3, iron: Tone, scale: f32) {
@@ -719,6 +1007,51 @@ fn quayside(m: &mut Canvas, p: Vec3, side: f32, metal: Tone, ladder: bool) {
 mod tests {
     use super::*;
     use district::{Climate, DEFAULT_SEED, District, MEAN_SEA_M, Snapshot};
+
+    #[test]
+    fn worn_piles_reach_below_ebb_and_stop_at_the_broken_head() {
+        use bevy::mesh::VertexAttributeValues;
+        for head in [0.9, -0.542, -1.71, -2.78] {
+            let mut m = Canvas::default();
+            pile(&mut m, Vec3::ZERO, head, 0.79, 3773);
+            let mut low = 0f32;
+            let mut high = -9f32;
+            let mut count = 0;
+            for (_, mesh) in m.bake() {
+                let Some(VertexAttributeValues::Float32x3(pos)) =
+                    mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+                else {
+                    panic!("missing piles")
+                };
+                count += pos.len();
+                for p in pos {
+                    low = low.min(p[1]);
+                    high = high.max(p[1]);
+                }
+            }
+            assert!(low < -5.8 && (high - head).abs() < 1e-5);
+            assert!((70..=150).contains(&count));
+        }
+    }
+
+    #[test]
+    fn new_quay_detail_has_a_bounded_cost_and_succumbs_to_retreat() {
+        let mut state = Snapshot::fresh(&District::new(DEFAULT_SEED));
+        let count = |state: &Snapshot| {
+            let mut m = Canvas::default();
+            build(&mut m, &mut Canvas::default(), state);
+            m.bake()
+                .iter()
+                .map(|(_, mesh)| mesh.count_vertices())
+                .sum::<usize>()
+        };
+        let cost = count(&state);
+        assert!((30_000..120_000).contains(&cost), "quay cost {cost}");
+        for site in &mut state.remains {
+            site.loss_mm = 6.;
+        }
+        assert_eq!(count(&state), 0);
+    }
 
     #[test]
     fn moving_fairleads_clear_both_tides_and_disappear_after_foundering() {

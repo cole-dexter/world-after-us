@@ -196,6 +196,9 @@ fn report(t: &Timeline, a: &Ledger, balance: bool) {
         row.push(format!("{value:.9}"));
     }
     row.resize(35, String::new());
+    for value in state.land.meadow() {
+        row.push(format!("{value:.9}"));
+    }
     println!("{}", row.join(","));
     std::io::stdout().flush().unwrap();
 }
@@ -223,7 +226,7 @@ fn main() {
         ..Ledger::default()
     };
     println!(
-        "climate,seed,trial,year,floors,lost,trees,trees_over_100,saline_sites,road_breakup,steel_mm,glass,stems_ha_127mm,basal_m2_ha_127mm,live_Mg_ha,wood_Mg_ha,tree_height_m,humus_kg_m2,blocks_kg,sand_kg,on_decks_kg,exported_kg,error_kg,rain_mm,snow_mm,marine_mm,evap_mm,out_mm,backflow_mm,residual_mm,sum_abs_mm,worst_step_mm,salt_max,peak_sea_depth_m,flood_hours"
+        "climate,seed,trial,year,floors,lost,trees,trees_over_100,saline_sites,road_breakup,steel_mm,glass,stems_ha_127mm,basal_m2_ha_127mm,live_Mg_ha,wood_Mg_ha,tree_height_m,humus_kg_m2,blocks_kg,sand_kg,on_decks_kg,exported_kg,error_kg,rain_mm,snow_mm,marine_mm,evap_mm,out_mm,backflow_mm,residual_mm,sum_abs_mm,worst_step_mm,salt_max,peak_sea_depth_m,flood_hours,tall_m2,short_m2,tidal_in_m3,tidal_out_m3,tidal_storage_m3"
     );
     let mut census = args.iter().find_map(|s| s.strip_prefix("--census=")).map(|path| {
         let mut f=std::io::BufWriter::new(std::fs::File::create_new(path).unwrap());

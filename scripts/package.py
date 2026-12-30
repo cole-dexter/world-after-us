@@ -148,7 +148,7 @@ def attach_visits(source, directory):
         obj = json.loads(src.read_bytes())
         world = obj["world"]
         fields = ("version", "seed", "trial", "climate", "seconds")
-        if tuple(world[k] for k in fields) != (9, 1979, 0, climate, seconds):
+        if tuple(world[k] for k in fields) != (10, 1979, 0, climate, seconds):
             raise ValueError(f"Reference point {i} has the wrong date, model or climate")
         if set(obj) != {"camera", "world"} or len(world["cells"]) != 4636:
             raise ValueError(f"Invalid save envelope in point {i}")

@@ -104,6 +104,7 @@ impl Wood {
         let (reach, rise, turn, bend, fork, bark) = match variety {
             0 => (1.05, 0.17, 0.38, 0.51, 0.87, 0x614735),
             1 => (1.19, 0.24, 0.53, 0.20, 0.68, 0x734636),
+            2 => (0.86, 0.04, 0.31, 0.09, 0.81, 0x51422e),
             3 => (0.95, 0.24, -0.49, 0.23, 0.61, 0x654137),
             4 => (1.56, -0.54, -2.3, 0.16, 0.37, 0x746134),
             _ => return,
@@ -129,6 +130,21 @@ impl Wood {
             let aim = (last + plane * (sign * fork) + Vec3::Y * rng.range(-0.19, 0.17)).normalize();
             let end = bud + aim * length * rng.range(0.32, 0.63);
             self.limb(&[(bud, 0.006), (end, 0.)], 3, tone);
+            if i == 0 {
+                // Retain an actual second-order twig under each spray when
+                // the seasonal leaf threshold strips the atlas in winter.
+                let fork = bud.lerp(end, rng.range(0.44, 0.69));
+                let pitch = match variety {
+                    1 => 0.57,
+                    2 => 0.28,
+                    3 => -0.43,
+                    4 => -0.94,
+                    _ => rng.range(-0.49, 0.64),
+                };
+                let direction = (last - plane * 0.31 + Vec3::Y * pitch).normalize();
+                let spur = fork + direction * length * rng.range(0.16, 0.34);
+                self.limb(&[(fork, 0.0038), (spur, 0.)], 3, tone * 1.18);
+            }
         }
     }
 
@@ -151,15 +167,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn deciduous_tips_taper_without_duplicate_cap_faces_or_lod_jumps() {
-        for species in [0, 1, 3, 4] {
+    fn shoot_and_winter_spur_taper_without_duplicate_cap_faces_or_lod_jumps() {
+        for species in 0..SPECIES {
             for seed in 1..=12 {
                 let origin = Vec3::X;
                 let mut wood = Wood::default();
                 let mut coarse = Wood::default();
                 wood.shoot(origin, Vec3::Z, species, 2, &mut Rng(seed));
                 coarse.shoot(origin, Vec3::Z, species, 1, &mut Rng(seed));
-                assert_eq!(wood.positions.len(), 19);
+                assert_eq!(wood.positions.len(), 24);
                 assert!(wood.positions.starts_with(&coarse.positions));
                 assert!(wood.indices.starts_with(&coarse.indices));
                 for triangle in wood.indices.as_chunks::<3>().0 {

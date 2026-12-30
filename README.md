@@ -12,11 +12,13 @@
 
 The preview extends the timeline to **year 1,000**. The public release above remains at year 500. Use the [preview packaging instructions](docs/BUILD.md#strata-preview-packages) to generate the executable and all 16 saved visits locally.
 
+In this build, **visit 11** shows the [tidal meadow](docs/MARSH.md). Watch for the short, matted grasses above the waterline and taller stands where the tide reaches more often. Pin a patch with **Z** and press **X** to reach the vegetation page. The same water that brings sediment changes which plants can grow there.
+
 Press **F3** to open a visit. Try **02 and 03** for a bakery before and after a support fails, **09 through 11** for three histories of the same coast, or **12 through 16** for a storm tide, ebb and snowmelt. Press **F3**, then **Backspace** to return to your own world.
 
 * **Z** pins a site. **X** turns the instrument page. Check the load path, sea level or tree history.
 * **P** changes the live graphics preset. Start on Balanced, then try High, Ultra and Extreme. **F8** starts or cancels a CPU-traced photograph. **F7** reviews it.
-* [Read the preview verification report](docs/evidence/README.md), [follow individual floor failures](docs/evidence/fractures.csv) or compare [snow observations](docs/SNOW.md) and [tree measurements](docs/GROVES.md). Long-term outcomes remain illustrative.
+* [Read the model 10 checks](docs/MARSH.md) and [the previous survey](docs/evidence/README.md), [follow individual floor failures](docs/evidence/fractures.csv) or compare [snow observations](docs/SNOW.md) and [tree measurements](docs/GROVES.md). Long-term outcomes remain illustrative.
 
 ## Explore Bellwater
 

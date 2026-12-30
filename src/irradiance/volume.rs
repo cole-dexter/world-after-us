@@ -4,7 +4,8 @@
 //!
 //! The CPU prepares the local radiance and coverage pyramid. The fragment
 //! shader traces cones through it, including when the contributing surfaces
-//! lie behind the eye. This is a single diffuse return, not a path tracer.
+//! lie behind the eye. A second, short-range diffuse transfer is computed
+//! from the immutable first pass so patch order cannot redirect light.
 use crate::{
     archive::{Quality, Settings},
     camera::Observer,
@@ -273,6 +274,59 @@ impl Grid {
         }
         t
     }
+    /// Gather only the light leaving the visible side of the first surface.
+    /// Premultiplied opacity lets light cross a porous canopy or dirty glass.
+    fn gather(&self, first: &[u8], start: Vec3, direction: Vec3) -> Vec3 {
+        let delta = direction / direction.abs().max_element().max(0.001);
+        let mut p = start;
+        let mut trans = 1.;
+        let mut sum = Vec3::ZERO;
+        for _ in 0..19 {
+            p += delta;
+            if p.cmplt(Vec3::ZERO).any() || p.cmpge(GRID.as_vec3()).any() {
+                break;
+            }
+            let id = index(p.as_uvec3());
+            let s = self.surface[id];
+            if s.coverage == 0 {
+                continue;
+            }
+            let side = Vec3::from_array(s.normal.map(f32::from)).dot(direction);
+            // Foliage also returns some light through the back of the leaf.
+            let weight = if side < 0. {
+                1.
+            } else if s.leaf {
+                0.38
+            } else {
+                0.
+            };
+            let k = id * 4;
+            sum +=
+                vec3(first[k] as f32, first[k + 1] as f32, first[k + 2] as f32) * (weight * trans);
+            trans *= 1. - s.coverage as f32 / 255.;
+            if trans < 0.02 {
+                break;
+            }
+        }
+        sum
+    }
+
+    fn interreflect(&self, first: &[u8], id: u32) -> [u8; 3] {
+        let s = self.surface[id as usize];
+        let n = Vec3::from_array(s.normal.map(f32::from)).normalize_or(Vec3::Y);
+        let (u, v) = n.any_orthonormal_pair();
+        let start = coords(id) + n * 0.76;
+        // Four equal sectors at the median polar angle of a cosine lobe.
+        let sum = [u, -u, v, -v]
+            .into_iter()
+            .map(|d| self.gather(first, start, n + d))
+            .sum::<Vec3>();
+        let rho = Vec3::from_array(s.rgb.map(f32::from)) * (1. / 255.);
+        let added = sum * rho * (0.25 * (s.coverage as f32 / 255.));
+        let at = id as usize * 4;
+        std::array::from_fn(|j| (f32::from(first[at + j]) + added[j]).round() as u8)
+    }
+
     fn light(&self, w: Weather) -> Image {
         let [x, _, z] = district::solar_direction(w.hour, w.declination);
         let l = vec3(x, w.sun_height.abs().max(0.028), z).normalize();
@@ -308,6 +362,17 @@ impl Grid {
             let p = id as usize * 4;
             data[p..p + 3].copy_from_slice(&value.to_array().map(|v| v.round() as u8));
             data[p + 3] = s.coverage;
+        }
+        // Scratch only for occupied patches, usually a small fraction of
+        // the grid. No extra 3D texture or per-frame GPU allocation.
+        let second: Vec<_> = self
+            .occupied
+            .iter()
+            .map(|&id| self.interreflect(&data, id))
+            .collect();
+        for (&id, rgb) in self.occupied.iter().zip(second) {
+            let at = id as usize * 4;
+            data[at..at + 3].copy_from_slice(&rgb);
         }
         pyramid(data)
     }
@@ -487,6 +552,39 @@ mod tests {
         for &i in &grid.occupied {
             assert_eq!(index(coords(i).as_uvec3()), i as usize);
         }
+    }
+    #[test]
+    fn coloured_returns_are_occluded_and_cannot_escape_an_opaque_back_face() {
+        let mut grid = Grid::new(sector());
+        let mut first = vec![0; PAGE_BYTES];
+        let p = Vec3::splat(10.5);
+        let wall = p + Vec3::X * 6.;
+        let start = p + Vec3::X * 0.76;
+        let sample = Sample {
+            rgb: [160, 30, 25],
+            coverage: 255,
+            normal: [-127, 0, 0],
+            leaf: false,
+        };
+        grid.put(wall, sample);
+        let k = index(wall.as_uvec3()) * 4;
+        first[k..k + 4].copy_from_slice(&[126, 25, 18, 255]);
+        let ray = |grid: &Grid| grid.gather(&first, start, Vec3::X);
+        assert_eq!(ray(&grid), vec3(126., 25., 18.));
+        grid.put(
+            p + Vec3::X * 3.,
+            Sample {
+                coverage: 127,
+                ..sample
+            },
+        );
+        assert!((ray(&grid).x - 63.).abs() < 1.);
+        grid.put(p + Vec3::X * 3., sample);
+        assert_eq!(ray(&grid), Vec3::ZERO);
+        assert_eq!(
+            grid.gather(&first, wall + Vec3::X * 4., Vec3::NEG_X),
+            Vec3::ZERO
+        );
     }
     #[test]
     fn mip_levels_conserve_solid_tint_and_keep_empty_space_clear() {

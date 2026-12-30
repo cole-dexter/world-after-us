@@ -103,9 +103,19 @@ fn basis(p: Vec2, band: usize) -> [Vec3; 2] {
     let phase = k.dot(p) + 0.77 * rib.0;
     let gradient = k + peak * (0.77 * rib.1);
     let (s, c) = phase.sin_cos();
+    // Cross-sea interference. A weaker component at the same frequency
+    // arrives 26–40 degrees off the main direction. Its phase relative
+    // to the main train creates irregular reinforcing and quiet patches,
+    // without another morph target pair or a change to the tide datum.
+    let side = Vec2::from_angle(direction + [0.65, -0.51, 0.46, -0.69][band]) * (TAU / wavelength);
+    let (s2, c2) = (side.dot(p) + band as f32 * 1.91).sin_cos();
     let envelope = window(p);
+    let crossing = vec3(0., side.x, side.y) * envelope.x;
     let tangential = vec3(0., gradient.x, gradient.y) * envelope.x;
-    [envelope * s + tangential * c, envelope * c - tangential * s]
+    [
+        (envelope * s + tangential * c) * 0.92 + (envelope * s2 + crossing * c2) * 0.37,
+        (envelope * c - tangential * s) * 0.92 + (envelope * c2 - crossing * s2) * 0.37,
+    ]
 }
 
 fn packet(p: Vec2, coefficients: Weights) -> Vec3 {

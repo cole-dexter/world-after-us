@@ -160,12 +160,17 @@ impl Bed {
         // Some of the carbon leaves the model as respired CO2. Foliar
         // litter and root inputs are proxies, not closed carbon accounts.
         let deposited = 0.032 * c.grass + 0.037 * c.scrub + 0.043 * c.tree + 0.024 * c.roots;
-        self.detritus = (self.detritus + deposited + 0.44 * (log + small) / AREA_M2).min(140.);
+        self.detritus = (self.detritus
+            + deposited
+            + 0.046 * self.marsh.cover()
+            + 0.44 * (log + small) / AREA_M2)
+            .min(140.);
         let fragment = self.detritus * unit(0.83 * respiration / 12.);
         self.detritus -= fragment;
         let respired = self.humus * unit(0.024 * respiration / 12.);
         self.humus = (self.humus - respired + 0.26 * fragment).min(90.);
-        let demand = (c.tree * 0.42 + c.scrub * 0.16 + c.grass * 0.14) * met.growing;
+        let demand = (c.tree * 0.42 + c.scrub * 0.16 + c.grass * 0.14 + self.marsh.cover() * 0.15)
+            * met.growing;
         let leach = 0.003 + 0.018 * rain + 0.01 * s.anoxia;
         let available = self.nitrogen * (1. - leach) + 0.038 + 4.9 * fragment + 2.7 * respired;
         self.nitrogen = (available - demand).clamp(0., 160.);

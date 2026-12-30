@@ -2,9 +2,12 @@
 //! form a mass balance separate from the decay pointers attached to each lot.
 //! All heights are relative to undisturbed ground. One site covers 16 m².
 mod catchment;
+mod marsh;
 mod stands;
 use crate::*;
 pub(crate) use catchment::Catchment;
+pub use marsh::Marsh;
+pub(crate) use marsh::marsh_month;
 use serde::{Deserialize, Serialize};
 pub(crate) use stands::forest_month;
 pub use stands::{Cause, Stand, crown_base};
@@ -55,6 +58,8 @@ pub struct Bed {
     pub sea_mm: f32,
     pub sea_hours: f32,
     pub stand: Stand,
+    #[serde(default, skip_serializing_if = "Marsh::empty")]
+    pub marsh: Marsh,
     #[serde(default)]
     pub runoff_mm: f32,
     /// Equivalent hours of full wetting accumulated across the whole month.
@@ -103,6 +108,7 @@ impl Bed {
             && (0.0..=1.0e7).contains(&self.runoff_mm)
             && (0.0..=720.01).contains(&self.overwash_h)
             && self.stand.valid(t)
+            && self.marsh.valid(t)
     }
     pub fn inundation(&self, stage: f32, ground: f32) -> f32 {
         if stage >= self.sill_m {
@@ -169,7 +175,10 @@ impl Land {
 
     pub(crate) fn valid(&self, now: &Snapshot, map: &District) -> bool {
         self.bed.len() == CELLS
-            && self.bed.iter().all(|b| b.valid(now.seconds))
+            && self
+                .bed
+                .iter()
+                .all(|b| b.valid(now.seconds) && (now.version >= MARSH_VERSION || b.marsh.empty()))
             && (0.0..=1e9).contains(&self.retained_kg)
             && (0.0..=1e9).contains(&self.exported_kg)
             && self.slumps < 1_000_000_000
@@ -320,7 +329,8 @@ impl Land {
             } else {
                 b.humus
             };
-            b.rise_m = b.thickness() + b.heave_m + cover + soil * 0.005 - b.sag_m - b.abrasion_m;
+            b.rise_m = b.thickness() + b.heave_m + cover + soil * 0.005 - b.sag_m - b.abrasion_m
+                + b.marsh.soil_m();
         }
         for (i, s) in map.sites.iter().enumerate() {
             let b = &self.bed[i];
@@ -347,7 +357,7 @@ impl Land {
             let b = &mut self.bed[i];
             let ebb = b.overwash_h / 720.;
             let flow = unit(b.runoff_mm / 45. + 0.45 * ebb + met.rain / 420.);
-            let hold = unit(1. - cells[i].roots * 0.87);
+            let hold = unit(1. - cells[i].roots * 0.87) * (1. - 0.58 * b.marsh.cover());
             let edge = (i + 1).is_multiple_of(W);
             let mobility = flow * hold * p.wash;
             let slope = unit(drop / CELL_M);

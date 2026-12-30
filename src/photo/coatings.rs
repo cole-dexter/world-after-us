@@ -246,7 +246,7 @@ impl Library {
                     t.canopy[1].colour.max(t.canopy[1].fall),
                 ),
             film: t.pavement,
-            rain: (air.rain_mm_h * 0.58).min(1.) * (1. - air.solid_fraction),
+            rain: (air.rain_mm_h * 0.65).min(1.) * (1. - air.solid_fraction),
             time: (still.when % 10_800) as f32,
             temperature: air.temp_c,
             deep: Vec3::new(0.013, 0.035, 0.036)
@@ -389,35 +389,26 @@ impl Library {
             }
             Pond | Water => {
                 let sea = s.kind == Water;
-                let wind = p.xz() * if sea { 1. } else { 6.4 };
-                let t = self.time;
-                let swell = if sea {
-                    crate::swell::chop(&self.waves, wind, foot / view.z.max(0.13).sqrt(), t)
+                // The tracer carries a radius, the live shader uses
+                // pixel diameter. Keep the same projected footprint.
+                let lens = crate::swell::Footprint::new(foot * 2., s.normal, -d);
+                let wave = if sea {
+                    lens.chop(&self.waves, p.xz(), self.time)
                 } else {
-                    Vec2::ZERO
+                    Vec3::ZERO
                 };
-                let micro = Vec2::new(
-                    noise(wind * Vec2::new(1.62, 5.5) + Vec2::Y * (t * 0.57)),
-                    noise(wind * Vec2::new(2.15, 8.4) - Vec2::Y * (t * 0.81)),
-                ) - Vec2::splat(0.5);
-                let v = swell
-                    + micro
-                        * if sea {
-                            0.034 + self.rain * 0.036
-                        } else {
-                            0.011 + self.rain * 0.055
-                        };
-                n = n.lerp(s.normal, 0.64) + Vec3::new(v.x, 0., v.y);
+                let mut v = wave.xy();
+                if self.rain > 0. {
+                    v += self.rain * lens.drops(p.xz(), self.time, noise);
+                }
+                n = s.normal + Vec3::new(v.x, 0., v.y);
                 f0 = 0.02037;
                 metal = 0.;
-                rough = if sea {
-                    0.112 + 0.112 * smooth(0.04, 0.72, foot)
-                } else {
-                    0.074
-                } + self.rain * 0.05;
+                let gloss = if sea { 0.112 } else { 0.074 } + self.rain * 0.05;
+                rough = (gloss.powi(4) + 0.48 * wave.z).sqrt().sqrt();
                 base *= if sea { 0.54 } else { 0.19 };
                 if sea {
-                    let foam = crate::swell::wash(p, &self.berths, self.tide, t, noise);
+                    let foam = lens.wash(p, &self.berths, self.tide, self.time, noise);
                     // An aerated surface scatters the part that no longer
                     // enters the water column. Keep clean water dielectric.
                     through = Vec3::splat(0.962 * (1. - foam));

@@ -4,8 +4,17 @@ use super::*;
 
 pub(super) const CENTER: f32 = 1.72;
 const RECESS: f32 = 0.22;
-// Stay inside the corner pier even on the 8 m tenements.
-const ROOM: f32 = 1.03;
+// Keep the corner recesses shallow. Two orthogonal centre rooms fit
+// inside even the narrowest 8 m bay without overlapping one another.
+fn room_depth(p: Vec3) -> f32 {
+    if p.x.abs() < 0.01 { 2.43 } else { 1.03 }
+}
+
+fn plaster(wall: &Wall, key: u64) -> Tone {
+    let finish = rgb(&[0xc9ab80, 0xbba699, 0x87a69c, 0xe2c898], hash(key ^ 411));
+    let moisture = wall.b.damp * 0.51 + wall.b.spall * 0.36;
+    finish.lerp(ink(0x72634d), moisture)
+}
 
 /// Old float glass is rarely coplanar across a sash. Vary the normal a
 /// little within each sheet so reflections bend across the putty joints.
@@ -344,6 +353,7 @@ impl Grid {
             m.front(Metal, pivot + vec3(0., -0.34, 0.045), w, 0.052, frame);
         }
         if broken {
+            self.recess(m, pivot, room_depth(p), plaster(wall, key) * 0.61);
             self.shards(m, pivot, key);
         } else {
             self.panes(m, pivot, glass, wall, key, sash);
@@ -394,7 +404,7 @@ impl Grid {
             let hook = center
                 + vec3(
                     (sample(key ^ 287) - 0.5) * w * 0.54,
-                    h * 0.5 + 0.219,
+                    h * 0.5 + 0.375 * 0.762 / room_depth(p),
                     -0.762,
                 );
             let drop = hook - Vec3::Y * (0.53 + sample(key ^ 653) * 0.32);
@@ -421,7 +431,17 @@ impl Grid {
             // Books left on the lower shelf. The volumes fade into the
             // shadow, then disappear individually as the room gets damp.
             let shelf = center + vec3(0., -h * 0.29, -0.62);
-            m.ledge(Stone, shelf, vec3(w * 0.74, 0.057, 0.26), ink(0x674a32));
+            m.ledge(Varnish, shelf, vec3(w * 0.74, 0.057, 0.26), ink(0x674a32));
+            for side in [-1., 1.] {
+                let foot = shelf + vec3(side * w * 0.31, -0.028, 0.);
+                m.rect(
+                    Metal,
+                    foot - Vec3::Y * 0.34,
+                    Vec3::X * 0.033,
+                    Vec3::Y * 0.68,
+                    metal,
+                );
+            }
             for i in 0..6 {
                 let id = hash(key ^ (i + 1133));
                 if sample(id) < b.rot {
@@ -438,6 +458,51 @@ impl Grid {
                 );
             }
         }
+    }
+
+    /// Back-wall furnishings and loose hinged lights only at street LOD.
+    pub fn inset(&self, m: &mut Canvas, wall: &Wall, p: Vec3, key: u64) {
+        let width = self.width;
+        let height = self.height;
+        let depth = room_depth(p);
+        let center = p - Vec3::Z * RECESS;
+        let broken = broken_sash(wall.b, key);
+        let rear = center - Vec3::Z * depth;
+        if broken || !furnished(wall, key) || sample(key ^ 893) < 0.63 {
+            rooms::back_wall(m, wall, rear, width, key);
+        }
+        let corrosion = wall.b.weathering.connection.max(wall.b.corrosion);
+        if !broken || corrosion > 0.5 + sample(key ^ 359) * 0.45 || sample(key ^ 698) > 0.77 {
+            return;
+        }
+        let side = if sample(key ^ 45) < 0.5 { -1. } else { 1. };
+        let reach = width * 0.5 - 0.086;
+        let sash = sash_height(wall.l.style);
+        let rise = height * (0.5 + sash) - 0.105;
+        let pivot = center + vec3(side * reach, -height * 0.5 + rise * 0.5 + 0.041, 0.052);
+        let angle = side * (0.27 + sample(key ^ 888) * 0.91);
+        let trim = wall.front.frame.lerp(ink(0x684331), wall.b.rot);
+        let rotation =
+            Quat::from_rotation_y(angle) * Quat::from_rotation_z(side * corrosion * 0.29);
+        m.local(pivot, rotation, |m| {
+            for x in [0., -side * reach] {
+                m.block(Varnish, Vec3::X * x, vec3(0.052, rise, 0.058), trim);
+            }
+            for y in [-0.5, 0.5] {
+                m.block(
+                    Varnish,
+                    vec3(-side * reach * 0.5, y * rise, 0.),
+                    vec3(reach, 0.067, 0.058),
+                    trim * 0.86,
+                );
+            }
+            m.ledge(
+                Metal,
+                vec3(-side * reach, 0., 0.055),
+                vec3(0.058, 0.126, 0.079),
+                wall.front.iron,
+            );
+        });
     }
 
     fn recess(&self, m: &mut Canvas, p: Vec3, depth: f32, color: Tone) {
@@ -468,7 +533,6 @@ impl Grid {
     }
 
     fn shards(&self, m: &mut Canvas, p: Vec3, key: u64) {
-        self.recess(m, p, ROOM, ink(0x312d29));
         let w = self.width;
         let h = self.height;
         let mut rng = Rng(hash(key ^ 5021));
@@ -502,14 +566,13 @@ impl Grid {
         let w = self.width;
         let h = self.height;
         let room = sample(key ^ 893);
+        let plaster = plaster(wall, key);
+        let depth = room_depth(p);
+        self.recess(m, p, depth, plaster * 0.51);
         if !furnished(wall, key) {
-            glazing(m, Glass, p, w, h, sash, glass, key);
+            glazing(m, Pane, p, w, h, sash, glass, key);
             return;
         }
-        // A deep reveal gives the curtains and contents parallax as the
-        // viewer moves. Aged plaster is darkest at the back of the room.
-        let plaster = rgb(&[0x766451, 0x655856, 0x586866, 0x856856], hash(key ^ 411));
-        self.recess(m, p, ROOM, plaster * 0.51);
         let linen = rgb(
             &[0xbda47f, 0x978a77, 0xd6caaf, 0x877469, 0x82a3a4],
             hash(key ^ 706),
@@ -549,7 +612,7 @@ impl Grid {
         } else {
             // Half-open inner doors and a picture on the back wall.
             let side = if sample(key ^ 326) < 0.5 { -1. } else { 1. };
-            let door = p + vec3(w * 0.23 * side, -h * 0.09, 0.012 - ROOM);
+            let door = p + vec3(w * 0.23 * side, -h * 0.09, 0.012 - depth);
             m.front(Stone, door, w * 0.43, h * 0.82, ink(0x251e19));
             m.front(
                 Stone,
@@ -558,7 +621,7 @@ impl Grid {
                 h * 0.82,
                 plaster * 0.56,
             );
-            let picture = p + vec3(-w * 0.23 * side, 0.09, 0.047 - ROOM);
+            let picture = p + vec3(-w * 0.23 * side, 0.09, 0.047 - depth);
             m.front(Stone, picture, w * 0.24, 0.49, linen * 0.53);
             m.front(
                 Stone,
